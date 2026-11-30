@@ -54,7 +54,9 @@ per-step model argument support through this pilot.
 
 ## Run locally
 
-Use the current Linux environment; Docker is not required. This is cooperative
+The initial transport pilot runs in the current Linux environment; Docker is not
+required for that check. The shared Docker/Nix runner described below owns the
+portable environment direction. This is cooperative
 tool isolation, not an OS sandbox. Reviewers receive source-read tools; the tester
 also receives command execution in its isolated worktree. Commands do not receive
 inference credentials. Only the parent entry may launch the workflow.
@@ -105,7 +107,8 @@ branches on ordinary completion/failure, preserving the caller's source and HEAD
 Retained outputs are local pilot evidence, not a remote durable checkpoint or
 generic crash-recovery protocol. No hosted review request is published by this entry.
 
-For nonblocking use, run the same command through callback from the engine repo:
+For a future nonblocking launch, run the same command through callback from the
+engine repo **as the final action of the turn**:
 
 ```sh
 vibe-agent callback \
@@ -113,9 +116,49 @@ vibe-agent callback \
   --timeout 2h
 ```
 
-The parent can finish its turn. Callback waits for an idle session, then sends the
-exit result and output-log path. On completion, read `result.json` and the actual
+End the turn after launching callback; do not continue foreground work or use it
+to monitor Spec Kit during the current pilot phase. For active inspection, read
+the retained engine/progress/native evidence directly. Callback waits for an idle
+session, then sends the exit result and output-log path. On completion, read `result.json` and the actual
 findings. The callback process is a notification helper, not durable execution.
+
+## Shared Docker/Nix runner alignment
+
+The portable environment work is owned by `task-3vt.34.16.9`. Its implementation
+is being developed separately under `runner/`; the local review entry is a
+workload to integrate with it, not a competing container/bootstrap runner.
+
+The settled direction is:
+
+- Compare runtime installation and a minimal prepared-core image before choosing
+  the performance default. Include OTel setup and flush costs in both candidates.
+- Use `docker run --rm --init` locally, with private results outside the container.
+  In CI, run the same core inside the provider-created job container. Agents may
+  additionally use an explicitly authorized host daemon or DinD capability.
+- Start useful agent work once its prerequisites are ready. Prepare heavy browser,
+  Android or Docker tooling separately, with bounded look-ahead and cancellable
+  waits. Spec Kit owns agent ordering; the environment supervisor owns preparation.
+- Keep model IDs in Spec Kit YAML. Nix recipes install tools; role profiles decide
+  which skills, commands and MCP capabilities are exposed. Installation alone does
+  not grant an agent capability.
+
+The benchmark and pilot agree on Spec Kit commit
+`980b3d027f4bd7958c35f97f618d854b41320e3f` and Pi 1.5.2. The following integration
+seams remain; the pilot does not yet claim container/readiness acceptance:
+
+| Seam | Required integration |
+| --- | --- |
+| Runtime packaging | Include the shared source/session adapters, dependencies and review YAML in the runner image. The benchmark currently packages its own probes. |
+| Executables | `WORKFLOW_SPECIFY` can select the runner-installed engine. Pi currently resolves relative to the shared adapter's npm dependency; align it with the runner installation rather than install a second toolchain. |
+| Source visibility | A bind-mounted linked Git worktree can point to a common Git directory outside the mount. Use an independent clone or explicitly expose the complete Git metadata needed by role worktrees. |
+| Scoped execution | The current tester command environment filters out `DOCKER_HOST` and `NIX_CONFIG`. The role/readiness bridge must supply only approved capability settings, without copying inference, storage or signing credentials. |
+| Telemetry | Local role evidence has its own trace identity and file sink. Correlate it with host/container bootstrap and readiness spans; it does not currently export to the runner's collector. |
+| Qualification | A successful runtime-ready or fixture check is not a completed model session or review. Test the actual review workload, failures, cancellation and evidence flush inside the shared runner after its entry contract is ready. |
+
+The current benchmark's Python/uv bootstrap differs from the original host test
+procedure. Report those toolchain versions with results; matching engine and Pi
+pins alone does not establish complete environment parity. Provider adapters,
+warm-store state, registry pulls and host resources also need explicit attribution.
 
 ## Pilot verification
 
