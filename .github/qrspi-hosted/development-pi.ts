@@ -7,16 +7,17 @@ import { fileURLToPath } from "node:url";
 import { assert } from "./core.ts";
 import { developmentControl } from "./development-control.ts";
 
-assert(process.argv[2] === "-p" && process.argv.length === 4 && /^development:(implementer|reviewer-1|reviewer-2|tester)$/.test(process.argv[3]), "Unexpected development assignment");
+const extra = process.argv.slice(4);
+assert(process.argv[2] === "-p" && (extra.length === 0 || extra.length === 2 && extra[0] === "--model" && extra[1]) && /^development:(implementer|reviewer-1|reviewer-2|tester)$/.test(process.argv[3]), "Unexpected development assignment");
 const role = process.argv[3].slice("development:".length);
-const launch = await developmentControl("allocate", role);
+const launch = await developmentControl("allocate", role, extra[1]);
 await writeFile(join(launch.dir, "process.json"), JSON.stringify({ launcherPid: process.pid }), { mode: 0o600 });
 const env: NodeJS.ProcessEnv = {};
-for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL"])
+for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL"])
   if (process.env[key]) env[key] = process.env[key];
 Object.assign(env, { HOME: launch.dir, PI_CODING_AGENT_DIR: launch.dir, WORKSPACE_AGENT_ROLE: "worker", QRSPI_TOOL_SOCKET: launch.socket, QRSPI_TOOL_TOKEN: launch.token });
 // Neither control capability nor host credentials reach Pi or its command tools.
-const child = spawn(process.execPath, [fileURLToPath(new URL("pi-launch.ts", import.meta.url)), "--mode", "json", "--print", "--session", join(launch.dir, "sessions/session.jsonl")],
+const child = spawn(process.execPath, [fileURLToPath(new URL("pi-launch.ts", import.meta.url)), ...extra, "--mode", "json", "--print", "--session", join(launch.dir, "sessions/session.jsonl")],
   { cwd: launch.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
 let writes = Promise.resolve(), bytes = 0, failure: unknown;
 for (const [stream, file] of [[child.stdout!, "pi-events.log"], [child.stderr!, "pi-stderr.log"]] as const) stream.on("data", chunk => {

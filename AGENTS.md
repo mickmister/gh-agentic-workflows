@@ -14,9 +14,10 @@ multiple review requests, group their links in that final section and put no
 additional commentary after them. Workers return uncertainties to their parent
 unless explicitly delegated packet authoring; the parent manages authority.
 
-QRSPI remains workflow authority. Derive route and artifact state from QRSPI;
-hosted review/UI work is adapter, transport and evidence projection only, never a
-new workflow engine or an independent source of gates, approvals or transitions.
+The selected workflow methodology owns routes, artifact state and approvals.
+QRSPI names one specific methodology, not the shared runtime or arbitrary workflows.
+Spec Kit owns execution; hosted review/UI work is adapter, transport and evidence
+projection only, never an independent source of gates, approvals or transitions.
 
 After committing task-related source, workflow or guidance changes, publish or
 legitimately amend a focused hosted review request referencing the exact committed

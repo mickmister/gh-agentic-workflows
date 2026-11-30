@@ -63,8 +63,8 @@ export function evaluation(value: any, role: Evaluation["role"], sessionId: stri
   return { role, sessionId, candidate, approval: value.approval, summary: value.summary, findings: value.findings };
 }
 export type DevelopmentProgress = {
-  schemaVersion: 1; methodology: "implement-review-test"; binding: Binding; executionId: string;
-  status: "running" | "accepted" | "exhausted" | "uncertain"; cycle: number; maxCycles: 4;
+  schemaVersion: 1; methodology: "implement-review-test" | "review-test"; binding: Binding; executionId: string;
+  status: "running" | "accepted" | "exhausted" | "uncertain"; cycle: number; maxCycles: 1 | 4;
   currentStep: string; nextStep: string; candidate?: string;
   updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" }[];
   evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean }[];
@@ -85,16 +85,20 @@ export class Development {
   readonly request: ResolvedDevelopmentRequest; readonly sources: Sources; readonly home: string; readonly executionId: string;
   readonly evidence: ExecutionEvidence; readonly save: (key: string, value: unknown) => Promise<unknown>; readonly signal: AbortSignal;
   readonly environments?: EnvironmentServices;
+  readonly reviewBase?: string;
   constructor(request: DevelopmentRequest, sources: Sources, home: string,
     binding: Binding, executionId: string, evidence: ExecutionEvidence,
-    save: (key: string, value: unknown) => Promise<unknown>, signal: AbortSignal, environments?: EnvironmentServices) {
+    save: (key: string, value: unknown) => Promise<unknown>, signal: AbortSignal, environments?: EnvironmentServices,
+    reviewBase?: string) {
+    this.reviewBase = reviewBase;
     this.environments = environments;
     this.request = resolveDevelopmentRequest(request, sources.members); this.sources = sources; this.home = home; this.executionId = executionId;
     this.evidence = evidence; this.save = save; this.signal = signal;
     developmentRequest(request);
-    assert(sources.writable && sources.members.some(m => m.path === request.member && m.commit === this.request.baseCommit), "Source authority and exact restored base required");
-    this.state = { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "running", cycle: 0, maxCycles: 4,
-      currentStep: "ready", nextStep: "implement", evaluations: [], history: [] };
+    assert((reviewBase || sources.writable) && sources.members.some(m => m.path === request.member && m.commit === this.request.baseCommit), "Source authority and exact restored base required");
+    if (reviewBase) assert(/^[a-f0-9]{40}$/.test(reviewBase) && request.schemaVersion === 2, "Review requires an exact base and standalone request");
+    this.state = { schemaVersion: 1, methodology: reviewBase ? "review-test" : "implement-review-test", binding, executionId, status: "running", cycle: 0, maxCycles: reviewBase ? 1 : 4,
+      currentStep: "ready", nextStep: reviewBase ? "evaluate" : "implement", evaluations: [], history: [] };
   }
   async progress(currentStep: string, nextStep: string) {
     this.state.currentStep = currentStep; this.state.nextStep = nextStep;
@@ -105,6 +109,7 @@ export class Development {
     await this.progressWrites;
   }
   async begin() {
+    assert(!this.reviewBase, "Review-only workflow cannot allocate implementation");
     assert(this.state.status === "running" && this.state.cycle < 4 && (this.state.cycle === 0 || this.state.history.length === this.state.cycle), "Cycle not ready or exhausted");
     await this.closeAgents(); this.agents.clear();
     this.state.cycle++; this.state.evaluations = [];
@@ -113,11 +118,19 @@ export class Development {
     await this.progress("implement", "freeze-candidate");
     return { cycle: this.state.cycle };
   }
-  async allocate(role: DevelopmentRole) {
+  async beginReview() {
+    assert(this.reviewBase && this.state.cycle === 0, "Review is not ready");
+    this.state.cycle = 1; this.state.candidate = this.request.baseCommit;
+    this.candidateTask = await this.sources.create("review-candidate", this.request.member, this.state.candidate);
+    localGit(this.sources.directory(this.candidateTask), ["merge-base", "--is-ancestor", this.reviewBase, this.state.candidate]);
+    await this.progress("evaluate", "collect-evaluations");
+    return { candidate: this.state.candidate, base: this.reviewBase };
+  }
+  async allocate(role: DevelopmentRole, model?: string) {
     this.signal.throwIfAborted();
     assert(["implementer", ...evaluators].includes(role) && !this.agents.has(role) && this.state.status === "running", "Role already allocated or unavailable");
-    assert(this.implementation && (role === "implementer" ? !this.state.candidate : this.state.candidate), "Role order/candidate mismatch");
-    const task = role === "implementer" ? this.implementation : await this.sources.create(`c${this.state.cycle}-${role}`, this.request.member, this.state.candidate);
+    assert((this.reviewBase ? role !== "implementer" && this.candidateTask : this.implementation) && (role === "implementer" ? !this.state.candidate : this.state.candidate), "Role order/candidate mismatch");
+    const task = role === "implementer" ? this.implementation! : await this.sources.create(`c${this.state.cycle}-${role}`, this.request.member, this.state.candidate);
     const dir = join(this.home, "agents", `c${this.state.cycle}-${role}`);
     await mkdir(join(dir, "sessions"), { recursive: true, mode: 0o700 });
     await copyFile(join(this.home, "pi/models.json"), join(dir, "models.json"));
@@ -127,11 +140,11 @@ export class Development {
     const environmentTools = new EnvironmentTools(this.environments, this.sources, task, join(this.home, "environments", task.id),
       role === "implementer", role === "implementer" || role === "tester", `${this.executionId}:${this.request.process}:${task.id}`);
     const assignment = { task: this.request.task, acceptanceCriteria: this.request.acceptanceCriteria, candidate: this.state.candidate ?? null,
-      baseCommit: this.request.baseCommit, cycle: this.state.cycle, priorFindings: this.state.history.at(-1)?.evaluations ?? [],
+      baseCommit: this.reviewBase ?? this.request.baseCommit, cycle: this.state.cycle, priorFindings: this.state.history.at(-1)?.evaluations ?? [],
       workspace: { selectedMember: task.member, members: environmentSources(this.sources, task),
-        inspection: 'Use area:"workspace", operation:"members" or operation:"list"/"read", args:{member,path,offset?} for pinned workspace source. Use area:"files" for your assigned worktree, including current edits. Only the selected member is writable; sibling inspection does not authorize cross-repository changes.' },
+        inspection: 'Use area:"workspace", operation:"members" or operation:"list"/"read", args:{member,path,offset?} for pinned workspace source. Use area:"files" for your assigned worktree, including current edits. Only an implementer may edit the selected member; sibling inspection does not authorize cross-repository changes.' },
       ...(this.request.schemaVersion === 1 ? { testCommands: this.request.testCommands } : { verification: "Inspect project scripts, CI and acceptance criteria. Tester must declare and run nonempty required checks with area: verification, operation: run, args: {commands: [[executable, ...arguments], ...]}. Exploratory commands alone do not count. Reuse project-owned setup; discover/provision dependencies in this job using Nix or justified conventional setup." }),
-      diff: role === "implementer" ? undefined : localGit(cwd, ["diff", this.request.baseCommit, this.state.candidate!, "--"]) };
+      diff: role === "implementer" ? undefined : localGit(cwd, ["diff", this.reviewBase ?? this.request.baseCommit, this.state.candidate!, "--"]) };
     const runCommand = async (argv: string[], category: string, seconds?: number) => {
       const finish = await this.evidence.begin("command", this.evidence.scope(session));
       let failure: unknown;
@@ -179,6 +192,7 @@ export class Development {
       }
       if (area === "evidence") {
         assert(role !== "implementer" && operation === "implementation" && this.state.candidate, "Role capability does not permit this evidence");
+        if (this.reviewBase) return { candidate: this.state.candidate, summary: "Review-only execution: no implementer session or command observations exist.", commands: [], nextOffset: null };
         const implementer = this.agents.get("implementer"); assert(implementer?.result, "Completed implementation required");
         const offset = args.offset ?? 0;
         assert(Number.isSafeInteger(offset) && offset >= 0 && offset <= implementer.commands.length, "Invalid evidence offset");
@@ -203,7 +217,7 @@ export class Development {
       environmentCaches: environmentTools.imports, environments: environmentTools, environmentProposals: [] };
     this.agents.set(role, agent);
     await this.progress(role === "implementer" ? "implement" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
-    await this.save(`cycles/${this.state.cycle}/sessions/${role}.json`, { ...session, status: "allocated", candidate: this.state.candidate ?? null });
+    await this.save(`cycles/${this.state.cycle}/sessions/${role}.json`, { ...session, status: "allocated", candidate: this.state.candidate ?? null, model: model ?? process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL });
     if (role === "implementer" || role === "tester") {
       for (const argv of this.request.schemaVersion === 1 ? this.request.setupCommands ?? [] : []) {
         const result = await runCommand(argv, "setup", 1800);
@@ -290,9 +304,9 @@ export class Development {
     const accepted = testsPassed && this.state.evaluations.every(e => e.candidate === this.state.candidate && e.approval === "approve");
     this.state.history.push({ cycle: this.state.cycle, candidate: this.state.candidate, evaluations: [...this.state.evaluations], testsPassed });
     if (accepted) this.state.status = "accepted";
-    else if (this.state.cycle === 4) this.state.status = "exhausted";
-    await this.progress(accepted ? "candidate-accepted" : this.state.status === "exhausted" ? "retry-limit-reached" : "findings-recorded",
-      accepted ? "deliver-approved-candidate" : this.state.status === "exhausted" ? "publish-blocked-review" : "revise-candidate");
+    else if (this.state.cycle === this.state.maxCycles) this.state.status = "exhausted";
+    await this.progress(accepted ? "candidate-accepted" : this.reviewBase ? "findings-recorded" : this.state.status === "exhausted" ? "retry-limit-reached" : "findings-recorded",
+      this.reviewBase ? "read-review-results" : accepted ? "deliver-approved-candidate" : this.state.status === "exhausted" ? "publish-blocked-review" : "revise-candidate");
     return { accepted, retry: this.state.status === "running", cycle: this.state.cycle };
   }
   async closeAgents() {

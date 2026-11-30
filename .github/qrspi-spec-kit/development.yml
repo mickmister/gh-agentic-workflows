@@ -3,6 +3,13 @@ workflow:
   id: implement-review-test
   name: Implement then two reviewers and tester
   version: 0.1.0
+inputs:
+  implementer_model:
+    type: string
+    default: ''
+  agents:
+    type: string
+    default: '[{"role":"reviewer-1","model":""},{"role":"reviewer-2","model":""},{"role":"tester","model":""}]'
 steps:
   - id: cycles
     type: do-while
@@ -18,6 +25,7 @@ steps:
         type: prompt
         prompt: development:implementer
         integration: pi
+        model: '{{ inputs.implementer_model }}'
         capture: true
         capture_max_bytes: 16384
         timeout: 1800
@@ -28,12 +36,13 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_STEP" freeze
       - id: evaluators
         type: fan-out
-        items: [reviewer-1, reviewer-2, tester]
+        items: '{{ inputs.agents | from_json }}'
         max_concurrency: 3
         step:
           id: evaluate
           type: prompt
-          prompt: "development:{{ item }}"
+          prompt: "development:{{ item.role }}"
+          model: '{{ item.model }}'
           integration: pi
           capture: true
           capture_max_bytes: 16384

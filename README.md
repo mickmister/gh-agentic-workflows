@@ -10,6 +10,8 @@ Private S3 holds execution state, native sessions and telemetry.
   workspace restoration, setup, scoped capabilities and immutable human feedback.
 - [Spec Kit runtime](.github/qrspi-spec-kit/README.md): frozen installation,
   canonical mini-workflows, evidence and current qualification limits.
+- [Local agent workflows](.github/agent-workflows/README.md): three-agent review
+  pilot, native per-role model selection and callback-based completion.
 - [QRSPI methodology](agent-workflows/README.md): vendored prompts, generated
   runtime files and upstream provenance.
 - [Shared observability action](.github/actions/observability/README.md): reusable

@@ -1,0 +1,36 @@
+schema_version: '1.0'
+workflow:
+  id: review-test
+  name: Two independent reviewers and tester
+  version: 0.1.0
+inputs:
+  agents:
+    type: string
+    default: '[{"role":"reviewer-1","model":""},{"role":"reviewer-2","model":""},{"role":"tester","model":""}]'
+steps:
+  - id: candidate
+    type: shell
+    strict: true
+    output_format: json
+    run: node --experimental-strip-types "$DEVELOPMENT_STEP" review
+  - id: evaluators
+    type: fan-out
+    items: '{{ inputs.agents | from_json }}'
+    max_concurrency: 3
+    step:
+      id: evaluate
+      type: prompt
+      integration: pi
+      prompt: 'development:{{ item.role }}'
+      model: '{{ item.model }}'
+      capture: true
+      capture_max_bytes: 16384
+      timeout: 1800
+  - id: collect
+    type: fan-in
+    wait_for: [evaluators]
+  - id: assess
+    type: shell
+    strict: true
+    output_format: json
+    run: node --experimental-strip-types "$DEVELOPMENT_STEP" assess

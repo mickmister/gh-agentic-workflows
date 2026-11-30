@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import { randomUUID } from "node:crypto";
 
-export async function developmentControl(operation: string, role?: string) {
+export async function developmentControl(operation: string, role?: string, model?: string) {
   return new Promise<any>((resolve, reject) => {
     const req = request({ socketPath: process.env.DEVELOPMENT_SOCKET, path: "/tool", method: "POST",
       headers: { authorization: `Bearer ${process.env.DEVELOPMENT_TOKEN}`, "content-type": "application/json" }, timeout: 3_600_000 }, res => {
@@ -13,6 +13,6 @@ export async function developmentControl(operation: string, role?: string) {
       });
     });
     req.once("error", reject); req.once("timeout", () => req.destroy(new Error("Development control timeout")));
-    req.end(JSON.stringify({ name: "development_control", args: { operation, role }, callId: randomUUID() }));
+    req.end(JSON.stringify({ name: "development_control", args: { operation, role, model }, callId: randomUUID() }));
   });
 }

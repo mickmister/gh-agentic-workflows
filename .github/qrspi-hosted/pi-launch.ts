@@ -2,6 +2,19 @@
 // Spec Kit adapters invoke the pinned Pi executable with a scoped tool bridge.
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { modelDefinition } from "./pi.ts";
+// Native Spec Kit per-step --model takes precedence over the legacy default.
+const args = process.argv.slice(2), modelIndex = args.indexOf("--model");
+const model = modelIndex >= 0 ? args[modelIndex + 1] : process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
+const definition = modelDefinition(model!);
+const modelFile = join(process.env.PI_CODING_AGENT_DIR!, "models.json");
+const config = JSON.parse(await readFile(modelFile, "utf8"));
+if (!config.providers.hosted.models.some((entry: any) => entry.id === model)) {
+  config.providers.hosted.models.push(definition);
+  await writeFile(modelFile, JSON.stringify(config), { mode: 0o600 });
+}
 const env: NodeJS.ProcessEnv = {};
 for (const key of [
   "PATH",
@@ -25,7 +38,7 @@ const child = spawn(
         import.meta.url,
       ),
     ),
-    ...process.argv.slice(2),
+    ...args,
     ...(env.QRSPI_TOOL_SOCKET && env.QRSPI_TOOL_TOKEN
       ? ["--no-builtin-tools", "--extension", fileURLToPath(new URL("workspace-extension.ts", import.meta.url))]
       : ["--no-tools"]),
@@ -36,8 +49,7 @@ const child = spawn(
     "--no-prompt-templates",
     "--provider",
     "hosted",
-    "--model",
-    process.env.QRSPI_MODEL!,
+    ...(modelIndex < 0 ? ["--model", model!] : []),
   ],
   { stdio: "inherit", env },
 );

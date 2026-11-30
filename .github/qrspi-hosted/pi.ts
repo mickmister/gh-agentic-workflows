@@ -8,16 +8,22 @@ import { NativeCapture } from "./native-capture.ts";
 
 /** Shared Pi configuration and evidence helpers for Spec Kit integrations. */
 export async function configurePi(home: string) {
-  for (const name of ["INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL"])
+  for (const name of ["INFERENCE_BASE_URL", "INFERENCE_API_KEY"])
     assert(process.env[name], `Missing ${name}`);
+  assert(Boolean(process.env.CF_ACCESS_CLIENT_ID) === Boolean(process.env.CF_ACCESS_CLIENT_SECRET), "Cloudflare Access requires both credentials");
+  const model = process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
   const dir = join(home, "pi");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   process.env.PI_CODING_AGENT_DIR = dir;
   await writeFile(join(dir, "models.json"), JSON.stringify({ providers: { hosted: {
     baseUrl: process.env.INFERENCE_BASE_URL, api: "openai-completions", apiKey: "${INFERENCE_API_KEY}",
-    headers: { "CF-Access-Client-Id": "${CF_ACCESS_CLIENT_ID}", "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}" },
-    models: [{ id: process.env.QRSPI_MODEL, name: process.env.QRSPI_MODEL, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 12000 }],
+    ...(process.env.CF_ACCESS_CLIENT_ID ? { headers: { "CF-Access-Client-Id": "${CF_ACCESS_CLIENT_ID}", "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}" } } : {}),
+    models: model ? [modelDefinition(model)] : [],
   } } }), { mode: 0o600 });
+}
+export function modelDefinition(id: string) {
+  assert(typeof id === "string" && id.trim().length > 0 && id.length <= 200 && !/[\s\x00-\x1f]/.test(id), "Invalid inference model ID");
+  return { id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 12000 };
 }
 export async function nativeFiles(dir: string, snapshotOnly = false): Promise<Record<string, string>> {
   const output: Record<string, string> = {};
