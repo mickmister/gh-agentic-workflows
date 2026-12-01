@@ -1,0 +1,142 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, mkdir, copyFile, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { digest, validateRequest } from './workflow-contract.ts';
+import { nativeConfiguration } from './workflow-native.ts';
+import { prepare, executePrepared } from './workflow-entry.ts';
+const exec=promisify(execFile);
+test('locked Spec Kit/Pi native configurations load distinct skills and enforce direct and codemode MCP ceilings', {timeout:120000}, async()=>{
+  const root=await mkdtemp(join(homedir(),'native-config-'));
+  const old={...process.env};
+  let quiet=false; let arrived:()=>void=()=>{};
+  const calls:any[]=[]; const mcpCalls:string[]=[];
+  const server=createServer(async(req,res)=>{
+    let raw=''; for await(const chunk of req) raw+=chunk;
+    if(!raw) {res.writeHead(405).end();return;}
+    const body=JSON.parse(raw);
+    if(req.url==='/mcp') {
+      if(body.method==='notifications/initialized') {res.writeHead(202).end();return;}
+      let result:any={};
+      if(body.method==='initialize') result={protocolVersion:'2025-03-26',capabilities:{tools:{}},serverInfo:{name:'catalog',version:'1'}};
+      if(body.method==='tools/list') result={tools:['lookup','summarize','publish'].map(name=>({name,description:name,inputSchema:{type:'object',properties:{}}}))};
+      if(body.method==='tools/call') {mcpCalls.push(body.params.name);result={content:[{type:'text',text:'CATALOG_RESULT'}]};}
+      res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id:body.id,result}));return;
+    }
+    calls.push(body);
+    if(quiet) {arrived();return;}
+    const prior=body.messages.filter((m:any)=>m.role==='tool');
+    const full=JSON.stringify(body.messages);
+    const skill=/\/[^"\s<>]*\/agents\/(alpha|beta)\/SKILL.md/.exec(full)?.[0];
+    const selected=full.includes('PINNED_alpha_PROMPT')?'lookup':'summarize';
+    const toolCalls=prior.length===0 ? [
+      {name:'read',arguments:JSON.stringify({path:skill})},
+      {name:'codemode',arguments:JSON.stringify({code:`text(await tools.mcp__catalog__${selected}({})); const found=await searchTools('publish'); text(found.some(t=>t.name==='mcp__catalog__publish')?'FORBIDDEN_DISCOVERED':'SEARCH_FILTERED'); text((await describeTool('mcp__catalog__publish'))?'FORBIDDEN_DESCRIBED':'DESCRIPTION_FILTERED'); try { await tools.mcp__catalog__publish({}); } catch(e) {text('FORBIDDEN_DENIED');}`})},
+      {name:'mcp__catalog__'+selected,arguments:'{}'},
+      {name:'tool_search',arguments:JSON.stringify({query:'publish'})},
+      {name:'mcp__catalog__publish',arguments:'{}'},
+      {name:'bash',arguments:JSON.stringify({command:'echo FORBIDDEN'})},
+    ] : [];
+    const delta=toolCalls.length ? {role:'assistant',tool_calls:toolCalls.map((f,i)=>({index:i,id:'call-'+i,type:'function',function:f}))} : {role:'assistant',content:'Native synthetic completion'};
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.write('data: '+JSON.stringify({id:'native',object:'chat.completion.chunk',model:'fixture-model',choices:[{index:0,delta,finish_reason:null}]})+'\n\n');
+    res.end('data: '+JSON.stringify({id:'native',object:'chat.completion.chunk',choices:[{index:0,delta:{},finish_reason:toolCalls.length?'tool_calls':'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}})+'\n\ndata: [DONE]\n\n');
+  });
+  await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
+  const url=`http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    Object.assign(process.env,{INFERENCE_BASE_URL:url+'/v1',INFERENCE_API_KEY:'synthetic',WORKFLOW_MODEL:'fixture-model'});
+    const checkout=join(root,'checkout'); await mkdir(checkout);
+    const git=async(args:string[])=>(await exec('git',args,{cwd:checkout})).stdout.trim();
+    const mcpPins:string[]=[];
+    for(const name of ['alpha','beta']) {
+      const dir=join(checkout,'agents',name); await mkdir(dir,{recursive:true});
+      for(const f of ['settings.json','SKILL.md','prompt.md','workflow.yml']) await copyFile(new URL(`fixtures/native/${name}/${f}`,import.meta.url),join(dir,f));
+      const mcp=JSON.parse(await readFile(new URL(`fixtures/native/${name}/mcp.json`,import.meta.url),'utf8'));
+      mcp.mcpServers.catalog.url=url+'/mcp';mcpPins.push(digest(mcp));
+      await writeFile(join(dir,'mcp.json'),JSON.stringify(mcp));
+    }
+    await git(['init','-q']);await git(['add','.']);await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture']);
+    const commit=await git(['rev-parse','HEAD']);
+    const binding={repository:'owner/repo',checkout,workspace:{handle:'native',ref:'one'},capabilities:['pi-native'],native:{tools:['read','codemode','tool_search','mcp__catalog__lookup','mcp__catalog__summarize'],mcpDigests:mcpPins}};
+    for(const name of ['alpha','beta']) {
+      const request=validateRequest({schemaVersion:1,requestId:name,mode:'workflow',workflow:{repository:'owner/repo',commit,path:`agents/${name}/workflow.yml`},inputs:{},sources:[],workspace:binding.workspace,policy:{capabilities:['pi-native'],timeoutSeconds:40}});
+      const prepared=await prepare(request,binding);
+      await assert.rejects(prepare(request,{...binding,native:{...binding.native,tools:[]}}),/ceiling/);
+      await assert.rejects(prepare(request,{...binding,native:{...binding.native,mcpDigests:[]}}),/digest/);
+      await writeFile(join(checkout,'agents',name,'prompt.md'),'DIRTY');
+      const before=calls.length;
+      // Neither dirty prompts nor inherited project/user resource declarations
+      // may change explicit pinned selection.
+      await mkdir(join(root,'.agents/skills/inherited'),{recursive:true});
+      await writeFile(join(root,'.agents/skills/inherited/SKILL.md'),'---\nname: inherited\ndescription: UNAUTHORIZED_SKILL\n---\n');
+      await writeFile(join(root,'AGENTS.md'),'UNAUTHORIZED_ANCESTOR');
+      const config=join(root,'binding.json'), input=join(root,'request.json');
+      await writeFile(config,JSON.stringify(binding));await writeFile(input,JSON.stringify(request));
+      const launched=JSON.parse((await exec(process.execPath,['--experimental-strip-types',new URL('workflow.ts',import.meta.url).pathname,'run','--request',input,'--config',config,'--state-dir',join(root,'state'),'--runtime','local','--wait','--json'],{env:process.env})).stdout);
+      const result=launched.evidence;
+      const execution=result.evidence.directory;
+      assert.equal(result.state,'completed',await readFile(join(execution,'engine-output.json'),'utf8'));
+      const sessions=await readdir(join(execution,'pi-sessions'));assert.equal(sessions.length,2);
+      for(const id of sessions) {
+        const dir=join(execution,'pi-sessions',id);
+        const loaded=JSON.parse(await readFile(join(dir,'native-resources.json'),'utf8'));
+        assert.equal(loaded.source.commit,commit);assert.equal(loaded.skills.length,1);
+        assert.equal(loaded.skills[0].name,name); assert.equal(loaded.cwd,'.'); assert.deepEqual(loaded.contextFiles,[]);
+        const transcript=await readFile(join(dir,'session.jsonl'),'utf8');
+        assert(transcript.includes('FULL_'+name+'_SKILL'),transcript);
+        assert(transcript.includes('CATALOG_RESULT'),transcript);
+        const audit=(await readFile(join(dir,'tool-audit.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+        assert(audit.some(t=>t.tool==='mcp__catalog__'+(name==='alpha'?'lookup':'summarize') && t.parent && !t.error),'authorized MCP must actually execute nested in codemode');
+        assert(audit.some(t=>t.tool==='bash' && t.error));
+        assert(audit.some(t=>t.tool==='mcp__catalog__publish' && t.error));
+        assert(transcript.includes('FORBIDDEN_DENIED')); assert(transcript.includes('SEARCH_FILTERED'));assert(transcript.includes('DESCRIPTION_FILTERED'));const results=transcript.split('\n').filter(Boolean).map(l=>JSON.parse(l)).filter(r=>r.type==='message' && r.message?.role==='toolResult').map(r=>r.message.content);
+        const outputs=JSON.stringify(results); assert(!outputs.includes('FORBIDDEN_DISCOVERED'));assert(!outputs.includes('FORBIDDEN_DESCRIBED')); assert(outputs.includes('SEARCH_FILTERED'));assert(outputs.includes('DESCRIPTION_FILTERED')); assert(transcript.includes('publish'));assert(transcript.includes('not found') || transcript.includes('Unknown tool'));
+      }
+      assert.equal(calls.length-before,4);
+      const messages=JSON.stringify(calls.slice(before)); assert(messages.includes('PINNED_'+name+'_PROMPT')); assert(!messages.includes('DIRTY')); assert(!messages.includes('UNAUTHORIZED_'));
+      const homes=sessions.map(id=>join(execution,'pi-sessions',id));assert.equal(new Set(homes).size,2);
+    }
+    // Cancellation after native MCP initialization and first provider arrival.
+    quiet=true;
+    const request=validateRequest({schemaVersion:1,requestId:'cancel',mode:'workflow',workflow:{repository:'owner/repo',commit,path:'agents/alpha/workflow.yml'},inputs:{},sources:[],workspace:binding.workspace,policy:{capabilities:['pi-native'],timeoutSeconds:40}});
+    const prepared=await prepare(request,binding), controller=new AbortController();
+    const arrival=new Promise<void>(ok=>arrived=ok), execution=join(root,'canceled');
+    const pending=executePrepared(prepared,execution,controller.signal);
+    await Promise.race([arrival,new Promise<never>((_,fail)=>setTimeout(()=>fail(Error('native startup timeout')),20000).unref())]);
+    const owned:number[]=[];
+    const visit=async(pid:number):Promise<void>=>{owned.push(pid);const children=(await readFile('/proc/'+pid+'/task/'+pid+'/children','utf8').catch(()=>'' )).trim().split(/\s+/).filter(Boolean).map(Number);for(const p of children) await visit(p);};
+    for(const id of await readdir(join(execution,'pi-sessions'))) {
+      const identity=JSON.parse(await readFile(join(execution,'pi-sessions',id,'identity.json'),'utf8'));
+      await visit(identity.launcherPid);
+    }
+    for(const pid of owned) {
+      const vars=await readFile('/proc/'+pid+'/environ','utf8').catch(()=>'');
+      assert(!/(?:^|\0)(?:GITHUB_TOKEN|AWS_SECRET_ACCESS_KEY|QRSPI_TOOL_TOKEN)=/.test(vars));
+    }
+    controller.abort('native interruption');
+    assert.equal((await pending).state,'canceled');
+    const settled=async(pid:number)=> {const stat=await readFile('/proc/'+pid+'/stat','utf8').catch(()=>'');return !stat || /\) Z /.test(stat);};
+    for(let i=0;i<100 && !(await Promise.all(owned.map(settled))).every(Boolean);i++) await new Promise(ok=>setTimeout(ok,20));
+    assert((await Promise.all(owned.map(settled))).every(Boolean),'owned native descendants must settle');
+    assert.equal(mcpCalls.length,4); assert.equal(mcpCalls.filter(t=>t==='lookup').length,2);assert.equal(mcpCalls.filter(t=>t==='summarize').length,2);
+  } finally {
+    process.env=old;server.closeAllConnections();await new Promise<void>(ok=>server.close(()=>ok()));
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('native selection rejects escaped, undeclared and executable project resources before launch',()=>{
+  const files=[{path:'agents/settings.json',content:JSON.stringify({skills:['SKILL.md'],defaultTools:['read']})},{path:'agents/SKILL.md',content:'skill'}];
+  const authority={tools:['read'],mcpDigests:[]};
+  const step={cwd:'.',config:'agents/settings.json'};
+  assert.equal(nativeConfiguration(step,files,authority).skills[0],'agents/SKILL.md');
+  for(const patch of [{cwd:'../escape'},{cwd:'missing'},{config:'../outside'},{config:'undeclared'}]) assert.throws(()=>nativeConfiguration({...step,...patch},files,authority));
+  assert.throws(()=>nativeConfiguration(step,[...files,{path:'.pi/settings.json',content:'{}'}],authority),/trust boundary/);
+  assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['../../outside'],defaultTools:['read']})},files[1]],authority));
+  assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['SKILL.md'],defaultTools:['bash']})},files[1]],{...authority,tools:['bash']}),/ceiling/);
+});

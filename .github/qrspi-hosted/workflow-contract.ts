@@ -23,7 +23,7 @@ export function validateRequest(v: any): Request {
   assert(Array.isArray(v.sources) && v.sources.length <= 16, 'Invalid sources'); v.sources.forEach((s: any) => pin(s));
   assert(new Set(v.sources.map((s: any) => s.member)).size === v.sources.length, 'Duplicate member');
   object(v.policy, ['capabilities','timeoutSeconds']);
-  assert(Array.isArray(v.policy.capabilities) && v.policy.capabilities.every((c: any) => (c === 'execute-tests' || c === 'pi-text')) && new Set(v.policy.capabilities).size === v.policy.capabilities.length, 'Unsupported capability');
+  assert(Array.isArray(v.policy.capabilities) && v.policy.capabilities.every((c: any) => (c === 'execute-tests' || c === 'pi-text' || c === 'pi-native')) && new Set(v.policy.capabilities).size === v.policy.capabilities.length, 'Unsupported capability');
   assert(Number.isInteger(v.policy.timeoutSeconds) && v.policy.timeoutSeconds >= 1 && v.policy.timeoutSeconds <= 3600, 'Invalid timeout');
   assert(v.nixRecipeId === undefined, 'nixRecipeId resolution is unsupported (not a cache miss)');
   return v;

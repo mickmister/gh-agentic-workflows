@@ -1,0 +1,19 @@
+schema_version: '1.0'
+workflow: {id: beta-native, name: Native beta, version: 0.1.0}
+x-portable:
+  inputs: []
+  files: [agents/beta/settings.json, agents/beta/SKILL.md, agents/beta/prompt.md, agents/beta/mcp.json]
+steps:
+  - id: team
+    type: fan-out
+    items: [beta-reader, beta-skeptic]
+    max_concurrency: 2
+    step:
+      id: inspect
+      type: capability
+      adapter: pi-native
+      role: '{{ item }}'
+      cwd: .
+      file: agents/beta/prompt.md
+      config: agents/beta/settings.json
+      mcp: agents/beta/mcp.json
