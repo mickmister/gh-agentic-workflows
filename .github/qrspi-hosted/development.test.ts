@@ -184,6 +184,8 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         const retained = saved.get(`cycles/${result.cycle}/native/implementer.json`);
         assert.equal("environmentCaches" in retained, false);
         assert.equal("environmentProposals" in retained, false);
+        assert.equal(retained.piEventsEvidence.sessionId, retained.session.id);
+        assert(!Object.keys(retained.files).some(path => path.endsWith("/pi-events.log")), "Streamed stdout must not be embedded twice");
         assert.equal(saved.has("environment-context.json"), false, "Configured S3 credentials must not trigger a legacy definition lookup");
         assert.equal(JSON.stringify(saved.get(`cycles/${result.cycle}/native/implementer.json`).files).includes("package-cache-not-native-evidence"), false);
         assert.equal(saved.get("progress.json").nextStep, accepted ? "deliver-approved-candidate" : "publish-blocked-review");

@@ -25,14 +25,19 @@ export function modelDefinition(id: string) {
   assert(typeof id === "string" && id.trim().length > 0 && id.length <= 200 && !/[\s\x00-\x1f]/.test(id), "Invalid inference model ID");
   return { id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 12000 };
 }
-export async function nativeFiles(dir: string, snapshotOnly = false): Promise<Record<string, string>> {
+export async function nativeFiles(dir: string, snapshotOnly = false, options: { piEventsStreamed?: boolean } = {}): Promise<Record<string, string>> {
   const output: Record<string, string> = {};
+  const streamed = options.piEventsStreamed ? join(dir, "pi-events.log") : undefined;
   let count = 0, bytes = 0;
   async function visit(dir: string, depth = 0) {
     assert(depth <= 8, "Bound exceeded: evidence depth");
     for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
       assert(++count <= limits.files, "Bound exceeded: evidence files");
       const path = join(dir, entry.name);
+      // Development's completed observePi collector already persists every stdout
+      // event in private execution chunks. Do not embed that duplicate spool in
+      // the bounded native-session archive as well. Other files retain all bounds.
+      if (entry.isFile() && path === streamed) continue;
       if (entry.isDirectory()) await visit(path, depth + 1);
       else if (entry.isFile() && /\.(jsonl|ndjson|json|log)$/.test(entry.name)) {
         const size = (await stat(path)).size;

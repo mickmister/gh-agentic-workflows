@@ -240,7 +240,8 @@ export class Development {
     }
     const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
     await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
-      nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir) });
+      nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir, false, { piEventsStreamed: true }),
+      piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id } });
     await agent.finish(); await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true;
     await this.progress(role === "implementer" ? "implementation-complete" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
     return { role, sessionId: agent.session.id, completed: true };
