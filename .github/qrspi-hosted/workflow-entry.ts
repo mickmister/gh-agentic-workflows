@@ -33,7 +33,14 @@ export async function prepare(request: Request, binding: Binding) {
   assert(Object.keys(request.inputs).every(k => graph['x-portable'].inputs.includes(k)) && graph['x-portable'].inputs.every((k: string) => typeof request.inputs[k] === 'string'), 'Unknown or missing graph input');
   assert(Array.isArray(graph['x-portable'].files) && graph['x-portable'].files.length <= 16, 'Invalid graph files');
   const files: { path: string; content: string }[] = [];
-  for(const name of graph['x-portable'].files) { path(name); files.push({path:name,content:await gitFile(name)}); }
+  // Resources share the execution root with host artifacts. Reserve whole
+  // top-level namespaces, including directory prefixes, before any writes.
+  const reserved = new Set(['.specify','inputs.json','native-config.json','workflow.yml','pi','pi-entry','pi-sessions','engine-output.json']);
+  for(const name of graph['x-portable'].files) {
+    path(name);
+    assert(!reserved.has(name.split('/')[0]), 'Graph resource conflicts with reserved execution path: '+name);
+    files.push({path:name,content:await gitFile(name)});
+  }
   assert(new Set(files.map(f => f.path)).size === files.length, 'Duplicate graph resource');
   assert(Array.isArray(graph.steps) && graph.steps.length > 0 && graph.steps.length <= 32, 'Invalid steps');
   const ids = new Set<string>();

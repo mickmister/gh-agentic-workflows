@@ -354,7 +354,12 @@ exposure, active declaration and operator authorization.
 Ancestor context/skills, inherited user configuration and project execution are
 explicitly disabled (`--no-context-files`, `--no-skills`, `--no-extensions`,
 `--no-approve`); explicit skills and built-ins still load under Pi 1.5.2. `.pi`
-resource paths reject: Pi reads project sessionDir even before trust. This slice
+resource paths reject: Pi reads project sessionDir even before trust. Declared
+resources also cannot use the host-owned top-level namespaces `.specify`,
+`inputs.json`, `native-config.json`, `workflow.yml`, `pi`, `pi-entry`,
+`pi-sessions`, or `engine-output.json`, either as a file or a directory prefix.
+Preparation rejects these names before state creation or execution writes, for
+all adapters; repository-root `settings.json` and `SKILL.md` remain supported. This slice
 cannot safely advertise arbitrary project initialization/trust as implemented.
 Private `native-resources.json`, `effective-tools.json`, `tool-audit.jsonl`,
 `native-policy.json` and identity/session files record actual loaded skills,
@@ -421,3 +426,36 @@ needed for the existing pinned npm/uv test setup. Test logs and temporary fixtur
 repositories stayed under private HOME; raw execution evidence is not published.
 The parent must obtain new exact-candidate reviews/tests and handle any authorized
 review publication and pull-request delivery; no merge authorization is added.
+
+
+### Cycle 2: resource collision preflight
+
+This revision starts from retained candidate
+`6748526eed2919f144744cbae0fc4c3ef125305b`; it does not fetch or reapply the
+recovery delta. The original/recovered/repaired-base provenance above remains
+unchanged. Reviewer 2 identified that root-selected resources could collide with
+host runtime artifacts. Preparation now rejects the eight reserved top-level
+namespaces documented above, including descendant paths, rather than failing
+later with `EEXIST` or overwriting host output. No graph/role allowlist is added.
+
+A disposable Git fixture covers all eight exact names and their directory-prefix
+variants as native settings selections. Each of the 16 cases requires the exact
+preflight error from preparation and from both common CLI `validate` and `run`,
+and asserts no state directory was created. Existing pinned-engine alpha/beta
+and root-settings/root-skill/dotted-ID execution tests remain unchanged.
+
+Cycle-2 implementer setup reproduced `npm ci --ignore-scripts --no-audit --no-fund`
+and frozen uv setup with Python 3.12.16 using the existing locks, Node 22.23.4 and
+uv 0.13.7. TypeScript and all three focused native tests passed. The complete
+serial suite (`QRSPI_INTEGRATION=1 node --experimental-strip-types --test
+--test-concurrency=1 *.test.ts`) passed: 191 tests, 185 passed, six skipped, zero
+failed. Capture-stability, tool-less Pi/common CLI, and PR-delivery regressions
+ran in that suite. The complete log is retained under private HOME; its skip and
+failure summary was separately inspected (tool output of the full log was
+truncated). Four production review-CLI tests skipped because
+`GITHUB_ULTIMATE_ROOT` was not provisioned in this implementer cycle; two Nix
+qualification tests remain opt-in. Prior tester results do not qualify this new
+candidate. No setup declaration changed; the same task-local pinned ripgrep shell
+was used for inspection only. New exact-candidate independent reviews/tests and
+parent-owned review publication/deferred analysis/PR delivery remain outstanding;
+no approval or merge authorization is claimed.

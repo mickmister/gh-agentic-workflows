@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, copyFile, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -155,4 +155,52 @@ test('native selection rejects escaped, undeclared and executable project resour
   assert.throws(()=>nativeConfiguration(step,[...files,{path:'.pi/settings.json',content:'{}'}],authority),/trust boundary/);
   assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['../../outside'],defaultTools:['read']})},files[1]],authority));
   assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['SKILL.md'],defaultTools:['bash']})},files[1]],{...authority,tools:['bash']}),/ceiling/);
+});
+
+test('common CLI rejects native resource collisions and directory prefixes before execution writes', {timeout:60000}, async()=>{
+  const root=await mkdtemp(join(homedir(),'native-collisions-'));
+  try {
+    const checkout=join(root,'checkout'); await mkdir(checkout);
+    const git=async(args:string[])=>(await exec('git',args,{cwd:checkout})).stdout.trim();
+    const reserved=['native-config.json','workflow.yml','inputs.json','engine-output.json','pi-entry','.specify','pi','pi-sessions'];
+    // Each scenario has its own subtree in Git so exact files and descendant
+    // files can coexist as test cases without conflicting in the fixture tree.
+    const cases=reserved.flatMap((name,i)=>[name,name+'/settings.json'].map((resource,j)=>({resource,source:`cases/${i}-${j}`})));
+    for(const {resource,source} of cases) {
+      const dir=join(checkout,source); await mkdir(dirname(join(dir,resource)),{recursive:true});
+      await writeFile(join(dir,resource),JSON.stringify({skills:[],defaultTools:['read']}));
+      await writeFile(join(dir,'prompt.md'),'Pinned prompt');
+      await writeFile(join(dir,'graph.yml'),`schema_version: '1.0'
+workflow: {id: collision, name: Collision, version: 0.1.0}
+x-portable: {inputs: [], files: [${resource}, prompt.md]}
+steps:
+  - {id: inspect.v1, type: capability, adapter: pi-native, role: reader, cwd: ., file: prompt.md, config: ${resource}}
+`);
+    }
+    await git(['init','-q']); await git(['add','.']);
+    await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','collision fixtures']);
+    const binding={repository:'owner/repo',checkout,workspace:{handle:'native',ref:'one'},capabilities:['pi-native'],native:{tools:['read'],mcpDigests:[]}};
+    const config=join(root,'binding.json'), input=join(root,'request.json'), state=join(root,'state');
+    await writeFile(config,JSON.stringify(binding));
+    for(const {resource,source} of cases) {
+      // Address a pinned subtree as the source root; all resource names are
+      // valid regular Git blobs, not missing-file or malformed-path failures.
+      const tree=await git(['rev-parse',`HEAD:${source}`]);
+      const commit=await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit-tree',tree,'-m','pinned collision source']);
+      const request=validateRequest({schemaVersion:1,requestId:source,mode:'workflow',workflow:{repository:'owner/repo',commit,path:'graph.yml'},inputs:{},sources:[],workspace:binding.workspace,policy:{capabilities:['pi-native'],timeoutSeconds:30}});
+      const message='Graph resource conflicts with reserved execution path: '+resource;
+      await assert.rejects(prepare(request,binding),(error:Error)=>error.message===message);
+      await writeFile(input,JSON.stringify(request));
+      for(const command of ['validate','run']) {
+        const args=['--experimental-strip-types',new URL('workflow.ts',import.meta.url).pathname,command,'--request',input,'--config',config,'--json'];
+        if(command==='run') args.push('--state-dir',state,'--runtime','local','--wait');
+        await assert.rejects(exec(process.execPath,args),(error:any)=>{
+          assert.equal(error.code,1);
+          assert.deepEqual(JSON.parse(error.stdout),{schemaVersion:1,error:{code:'INVALID_OR_UNSUPPORTED',message}});
+          return true;
+        });
+        assert(!(await readdir(root)).includes('state'),'preflight must reject before state, engine, or resource materialization');
+      }
+    }
+  } finally { await rm(root,{recursive:true,force:true}); }
 });
