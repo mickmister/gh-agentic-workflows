@@ -26,20 +26,27 @@ test("stdout spools are visible while a turn is still running, preserve split UT
     assert.equal(stored.flatMap(s => s.events).length, 1);
     assert.equal(stored[0].events[0].data.event.assistantMessageEvent.delta, "Hi 🌍");
     assert.equal(stored[0].events[0].sessionId, "parent");
-    await stop(); await stop(); assert.equal(stored.flatMap(s => s.events).length, 1); assert.deepEqual(failures, []);
+    await stop(); await stop();
+    assert.equal(stored.flatMap(s => s.events).filter(e => e.data.source !== "capture").length, 1);
+    assert.equal(stored.flatMap(s => s.events).filter(e => e.data.event.type === "capture_metrics").length, 1);
+    assert.deepEqual(failures, []);
   } finally { await stop(); await evidence.close(); await rm(dir, { recursive: true, force: true }); }
 });
 test("incomplete final stdout and unavailable storage cannot become successful live settlement", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-live-fail-"));
-  const evidence = new ExecutionEvidence(binding, "123-1", async () => { throw Error("storage unavailable"); });
+  const evidence = new ExecutionEvidence(binding, "123-1", async () => {});
   const stop = observePi(dir, evidence, session, () => {});
+  const unavailable = new ExecutionEvidence(binding, "123-2", async () => { throw Error("storage unavailable"); });
+  let failedStop: ReturnType<typeof observePi> | undefined;
   try {
     await writeFile(join(dir, "pi-events.log"), '{"type":"agent_start"}');
     await assert.rejects(stop(), /Incomplete/);
     await appendFile(join(dir, "pi-events.log"), "\n");
-    await assert.rejects(stop(), /storage unavailable/);
-    await assert.rejects(evidence.close(), /storage unavailable/);
-  } finally { await stop().catch(() => {}); await evidence.close().catch(() => {}); await rm(dir, { recursive: true, force: true }); }
+    await assert.rejects(stop(), /Incomplete/, "A stopped collector cannot silently restart after failure");
+    failedStop = observePi(dir, unavailable, { ...session, executionId: "123-2" }, () => {});
+    await assert.rejects(failedStop(), /storage unavailable/);
+    await assert.rejects(unavailable.close(), /storage unavailable/);
+  } finally { await stop().catch(() => {}); await failedStop?.().catch(() => {}); await evidence.close(); await unavailable.close().catch(() => {}); await rm(dir, { recursive: true, force: true }); }
 });
 test("early immutable locator precedes chunks and terminal declares the flushed sequence", async () => {
   const writes: [string, any][] = [], prefix = "fixture/qrspi-hosted/";

@@ -147,6 +147,24 @@ The selected simple methodology does not claim QRSPI phase approval.
 
 ## Prompt delivery and deferred analysis
 
+Pi stdout rows have a separate 3,000,000-byte allowance; ordinary native file/row
+limits remain 2,000,000 bytes. Private `pi` events with source `capture` record
+per-type high-water marks and 75%/90% threshold counts. Oversized stdout rows are
+streamed as base64 parts of at most 64,000 raw bytes, followed by a manifest with
+source/byte offset, observed bytes, SHA-256, retained bytes and full/partial coverage.
+Retention is capped at 8,000,000 bytes per oversized row, within the existing
+execution/spool budgets. A violation still blocks successful settlement; raising
+the stdout allowance does not relax acceptance or whole-session archive limits.
+
+Validated worker answers are saved at `cycles/<cycle>/results/<role>.json` before
+stdout/whole-session finalization. These are not accepted evaluation receipts.
+`capture/` and `capture-failure/` records identify export health. Failed evidence
+does not leave a finished role marked running, and cannot approve delivery.
+Review-author drafts are saved before archival. Deep analysis resolves missing
+successful native archives to `interrupted/` archives and can inspect compact
+results and capture records. Raw oversized payload parts stay in private evidence,
+never Documents or Actions artifacts.
+
 The execution-bound delivery report records the repository, captured `baseCommit`,
 exact delivered `candidate` and individual commits in that range. At most 1,000
 commits are listed; `commitsPartial` marks a larger history while preserving the

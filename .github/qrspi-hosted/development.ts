@@ -68,13 +68,13 @@ export type DevelopmentProgress = {
   schemaVersion: 1; methodology: "implement-review-test" | "review-test"; binding: Binding; executionId: string;
   status: "running" | "accepted" | "exhausted" | "uncertain"; cycle: number; maxCycles: 1 | 4;
   currentStep: string; nextStep: string; candidate?: string;
-  updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" }[];
+  updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" | "result-recorded" | "failed" }[];
   evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean }[];
 };
 type Agent = { role: DevelopmentRole; task: Task; dir: string; socketDir: string; session: SessionIdentity;
-  bridge: Awaited<ReturnType<typeof serveTools>>; stopNative: ReturnType<typeof observeNative>; stopPi: () => Promise<void>;
+  bridge: Awaited<ReturnType<typeof serveTools>>; stopNative: ReturnType<typeof observeNative>; stopPi: ReturnType<typeof observePi>;
   finish: (error?: unknown) => Promise<void>; result?: any; closed?: boolean; tests: Awaited<ReturnType<typeof command>>[];
-  commands: { argv: string[]; result: Awaited<ReturnType<typeof command>> }[]; requiredChecks?: string[][] };
+  commands: { argv: string[]; result: Awaited<ReturnType<typeof command>> }[]; requiredChecks?: string[][]; resultRecorded?: boolean; failed?: boolean };
 
 /** Mechanical source/session/receipt capabilities. Spec Kit YAML owns scheduling. */
 export class Development {
@@ -102,7 +102,8 @@ export class Development {
   async progress(currentStep: string, nextStep: string) {
     this.state.currentStep = currentStep; this.state.nextStep = nextStep;
     this.state.updatedAt = new Date().toISOString();
-    this.state.roles = [...this.agents.values()].map(agent => ({ role: agent.role, status: agent.closed ? "completed" : "running" }));
+    this.state.roles = [...this.agents.values()].map(agent => ({ role: agent.role,
+      status: agent.failed ? "failed" : agent.closed ? "completed" : agent.resultRecorded ? "result-recorded" : "running" }));
     const snapshot = structuredClone(this.state);
     this.progressWrites = this.progressWrites.then(async () => { await this.save("progress.json", snapshot); });
     await this.progressWrites;
@@ -225,9 +226,13 @@ export class Development {
   }
   async complete(role: DevelopmentRole) {
     const agent = this.agents.get(role); assert(agent && !agent.result, "Role missing or already completed");
-    await Promise.all([agent.stopNative(), agent.stopPi()]); agent.stopNative.capture.assertComplete();
+    try {
+    const [nativeStop, piStop] = await Promise.allSettled([agent.stopNative(), agent.stopPi()]);
+    if (nativeStop.status === "rejected") throw nativeStop.reason;
+    agent.stopNative.capture.assertComplete();
     const native = agent.stopNative.capture.snapshot();
     verifyNative(native);
+    const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
     const last = agent.stopNative.capture.lastAssistant;
     const result = jsonOutput(last.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join(""));
     const cwd = this.sources.directory(agent.task);
@@ -235,23 +240,39 @@ export class Development {
     if (role !== "implementer") {
       assert(!localGit(cwd, ["diff", "HEAD", "--"]) && !localGit(cwd, ["diff", "--cached", "--"]), "Evaluator changed candidate source");
       agent.result = evaluation(result, role, agent.session.id, this.state.candidate!);
-      this.state.evaluations.push(agent.result);
-      await this.save(`cycles/${this.state.cycle}/evaluations/${role}.json`, agent.result);
     } else {
       assert(typeof result.summary === "string" && Array.isArray(result.paths) && result.paths.length <= 100 && result.paths.every((p: unknown) => typeof p === "string"), "Implementation requires explicit changed paths");
       result.environment = environmentReport(result.environment, result.paths);
       agent.result = result;
     }
-    const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
+    // This is a validated answer, not an accepted evaluation or proof of complete evidence.
+    await this.save(`cycles/${this.state.cycle}/results/${role}.json`, { session: agent.session,
+      candidate: this.state.candidate ?? agent.task.base, role, result: agent.result, evidenceStatus: "pending" });
+    agent.resultRecorded = true;
+    if (piStop.status === "rejected") throw piStop.reason;
     await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
       nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir, false, { piEventsStreamed: true }),
-      piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id } });
+      piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id }, piCapture: agent.stopPi.capture.metrics() });
+    await this.save(`cycles/${this.state.cycle}/capture/${role}.json`, { sessionId: agent.session.id,
+      status: "complete", resultRecorded: true, pi: agent.stopPi.capture.metrics() });
+    if (role !== "implementer") {
+      await this.save(`cycles/${this.state.cycle}/evaluations/${role}.json`, agent.result);
+      this.state.evaluations.push(agent.result);
+    }
     await agent.finish(); await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true;
     await this.progress(role === "implementer" ? "implementation-complete" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
     return { role, sessionId: agent.session.id, completed: true };
+    } catch (error) {
+      agent.failed = true;
+      await this.save(`cycles/${this.state.cycle}/capture-failure/${role}.json`, { sessionId: agent.session.id,
+        status: "failed", resultRecorded: agent.resultRecorded === true, pi: agent.stopPi.capture.metrics(),
+        error: error instanceof Error ? error.message.slice(0, 8000) : "Unknown completion failure" });
+      await this.progress("evidence-finalization-failed", "inspect-retained-evidence-no-blind-replay");
+      throw error;
+    }
   }
   async freeze() {
-    const agent = this.agents.get("implementer"); assert(agent?.result && !this.state.candidate, "Implementation must finish before freeze");
+    const agent = this.agents.get("implementer"); assert(agent?.result && !agent.failed && agent.closed && !this.state.candidate, "Implementation must finish before freeze");
     const cwd = this.sources.directory(agent.task);
     for (const path of agent.result.paths) readable(cwd, path);
     if (agent.result.paths.length) {
@@ -297,18 +318,23 @@ export class Development {
     return { accepted, retry: this.state.status === "running", cycle: this.state.cycle };
   }
   async closeAgents() {
-    await Promise.all([...this.agents.values()].map(async agent => {
+    const outcomes = await Promise.allSettled([...this.agents.values()].map(async agent => {
       let failure: unknown;
       try { await Promise.all([agent.stopNative(), agent.stopPi()]); } catch (error) { failure = error; }
       if (!agent.closed) {
+        agent.failed = true;
         try {
           await this.save(`cycles/${this.state.cycle}/interrupted/${agent.role}.json`, { backend: "spec-kit", session: { ...agent.session, status: "failed" },
-            native: agent.stopNative.capture.snapshot(), nativeTruncated: agent.stopNative.capture.truncated });
+            native: agent.stopNative.capture.snapshot(), nativeTruncated: agent.stopNative.capture.truncated,
+            resultRecorded: agent.resultRecorded === true, piCapture: agent.stopPi.capture.metrics() });
           await agent.finish(failure ?? new Error("Role did not complete"));
         } finally { await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true; }
       }
       if (failure) throw failure;
     }));
+    if (this.agents.size) await this.progress(this.state.currentStep, this.state.nextStep);
+    const failed = outcomes.find(value => value.status === "rejected");
+    if (failed) throw failed.reason;
   }
   async killAgents(signal: NodeJS.Signals) {
     await Promise.all([...this.agents.values()].map(async agent => {

@@ -6,15 +6,29 @@ import type { ExecutionEvidence } from "./execution.ts";
 import type { SessionIdentity } from "./session.ts";
 
 /** Trusted parent tails existing stdout spools. No storage credential reaches Pi. */
-export function observePi(dir: string, evidence: ExecutionEvidence, session: SessionIdentity, failed: (error: unknown) => void) {
+export function observePi(dir: string, evidence: ExecutionEvidence, session: SessionIdentity, failed: (error: unknown) => void,
+  options: { rowBytes?: number; retainBytes?: number } = {}) {
   const capture = new NativeCapture(dir, (event, path) => {
     assert(event && typeof event === "object" && typeof (event as any).type === "string", "Invalid Pi stdout event");
     evidence.event("pi", evidence.scope(session), { source: basename(path), event });
-  }, () => evidence.flush(), /^(pi|resume|phase|worker)-events\.log$/);
+  }, () => evidence.flush(), /^(pi|resume|phase|worker)-events\.log$/, {
+    rowBytes: options.rowBytes ?? 3_000_000, retainBytes: options.retainBytes ?? 8_000_000,
+    diagnostic: event => evidence.event("pi", evidence.scope(session), { source: "capture", event }),
+  });
   let chain = Promise.resolve(), failure: unknown;
   const poll = () => { chain = chain.then(async () => { if (!failure) await capture.collect(); }).catch(error => { failure ??= error; failed(error); }); };
   const timer = setInterval(poll, 1000); timer.unref();
-  return async () => { clearInterval(timer); poll(); await chain; if (failure) throw failure; capture.assertComplete(); };
+  let stopped: Promise<void> | undefined;
+  return Object.assign(() => stopped ??= (async () => {
+    clearInterval(timer); poll(); await chain;
+    let completionFailure = failure;
+    try { await capture.finish(); } catch (error) { completionFailure ??= error; }
+    try {
+      evidence.event("pi", evidence.scope(session), { source: "capture", event: { type: "capture_metrics", ...capture.metrics() } });
+      await evidence.flush();
+    } catch (error) { completionFailure ??= error; }
+    if (completionFailure) throw completionFailure;
+  })(), { capture });
 }
 
 /** Immutable selected-workspace inventory, distinct from authored Documents. */

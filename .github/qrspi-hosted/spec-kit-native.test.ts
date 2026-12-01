@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -57,7 +57,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     const live = chunks.flatMap(c => c.events ?? []).filter(e => e.kind === "pi");
     assert(live.some(e => e.data.event.type === "message_update"));
     assert(live.some(e => e.data.event.type === "tool_execution_start"));
-    assert(live.every(e => e.sessionId === records[0].id && e.data.source === "pi-events.log"));
+    assert(live.every(e => e.sessionId === records[0].id && ["pi-events.log", "capture"].includes(e.data.source)));
     assert(!chunks.flatMap(c => c.events ?? []).some(e => e.kind === "acp"));
     mode = "setup"; round = 0;
     const setup = await workspaceTurn(home, "Return the assigned setup action and reason.",
@@ -91,6 +91,22 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       save: async (name, value) => { saved.set(name, value); } });
     assert.equal(authored.title, "Delivered fixture"); assert.equal(round, 2);
     assert.deepEqual(saved.get("review-author/draft.json").coverage, ["source-vector.json"]);
+    round = 0; saved.clear();
+    await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state,
+      delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence,
+      read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+      save: async (name, value) => {
+        saved.set(name, value);
+        if (name === "review-author/draft.json") {
+          assert(!saved.has("review-author/native.json"), "Draft must be durable before whole-session archival");
+          const dir = readdirSync(home).find(name => name.startsWith("spec-kit-")); assert(dir);
+          writeFileSync(join(home, dir, "archive-too-large.log"), "x".repeat(2_000_001));
+        }
+      } }), /Bound exceeded: native evidence/);
+    assert.equal(round, 2, "Archive failure must not replay inference");
+    assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
+    assert.equal(saved.get("review-author/session-failed.json").status, "failed");
+    assert.equal(saved.get("review-author/native.json").session.status, "failed");
     mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");

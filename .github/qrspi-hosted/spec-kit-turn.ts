@@ -15,7 +15,8 @@ import { observePi } from "./live-session.ts";
 
 export async function specKitTurn(home: string, prompt: string, d: ToolDependencies, session: SessionIdentity,
   archive: (id: string, value: unknown) => Promise<unknown>, record: (value: SessionRecord) => Promise<unknown>, evidence: ExecutionEvidence,
-  options: { signal?: AbortSignal; timeoutMs?: number; definition?: "workspace" | "worker" | "setup" | "development-review"; scopedTools?: Pick<WorkspaceTools, "call"> } = {}) {
+  options: { signal?: AbortSignal; timeoutMs?: number; definition?: "workspace" | "worker" | "setup" | "development-review"; scopedTools?: Pick<WorkspaceTools, "call">;
+    persistResult?: (value: unknown) => Promise<void> } = {}) {
   const review = options.definition === "development-review";
   assert(!d.sources.writable && (!d.worker || options.definition === "worker" || options.definition === "setup" || review), "Spec Kit mini-workflows are source-disabled");
   assert(Boolean(options.scopedTools) === review && (!review || ["review-author", "evidence-reader"].includes(session.role)), "Scoped review tools require an assigned development packet author");
@@ -86,24 +87,32 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     const engine = JSON.parse(output);
     assert(engine.status === "completed", "Spec Kit workflow did not complete");
     result = JSON.parse(await readFile(join(dir, "result.json"), "utf8"));
-    await Promise.all([stopPi(), stopNative()]); stopNative.capture.assertComplete();
+    await stopNative(); stopNative.capture.assertComplete();
     assert(stopNative.capture.lastAssistant?.stopReason === "stop", "Direct Pi native settlement missing");
+    await options.persistResult?.(result);
+    await stopPi();
     return result;
   } catch (error) { failure = error; kill(); throw error; }
   finally {
     clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
     process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);
     try {
-      await Promise.all([stopPi(), stopNative()]); await finish?.(failure);
+      const stopped = await Promise.allSettled([stopPi(), stopNative()]);
+      failure ??= stopped.find(value => value.status === "rejected")?.reason;
+      let retainedFiles: Record<string, string> = {};
+      try { retainedFiles = await nativeFiles(dir, false, { piEventsStreamed: true }); }
+      catch (error) { failure ??= error; }
+      await finish?.(failure);
       const final = { ...session, nativeSessionIds: nativeSessionIds(stopNative.capture.snapshot()), status: failure ? "failed" as const : "completed" as const };
       const promptSources = (await Promise.all(["resume", "phase", "worker"].map(slot => readFile(join(dir, `${slot}-sources.json`), "utf8").then(JSON.parse).then(value => ({ slot, ...value })).catch(() => null)))).filter(Boolean);
       await archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
         specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", engineOutput: output, engineStderr: stderr,
-        native: stopNative.capture.snapshot(), nativeFiles: await nativeFiles(dir, false, { piEventsStreamed: true }),
+        native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(),
         piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
         failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false });
       await record(final);
+      if (failure) throw failure;
     } finally { await bridge.close(); await rm(dir, { recursive: true, force: true }); }
   }
 }

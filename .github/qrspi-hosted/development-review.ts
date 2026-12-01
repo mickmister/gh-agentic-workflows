@@ -49,10 +49,15 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     }
     assert(area === "evidence" && operation === "read", "Review author has only assignment and read-only evidence capabilities");
     const name = args.name, offset = args.offset ?? 0;
-    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result)\.json$|^cycles\/[1-4]\/environment\.json$|^cycles\/[1-4]\/(?:native|interrupted)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
+    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result)\.json$|^cycles\/[1-4]\/environment\.json$|^cycles\/[1-4]\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
       deep && typeof name === "string" && /^(?:evidence\/(?:chunks\/\d{6}|spans\/[a-f0-9]{16})|review-author\/(?:native|draft)|errors\/[1-9]\d*-[1-9]\d*|engine)\.json$/.test(name), "Evidence reference outside assigned development execution");
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     let value = await read(name);
+    let resolvedName = name;
+    if (value === undefined && deep && /^cycles\/[1-4]\/native\//.test(name)) {
+      resolvedName = name.replace("/native/", "/interrupted/");
+      value = await read(resolvedName);
+    }
     if (value === undefined) return { name, available: false };
     assert(args.view === undefined || args.view === "summary", "Unknown evidence view");
     if (args.view === "summary") {
@@ -60,6 +65,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
       const archive = value as any;
       const rows = (archive.native ?? []).map((row: any) => typeof row === "string" ? JSON.parse(row) : row);
       value = { summary: nativeSummary(archive), sampled: true, retainedRows: rows.length,
+        source: resolvedName, resultRecorded: archive.resultRecorded, piCapture: archive.piCapture,
         sample: rows.filter((row: any) => row.type === "message").slice(-4).map((row: any) => ({
           timestamp: row.timestamp, role: row.message?.role, toolName: row.message?.toolName,
           isError: row.message?.isError, stopReason: row.message?.stopReason,
@@ -68,8 +74,8 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     }
     const text = JSON.stringify(value);
     assert(offset <= text.length, "Evidence offset exceeds object");
-    coverage.add(name);
-    return { name, available: true, text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
+    coverage.add(resolvedName);
+    return { name: resolvedName, requestedName: name, available: true, text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
   } };
 }
 
@@ -87,6 +93,7 @@ export async function authorDevelopmentReview(input: {
     history: state.history.map(h => ({ cycle: h.cycle, candidate: h.candidate, testsPassed: h.testsPassed, approvals: h.evaluations.map(e => ({ role: e.role, approval: e.approval })) })),
     assessment: input.assessment, previousBody: input.previousBody,
     evidence: { roleArchives: Array.from({ length: state.cycle }, (_, i) => ["implementer", ...developmentEvaluators(request)].map(r => `cycles/${i + 1}/native/${r}.json`)).flat(),
+      recovery: "Missing native archives resolve to interrupted archives in deep analysis. Inspect cycles/<cycle>/results/<role>.json and capture[-failure]/<role>.json; recorded answers are not completed evaluator receipts. Pi capture metrics, threshold notices and oversized-row base64 parts/manifests are in private execution chunks.",
       source: "source-vector.json", environmentMaintenance: "cycles/<cycle>/environment.json includes candidate-bound Git declarations and task-local setup explanations", assessment: deep ? "assessment.json" : null, deliveryReceipts: delivery.receipts,
       initialReview: deep ? "review-author/native.json" : null, engine: deep ? "engine.json" : null, failure: deep ? `errors/${state.executionId}.json` : null,
       executionChunks: deep ? "evidence/chunks/000001.json onwards; stop at a missing object. OTLP span IDs are referenced by execution events." : null } };
@@ -97,13 +104,17 @@ export async function authorDevelopmentReview(input: {
     (deep ? "Read the retained native role sessions, relevant tool outcomes, performance/usage and available OTLP. Start each role archive with args:{name,view:\"summary\",offset:0}; these are explicitly sampled native observations. Read raw windows without view only for specific findings; do not copy every raw archive into this session. Interpret friction, failures and useful improvements in a semantic exit interview. Read maintenance reports and candidate-bound Git declaration evidence. Reconcile actual installs/workarounds against committed setup and temporary explanations. Identify missing setup guidance, unpersisted useful discoveries and overbroad environments; propose follow-up source changes without editing delivered files. Read evidence via area:evidence, operation:read, args:{name,offset:0}; follow nextOffset. Explicitly distinguish sampled, missing and truncated coverage; never invent billing, provider spans or parent links. Retain the delivered changes, verification and initial findings in the same review body and add the interview, rather than replacing the delivery review with a separate retrospective. Do not claim methodology approval or authorize new work.\n"
       : "Prepare the useful initial delivery review promptly from the task, exact candidate approvals/checks and verified delivery receipts. The assignment response embeds actual source/check/environment records under embeddedEvidence; read all assignment pages to inspect them. If embeddedEvidence is absent, read at least one available evidence record explicitly before returning the draft. Inspect further bounded evidence only as needed to explain the changes. Do not scan every session or wait for post-job telemetry. Label the semantic exit interview and deeper native/OTLP analysis as pending. Clearly explain blocked/uncertain delivery without fabricating success.\n") +
     'Author the title, purpose, reviewer question and a compact Markdown body. Cite exact repository/base/candidate/compare and delivery links from evidence. Keep raw native/tool/OTLP payloads private; publish only concise interpretation and execution references. Return only JSON {"title":"...","purpose":"...","question":"...","body":"..."}. Do not copy logs or credentials into the body.';
+  const persistResult = async (value: unknown) => {
+    const draft = reviewDraft(value);
+    assert(tools.coverage.size > 0, "Review author did not inspect any execution evidence");
+    await save(`${role}/draft.json`, { ...draft, sessionId: session.id, coverage: [...tools.coverage], deep });
+  };
   const result = await specKitTurn(home, prompt, { docs, prefix: `threads/${developmentThread(state.binding)}`, root: home, home,
     methodology: join(home, "methodology"), artifacts: {}, pins: {}, sources: new Sources(home, home, [], new GitHub(), false, request.process) }, session,
     (_id, value) => save(`${role}/native.json`, value), value => save(`${role}/session-${value.status}.json`, value), evidence,
-    { definition: "development-review", scopedTools: tools, timeoutMs: deep ? 1200000 : 240000 });
+    { definition: "development-review", scopedTools: tools, timeoutMs: deep ? 1200000 : 240000, persistResult });
   const draft = reviewDraft(result);
   assert(tools.coverage.size > 0, "Review author did not inspect any execution evidence");
-  await save(`${role}/draft.json`, { ...draft, sessionId: session.id, coverage: [...tools.coverage], deep });
   return draft;
 }
 
