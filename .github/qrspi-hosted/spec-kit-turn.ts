@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, copyFile, writeFile, readFile, rm, chmod } from "node:fs/promises";
+import { mkdir, mkdtemp, copyFile, writeFile, readFile, rm, chmod, stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   const stopNative = observeNative(sessions, evidence, session);
   const stopPi = observePi(dir, evidence, session, error => controller.abort(error));
   let child: ReturnType<typeof spawn> | undefined, failure: unknown, output = "", stderr = "", result: any;
+  let persistAttempted = false, resultPersisted = false;
   let finish: Awaited<ReturnType<ExecutionEvidence["begin"]>> | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const kill = () => {
@@ -91,7 +92,9 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     result = JSON.parse(await readFile(join(dir, "result.json"), "utf8"));
     const nativeStop = await Promise.allSettled([stopNative()]); stopNative.validateLocal();
     assert(stopNative.capture.lastAssistant?.stopReason === "stop", "Direct Pi native settlement missing");
-    await options.persistResult?.(result);
+    if (options.persistResult) {
+      persistAttempted = true; await options.persistResult(result); resultPersisted = true;
+    }
     if (nativeStop[0].status === "rejected") throw nativeStop[0].reason;
     await stopPi();
     return result;
@@ -105,6 +108,18 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     try {
       const stopped = await Promise.allSettled([stopPi(), stopNative()]);
       failure ??= stopped.find(value => value.status === "rejected")?.reason;
+      // A live stdout failure can abort the parent after the trusted engine has
+      // written its validated local result. Recover it once; never retry an
+      // uncertain persistence attempt and never turn recovery into settlement.
+      if (review && options.persistResult && !persistAttempted && evidence.failureReason()) await attempt(async () => {
+        stopNative.validateLocal();
+        assert(!stopNative.capture.aborted && stopNative.capture.lastAssistant?.stopReason === "stop" &&
+          nativeSessionIds(stopNative.capture.snapshot()).length === 1, "Local review result did not settle");
+        const file = join(dir, "result.json");
+        assert((await stat(file)).size <= 256000, "Local review result exceeds bound");
+        const recovered = JSON.parse(await readFile(file, "utf8"));
+        persistAttempted = true; await options.persistResult!(recovered); resultPersisted = true; result = recovered;
+      });
       let retainedFiles: Record<string, string> = {};
       try { retainedFiles = await nativeFiles(dir, false, { piEventsStreamed: true }); }
       catch (error) { failure ??= error; }
@@ -116,7 +131,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
       await attempt(() => archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
         specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", engineOutput: output, engineStderr: stderr,
-        native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(),
+        native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(), resultPersisted,
         piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
         failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false }));
       await attempt(() => record(terminal()));

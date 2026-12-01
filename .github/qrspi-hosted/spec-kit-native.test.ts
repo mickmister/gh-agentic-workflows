@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync, appendFileSync, chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { specKitTurn } from "./spec-kit-turn.ts";
 import { workspaceTurn } from "./workspace-turn.ts";
 import { ExecutionEvidence } from "./execution.ts";
@@ -128,6 +129,38 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       assert.equal(saved.get("review-author/session-failed.json").status, "failed");
       assert.equal(saved.get("review-author/native.json").failure, uploadError.message);
     } finally { await unavailable.close().catch(() => {}); }
+    round = 0; saved.clear();
+    const previousSpecify = process.env.QRSPI_SPECIFY;
+    const specify = previousSpecify ?? fileURLToPath(new URL("../qrspi-spec-kit/.venv/bin/specify", import.meta.url));
+    const delayed = join(home, "delayed-specify.mjs");
+    // Run the actual pinned engine, then hold only the outer process open. This
+    // exposes the real live-poll race after result.json exists but before the
+    // parent's engine-exit continuation can persist it.
+    writeFileSync(delayed, `#!/usr/bin/env node\nimport {spawn} from 'node:child_process';const child=spawn(${JSON.stringify(specify)},process.argv.slice(2),{stdio:'inherit'});child.on('error',()=>process.exit(1));child.on('close',code=>setTimeout(()=>process.exit(code??1),3000));\n`);
+    chmodSync(delayed, 0o700); process.env.QRSPI_SPECIFY = delayed;
+    const earlyError = Error("original live stdout failure before draft persistence");
+    let failedBeforePersist = false;
+    const early = new ExecutionEvidence(binding, "3-1", async () => {
+      const dir = readdirSync(home).find(name => name.startsWith("spec-kit-"));
+      if (dir && existsSync(join(home, dir, "result.json")) && !saved.has("review-author/draft.json")) {
+        failedBeforePersist = true; throw earlyError;
+      }
+    });
+    try {
+      await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state: { ...state, executionId: "3-1" },
+        delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence: early,
+        read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+        save: async (name, value) => { saved.set(name, value); } }), error => error === earlyError);
+      assert(failedBeforePersist, "Failure must precede the persistence callback with a real local result already present");
+      assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
+      assert.equal(saved.get("review-author/session-failed.json").status, "failed");
+      assert.equal(saved.get("review-author/native.json").resultPersisted, true);
+      assert.equal(saved.get("review-author/native.json").failure, earlyError.message);
+      assert.equal(round, 2, "Recovering a validated local draft must not replay inference");
+    } finally {
+      await early.close().catch(() => {});
+      if (previousSpecify === undefined) delete process.env.QRSPI_SPECIFY; else process.env.QRSPI_SPECIFY = previousSpecify;
+    }
     mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");
