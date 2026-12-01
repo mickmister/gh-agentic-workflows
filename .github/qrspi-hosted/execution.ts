@@ -76,6 +76,8 @@ export class ExecutionEvidence {
     return { bytes: this.totalBytes, events: this.sequence, chunks: this.chunks, budgets: this.budgets,
       nearLimit: this.totalBytes >= this.budgets.bytes * .9 || this.sequence >= this.budgets.events * .9 || this.chunks >= this.budgets.chunks * .9 };
   }
+  /** Trusted lifecycle code can preserve the original private upload failure. */
+  failureReason() { return this.failure; }
   activeOperations() { return this.active.size; }
   async begin(operation: Operation, scope: Scope = {}, id = randomBytes(8).toString("hex")) {
     const started = performance.now(), startTimeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;

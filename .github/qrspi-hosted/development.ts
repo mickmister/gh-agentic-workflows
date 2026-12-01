@@ -231,8 +231,7 @@ export class Development {
     const agent = this.agents.get(role); assert(agent && !agent.result, "Role missing or already completed");
     try {
     const [nativeStop, piStop] = await Promise.allSettled([agent.stopNative(), agent.stopPi()]);
-    if (nativeStop.status === "rejected") throw nativeStop.reason;
-    agent.stopNative.capture.assertComplete();
+    agent.stopNative.validateLocal();
     const native = agent.stopNative.capture.snapshot();
     verifyNative(native);
     const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
@@ -252,6 +251,7 @@ export class Development {
     await this.save(`cycles/${this.state.cycle}/results/${role}.json`, { session: agent.session,
       candidate: this.state.candidate ?? agent.task.base, role, result: agent.result, evidenceStatus: "pending" });
     agent.resultRecorded = true;
+    if (nativeStop.status === "rejected") throw nativeStop.reason;
     if (piStop.status === "rejected") throw piStop.reason;
     await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
       nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir, false, { piEventsStreamed: true }),
@@ -266,14 +266,15 @@ export class Development {
     }
     return { role, sessionId: agent.session.id, completed: true };
     } catch (error) {
+      const primary = this.evidence.failureReason() ?? error;
       agent.failed = true;
       this.state.evaluations = this.state.evaluations.filter(value => value.sessionId !== agent.session.id);
       // Diagnostic storage can also be unavailable. Attempt both writes, preserving the primary failure.
       await Promise.allSettled([this.save(`cycles/${this.state.cycle}/capture-failure/${role}.json`, { sessionId: agent.session.id,
         status: "failed", resultRecorded: agent.resultRecorded === true, pi: agent.stopPi.capture.metrics(),
-        error: error instanceof Error ? error.message.slice(0, 8000) : "Unknown completion failure" }),
+        error: primary instanceof Error ? primary.message.slice(0, 8000) : "Unknown completion failure" }),
         this.progress("evidence-finalization-failed", "inspect-retained-evidence-no-blind-replay")]);
-      throw error;
+      throw primary;
     }
   }
   async freeze() {
@@ -327,20 +328,22 @@ export class Development {
   async closeAgents() {
     const outcomes = await Promise.allSettled([...this.agents.values()].map(async agent => {
       let failure: unknown;
-      try { await Promise.all([agent.stopNative(), agent.stopPi()]); } catch (error) { failure = error; }
+      const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= this.evidence.failureReason() ?? error; } };
+      const stopped = await Promise.allSettled([agent.stopNative(), agent.stopPi()]);
+      failure = this.evidence.failureReason() ?? stopped.find(value => value.status === "rejected")?.reason;
       if (!agent.closed) {
         agent.failed = true;
-        try {
-          await this.save(`cycles/${this.state.cycle}/interrupted/${agent.role}.json`, { backend: "spec-kit", session: { ...agent.session, status: "failed" },
+          await attempt(() => this.save(`cycles/${this.state.cycle}/interrupted/${agent.role}.json`, { backend: "spec-kit", session: { ...agent.session, status: "failed" },
             native: agent.stopNative.capture.snapshot(), nativeTruncated: agent.stopNative.capture.truncated,
-            resultRecorded: agent.resultRecorded === true, piCapture: agent.stopPi.capture.metrics() });
-          await agent.finish(failure ?? new Error("Role did not complete"));
-        } finally { await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true; }
+            resultRecorded: agent.resultRecorded === true, piCapture: agent.stopPi.capture.metrics() }));
+          await attempt(() => agent.finish(failure ?? new Error("Role did not complete")));
+          await attempt(() => agent.bridge.close());
+          await attempt(() => rm(agent.socketDir, { recursive: true, force: true })); agent.closed = true;
       }
       if (failure) throw failure;
     }));
-    if (this.agents.size) await this.progress(this.state.currentStep, this.state.nextStep);
     const failed = outcomes.find(value => value.status === "rejected");
+    if (this.agents.size) try { await this.progress(this.state.currentStep, this.state.nextStep); } catch (error) { if (!failed) throw error; }
     if (failed) throw failed.reason;
   }
   async killAgents(signal: NodeJS.Signals) {

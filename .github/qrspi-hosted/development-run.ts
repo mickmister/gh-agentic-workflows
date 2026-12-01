@@ -70,10 +70,10 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   } finally {
     clearTimeout(timer); combined.removeEventListener("abort", stop); process.removeListener("SIGTERM", stop); process.removeListener("SIGINT", stop);
     await development.killAgents("SIGKILL"); clearTimeout(killTimer);
-    try { await development.closeAgents(); }
-    finally {
-      await bridge.close(); await rm(socketDir, { recursive: true, force: true });
-      await save("engine.json", { workflow: yaml, output, stderr, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state });
-    }
+    const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= error; } };
+    await attempt(() => development.closeAgents());
+    await attempt(() => bridge.close()); await attempt(() => rm(socketDir, { recursive: true, force: true }));
+    await attempt(() => save("engine.json", { workflow: yaml, output, stderr, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state }));
+    if (failure) throw failure;
   }
 }

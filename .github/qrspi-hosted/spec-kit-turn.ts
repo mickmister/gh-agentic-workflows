@@ -89,12 +89,13 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     const engine = JSON.parse(output);
     assert(engine.status === "completed", "Spec Kit workflow did not complete");
     result = JSON.parse(await readFile(join(dir, "result.json"), "utf8"));
-    await stopNative(); stopNative.capture.assertComplete();
+    const nativeStop = await Promise.allSettled([stopNative()]); stopNative.validateLocal();
     assert(stopNative.capture.lastAssistant?.stopReason === "stop", "Direct Pi native settlement missing");
     await options.persistResult?.(result);
+    if (nativeStop[0].status === "rejected") throw nativeStop[0].reason;
     await stopPi();
     return result;
-  } catch (error) { failure = error; kill(); throw error; }
+  } catch (error) { failure = evidence.failureReason() ?? error; kill(); throw failure; }
   finally {
     clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
     process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);

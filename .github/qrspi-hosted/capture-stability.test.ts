@@ -179,3 +179,46 @@ test("late session-span failure cannot retain an eligible approval or be masked 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const timing of ["before-complete", "concurrent"] as const) test(`shared stdout upload failure ${timing} retains unread native answer and original error through cleanup`, async () => {
+  const root = await mkdtemp(join(tmpdir(), "shared-capture-failure-")), app = join(root, "app"), home = join(root, "host");
+  const saved = new Map<string, any>();
+  await mkdir(app); await mkdir(join(home, "pi"), { recursive: true }); await writeFile(join(home, "pi/models.json"), "{}");
+  localGit(app, ["init", "-q"]); await writeFile(join(app, "answer"), "base"); localGit(app, ["add", "answer"]);
+  localGit(app, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"]);
+  const base = localGit(app, ["rev-parse", "HEAD"]);
+  const sources = new Sources(root, home, [{ path: "app", repository: "local/source", branch: "refs/heads/local", commit: base }], undefined as any, false, "shared");
+  let rejectUpload = false;
+  const primary = Error("original shared stdout upload failed");
+  const evidence = new ExecutionEvidence(binding, "1-1", async () => { if (rejectUpload) throw primary; });
+  const dev = new Development({ schemaVersion: 2, process: "shared", thread: "capture", member: "app", task: "Review", acceptanceCriteria: ["Exact candidate"] },
+    sources, home, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); }, new AbortController().signal, base);
+  try {
+    await dev.beginReview();
+    const launch = await dev.allocate("reviewer-1");
+    const result = { candidate: base, approval: "approve", summary: "Reviewed candidate", findings: [] };
+    await writeFile(join(launch.dir, "sessions/session.jsonl"), [
+      { type: "session", id: "native-shared" },
+      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify(result) }] } },
+    ].map(v => JSON.stringify(v)).join("\n") + "\n");
+    await writeFile(join(launch.dir, "pi-events.log"), JSON.stringify({ type: "agent_end" }) + "\n");
+    rejectUpload = true;
+    if (timing === "before-complete") {
+      evidence.event("pi", {}, { source: "pi-events.log", event: { type: "prior_stdout" } });
+      await assert.rejects(evidence.flush(), error => error === primary);
+    }
+    await assert.rejects(dev.complete("reviewer-1"), error => error === primary);
+    const retained = saved.get("cycles/1/results/reviewer-1.json");
+    assert.equal(retained.result.approval, "approve"); assert.equal(retained.candidate, base);
+    assert.equal(retained.session.executionId, "1-1"); assert.equal(retained.role, "reviewer-1");
+    assert(!saved.has("cycles/1/evaluations/reviewer-1.json")); assert.equal(dev.state.evaluations.length, 0);
+    await assert.rejects(dev.assess()); assert.notEqual(dev.state.status, "accepted");
+    await assert.rejects(dev.closeAgents(), error => error === primary);
+    assert.equal(saved.get("cycles/1/interrupted/reviewer-1.json").resultRecorded, true);
+    assert.equal(saved.get("progress.json").roles[0].status, "failed");
+  } finally {
+    await dev.closeAgents().catch(() => {}); await evidence.close().catch(() => {});
+    for (const task of sources.tasks) { localGit(app, ["worktree", "remove", "--force", sources.directory(task)]); localGit(app, ["branch", "-D", task.branch]); }
+    await rm(root, { recursive: true, force: true });
+  }
+});

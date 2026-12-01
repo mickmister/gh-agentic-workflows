@@ -16,7 +16,9 @@ export function observePi(dir: string, evidence: ExecutionEvidence, session: Ses
     diagnostic: event => evidence.event("pi", evidence.scope(session), { source: "capture", event }),
   });
   let chain = Promise.resolve(), failure: unknown;
-  const poll = () => { chain = chain.then(async () => { if (!failure) await capture.collect(); }).catch(error => { failure ??= error; failed(error); }); };
+  const poll = () => { chain = chain.then(async () => { if (!failure) await capture.collect(); }).catch(error => {
+    failure ??= evidence.failureReason() ?? error; failed(failure);
+  }); };
   const timer = setInterval(poll, 1000); timer.unref();
   let stopped: Promise<void> | undefined;
   return Object.assign(() => stopped ??= (async () => {

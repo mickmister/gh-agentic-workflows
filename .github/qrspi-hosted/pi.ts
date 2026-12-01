@@ -57,13 +57,26 @@ export async function nativeFiles(dir: string, snapshotOnly = false, options: { 
 }
 /** Export complete appended native rows while a process is alive, not only on exit. */
 export function observeNative(dir: string, evidence?: ExecutionEvidence, session?: SessionIdentity) {
-  const capture = new NativeCapture(dir, row => evidence?.event("native", evidence.scope(session), row), () => evidence?.flush() ?? Promise.resolve());
+  let transportFailure: unknown;
+  // Continue bounded local parsing after a transport failure. A locally valid
+  // answer may be retained separately, but cannot grant successful settlement.
+  const capture = new NativeCapture(dir, row => {
+    if (!transportFailure) try { evidence?.event("native", evidence.scope(session), row); }
+    catch (error) { transportFailure ??= evidence?.failureReason() ?? error; }
+  }, async () => {
+    if (!transportFailure) try { await evidence?.flush(); }
+    catch (error) { transportFailure ??= evidence?.failureReason() ?? error; }
+  });
   let chain = Promise.resolve(), failure: unknown;
   const collect = async () => { if (!failure) await capture.collect(); };
   const poll = () => { chain = chain.then(collect).catch(error => { failure ??= error; }); };
   const timer = setInterval(poll, 5000); timer.unref();
-  const stop = async () => { clearInterval(timer); poll(); await chain; if (failure) throw failure; };
-  return Object.assign(stop, { capture });
+  const validateLocal = () => { if (failure) throw failure; capture.assertComplete(); };
+  const stop = async () => {
+    clearInterval(timer); poll(); await chain; validateLocal();
+    if (transportFailure) throw transportFailure;
+  };
+  return Object.assign(stop, { capture, validateLocal });
 }
 export function verifyNative(lines: string[]) {
   const messages = lines.filter(Boolean).map(line => JSON.parse(line))
