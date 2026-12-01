@@ -7,7 +7,7 @@ import { assert } from "./core.ts";
 import type { DevelopmentBinding as Binding } from "./development-context.ts";
 import { configurePi } from "./pi.ts";
 import { serveTools } from "./tools.ts";
-import { Development, type DevelopmentRequest, type DevelopmentRole } from "./development.ts";
+import { Development, developmentEvaluators, type DevelopmentRequest, type DevelopmentRole } from "./development.ts";
 import type { Sources } from "./source.ts";
 import type { ExecutionEvidence } from "./execution.ts";
 
@@ -51,7 +51,10 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   combined.addEventListener("abort", stop, { once: true }); process.once("SIGTERM", stop); process.once("SIGINT", stop);
   try {
     combined.throwIfAborted(); await development.progress("starting", options.reviewBase ? "evaluate" : "implement");
-    const inputs = Object.entries(options.inputs ?? {}).flatMap(([key, value]) => ["--input", `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`]);
+    const configured = request.schemaVersion === 2 && request.reviewers === 3 ? {
+      agents: developmentEvaluators(request).map(role => ({ role, model: process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL ?? "" })),
+    } : {};
+    const inputs = Object.entries({ ...configured, ...options.inputs }).flatMap(([key, value]) => ["--input", `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`]);
     child = spawn(process.env.WORKFLOW_SPECIFY ?? process.env.QRSPI_SPECIFY ?? here("../qrspi-spec-kit/.venv/bin/specify"), ["workflow", "run", join(dir, "development.yml"), "--json", ...inputs],
       { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout!.on("data", chunk => { output += chunk; if (Buffer.byteLength(output) > 2_000_000) stop(); });

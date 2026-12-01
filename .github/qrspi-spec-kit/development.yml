@@ -1,7 +1,7 @@
 schema_version: '1.0'
 workflow:
   id: implement-review-test
-  name: Implement then two reviewers and tester
+  name: Implement then configured reviewers and tester
   version: 0.1.0
 inputs:
   implementer_model:
@@ -37,7 +37,7 @@ steps:
       - id: evaluators
         type: fan-out
         items: '{{ inputs.agents | from_json }}'
-        max_concurrency: 3
+        max_concurrency: 4
         step:
           id: evaluate
           type: prompt

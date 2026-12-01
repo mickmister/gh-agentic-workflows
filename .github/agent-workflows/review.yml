@@ -16,7 +16,7 @@ steps:
   - id: evaluators
     type: fan-out
     items: '{{ inputs.agents | from_json }}'
-    max_concurrency: 3
+    max_concurrency: 4
     step:
       id: evaluate
       type: prompt

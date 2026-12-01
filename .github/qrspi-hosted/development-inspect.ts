@@ -3,7 +3,7 @@ import { assert } from "./core.ts";
 import type { DevelopmentBinding as Binding } from "./development-context.ts";
 import { digest, type PrivateStore } from "./storage.ts";
 import { nativeSummary } from "./analyze-native.ts";
-import { evaluators } from "./development.ts";
+import { evaluators, developmentEvaluators } from "./development.ts";
 import { projectCacheSummary } from "./project-cache.ts";
 
 // Return selected constants, never native/provider prose or captured shell output.
@@ -39,7 +39,8 @@ export async function inspectDevelopment(store: PrivateStore, key: string, bindi
   const state = (await store.read(`${key}/progress.json`))?.value;
   assert(state && digest(state.binding) === digest(binding) && state.executionId === identity.executionId && state.cycle <= 4, "Development progress binding mismatch");
   const agents: unknown[] = [];
-  for (let cycle = 1; cycle <= state.cycle; cycle++) for (const role of ["implementer", ...evaluators]) {
+  const roles = identity.request ? developmentEvaluators(identity.request) : evaluators;
+  for (let cycle = 1; cycle <= state.cycle; cycle++) for (const role of ["implementer", ...roles]) {
     const archive = (await store.read(`${key}/cycles/${cycle}/native/${role}.json`))?.value;
     const interrupted = archive ? undefined : (await store.read(`${key}/cycles/${cycle}/interrupted/${role}.json`))?.value;
     const retained = archive ?? interrupted;

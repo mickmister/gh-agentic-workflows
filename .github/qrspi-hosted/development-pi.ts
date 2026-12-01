@@ -8,7 +8,7 @@ import { assert } from "./core.ts";
 import { developmentControl } from "./development-control.ts";
 
 const extra = process.argv.slice(4);
-assert(process.argv[2] === "-p" && (extra.length === 0 || extra.length === 2 && extra[0] === "--model" && extra[1]) && /^development:(implementer|reviewer-1|reviewer-2|tester)$/.test(process.argv[3]), "Unexpected development assignment");
+assert(process.argv[2] === "-p" && (extra.length === 0 || extra.length === 2 && extra[0] === "--model" && extra[1]) && /^development:(implementer|reviewer-[123]|tester)$/.test(process.argv[3]), "Unexpected development assignment");
 const role = process.argv[3].slice("development:".length);
 const launch = await developmentControl("allocate", role, extra[1]);
 await writeFile(join(launch.dir, "process.json"), JSON.stringify({ launcherPid: process.pid }), { mode: 0o600 });

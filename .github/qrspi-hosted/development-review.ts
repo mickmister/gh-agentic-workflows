@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assert, type Pin } from "./core.ts";
 import { developmentThread } from "./development-context.ts";
 import type { DevelopmentProgress, DevelopmentRequest } from "./development.ts";
+import { developmentEvaluators } from "./development.ts";
 import type { DevelopmentDelivery } from "./development-delivery.ts";
 import { reviewDraft } from "./review-draft.ts";
 import { specKitTurn } from "./spec-kit-turn.ts";
@@ -25,7 +26,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     }
     assert(area === "evidence" && operation === "read", "Review author has only assignment and read-only evidence capabilities");
     const name = args.name, offset = args.offset ?? 0;
-    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result)\.json$|^cycles\/[1-4]\/environment\.json$|^cycles\/[1-4]\/(?:native|interrupted)\/(?:implementer|reviewer-1|reviewer-2|tester)\.json$|^delivery\/(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
+    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result)\.json$|^cycles\/[1-4]\/environment\.json$|^cycles\/[1-4]\/(?:native|interrupted)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
       deep && typeof name === "string" && /^(?:evidence\/(?:chunks\/\d{6}|spans\/[a-f0-9]{16})|review-author\/(?:native|draft)|errors\/[1-9]\d*-[1-9]\d*|engine)\.json$/.test(name), "Evidence reference outside assigned development execution");
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     const value = await read(name);
@@ -50,7 +51,7 @@ export async function authorDevelopmentReview(input: {
     evaluations: state.evaluations.map(e => ({ ...e, summary: e.summary.slice(0, 4000), findings: e.findings.slice(0, 10).map(f => f.slice(0, 1500)) })),
     history: state.history.map(h => ({ cycle: h.cycle, candidate: h.candidate, testsPassed: h.testsPassed, approvals: h.evaluations.map(e => ({ role: e.role, approval: e.approval })) })),
     assessment: input.assessment, previousBody: input.previousBody,
-    evidence: { roleArchives: Array.from({ length: state.cycle }, (_, i) => ["implementer", "reviewer-1", "reviewer-2", "tester"].map(r => `cycles/${i + 1}/native/${r}.json`)).flat(),
+    evidence: { roleArchives: Array.from({ length: state.cycle }, (_, i) => ["implementer", ...developmentEvaluators(request)].map(r => `cycles/${i + 1}/native/${r}.json`)).flat(),
       source: "source-vector.json", environmentMaintenance: "cycles/<cycle>/environment.json includes candidate-bound Git declarations and task-local setup explanations", assessment: deep ? "assessment.json" : null, deliveryReceipts: delivery.receipts,
       initialReview: deep ? "review-author/native.json" : null, engine: deep ? "engine.json" : null, failure: deep ? `errors/${state.executionId}.json` : null,
       executionChunks: deep ? "evidence/chunks/000001.json onwards; stop at a missing object. OTLP span IDs are referenced by execution events." : null } };

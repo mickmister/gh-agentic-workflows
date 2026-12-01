@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import { developmentRequest, evaluation, resolveDevelopmentRequest } from "./development.ts";
+import { developmentRequest, evaluation, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
 import { Sources } from "./source.ts";
 import { localGit } from "./workspace.ts";
@@ -17,6 +17,9 @@ test("standalone identity is tracker-free, strict and preserves exact historical
   const request = { schemaVersion: 2, process: "run-1", thread: "conversation-1", member: "app", baseCommit: "a".repeat(40), task: "Fix source", acceptanceCriteria: ["Checks pass"], publishCandidate: false };
   assert.deepEqual(developmentContext(seed, 2), seed);
   assert.deepEqual(developmentRequest(request), request);
+  assert.deepEqual(developmentEvaluators(developmentRequest({ ...request, reviewers: 3 })), ["reviewer-1", "reviewer-2", "reviewer-3", "tester"]);
+  assert.deepEqual(developmentEvaluators(developmentRequest(request)), ["reviewer-1", "reviewer-2", "tester"]);
+  for (const reviewers of [0, 1, 4, "3", 2.5]) assert.throws(() => developmentRequest({ ...request, reviewers }));
   assert.equal("bead" in developmentBinding(seed, developmentRequest(request)), false);
   for (const field of ["bead", "testCommands", "setupCommands", "dolt_commit"]) assert.throws(() => developmentRequest({ ...request, [field]: "hidden" }));
   assert.throws(() => developmentContext({ ...seed, collection_id: "hidden" }, 2));
@@ -56,7 +59,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     let body = ""; for await (const part of req) body += part;
     const payload = JSON.parse(body);
     const text = payload.messages.map((m: any) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p: any) => p.text ?? "").join("\n") : "").join("\n");
-    const role = text.match(/Assigned role: (implementer|reviewer-1|reviewer-2|tester)/)?.[1];
+    const role = text.match(/Assigned role: (implementer|reviewer-[123]|tester)/)?.[1];
     assert(role); cycle = Number(text.match(/"cycle":(\d+)/)?.[1]); assert(cycle > 0);
     const key = `${mode}-${cycle}-${role}`, round = rounds.get(key) ?? 0; rounds.set(key, round + 1);
     if (role === "implementer" && round === 0) {
@@ -120,9 +123,9 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       }
       const candidate = text.match(/"candidate":"([a-f0-9]{40})"/)?.[1]; assert(candidate);
       active++; maximum = Math.max(maximum, active);
-      await new Promise<void>(ok => { waiting.push(ok); if (waiting.length === 3) waiting.splice(0).forEach(resolve => resolve()); });
+      await new Promise<void>(ok => { waiting.push(ok); if (waiting.length === (mode.startsWith("standalone-three") ? 4 : 3)) waiting.splice(0).forEach(resolve => resolve()); });
       active--;
-      const approve = mode.startsWith("standalone") || mode === "failed-tests" || mode === "retry" && (cycle > 1 || role !== "reviewer-1");
+      const approve = (mode.startsWith("standalone") || mode === "failed-tests" || mode === "retry" && (cycle > 1 || role !== "reviewer-1")) && !(mode === "standalone-three-rejected" && role === "reviewer-3");
       delta = { role: "assistant", content: JSON.stringify({ candidate, approval: approve ? "approve" : "reject", summary: `Independent ${role}`, findings: approve ? [] : ["Fixture requires another pass"] }) };
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -135,8 +138,8 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks"]) {
-      cycle = 0;
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected"]) {
+      cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
       localGit(app, ["add", "."]);
@@ -148,19 +151,20 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const libraryCommit = localGit(library, ["rev-parse", "HEAD"]); await writeFile(join(library, "setup.txt"), "mutable sibling setup\n");
       const sources = new Sources(root, directory, [{ path: "app", repository: "owner/app", branch: "refs/heads/feature", commit: baseCommit },
         { path: "library", repository: "other-owner/library", branch: "refs/heads/main", commit: libraryCommit }], {} as any, true, mode);
-      const request = developmentRequest(mode.startsWith("standalone") ? { schemaVersion: 2, process: mode, thread: "conversation", member: "app", task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"], publishCandidate: false } : { schemaVersion: 1, process: mode, bead: "task-fixture", member: "app", baseCommit, task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"],
+      const request = developmentRequest(mode.startsWith("standalone") ? { schemaVersion: 2, process: mode, thread: "conversation", member: "app", task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"], publishCandidate: false, ...(mode.startsWith("standalone-three") ? { reviewers: 3 } : {}) } : { schemaVersion: 1, process: mode, bead: "task-fixture", member: "app", baseCommit, task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"],
         setupCommands: [[process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path').join(process.env.HOME,'.npm','cache','a','b','c','d','e','f','g','h','i');fs.mkdirSync(p,{recursive:true});fs.writeFileSync(require('node:path').join(p,'index.json'),'package-cache-not-native-evidence')"]],
         testCommands: [[process.execPath, "-e", mode === "failed-tests" ? "process.exit(1)" : "if(!require('node:fs').readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]], publishCandidate: false });
       const binding = developmentBinding({ workspace: "fixture", workspace_ref: "ws-fixture" }, request);
       const key = `development/${digest(binding)}`;
-      saved.set("identity.json", { binding, executionId: "1-1" });
+      saved.set("identity.json", { binding, executionId: "1-1", request });
       const evidence = new ExecutionEvidence(binding, "1-1", async (suffix, value) => { saved.set(`evidence/${suffix}`, structuredClone(value)); });
       try {
         const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); });
-        const accepted = mode === "retry" || mode === "standalone";
+        const accepted = mode === "retry" || mode === "standalone" || mode === "standalone-three";
         assert.equal(result.status, accepted ? "accepted" : "exhausted");
-        assert.equal(result.cycle, mode === "standalone" ? 1 : mode === "retry" ? 2 : 4); assert.equal(maximum, 3);
-        assert.equal(result.evaluations.length, 3); assert.equal(new Set(result.evaluations.map(e => e.sessionId)).size, 3);
+        const count = developmentEvaluators(request).length;
+        assert.equal(result.cycle, mode === "standalone" || mode === "standalone-three" ? 1 : mode === "retry" ? 2 : 4); assert.equal(maximum, count);
+        assert.equal(result.evaluations.length, count); assert.equal(new Set(result.evaluations.map(e => e.sessionId)).size, count);
         assert(result.history.every(h => h.evaluations.every(e => e.candidate === h.candidate) && h.testsPassed === (!["failed-tests", "standalone-no-checks", "standalone-failed-checks"].includes(mode))));
         if (mode.startsWith("standalone")) {
           assert.equal("bead" in result.binding, false);
@@ -199,7 +203,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           return { Contents: [...saved.keys()].filter(k => k.startsWith("evidence/")).map(k => ({ Key: `fixture/${key}/${k}` })) };
         } } };
         const summary = await inspectDevelopment(read as any, key, binding);
-        assert.equal(summary.agents.length, result.cycle * 4); assert.equal(summary.evidence.unresolvedOperations, 0);
+        assert.equal(summary.agents.length, result.cycle * (count + 1)); assert.equal(summary.evidence.unresolvedOperations, 0);
         assert(summary.evidence.spans > 0); assert.equal(summary.engine.status, "completed");
         assert.equal(JSON.stringify(summary).includes("fixed cycle"), false, "Inspection must not emit native payloads");
       } finally { await evidence.close(); }

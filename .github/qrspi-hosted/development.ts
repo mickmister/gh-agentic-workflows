@@ -14,7 +14,7 @@ import { observePi } from "./live-session.ts";
 import { environmentSources, workspaceSource, environmentReport, environmentGitEvidence, candidateDiff } from "./project-environment.ts";
 
 export const evaluators = ["reviewer-1", "reviewer-2", "tester"] as const;
-export type DevelopmentRole = "implementer" | typeof evaluators[number];
+export type DevelopmentRole = "implementer" | typeof evaluators[number] | "reviewer-3";
 type LegacyDevelopmentRequest = {
   schemaVersion: 1; process: string; bead: string; member: string; baseCommit: string;
   task: string; acceptanceCriteria: string[]; testCommands: string[][]; setupCommands?: string[][];
@@ -23,16 +23,20 @@ type LegacyDevelopmentRequest = {
 export type DevelopmentRequest = LegacyDevelopmentRequest | {
   schemaVersion: 2; process: string; thread: string; member: string; baseCommit?: string;
   task: string; acceptanceCriteria: string[]; publishCandidate?: boolean; delivery?: "auto" | "pull-request";
-  taskRef?: { system: string; workspace: string; id: string };
+  taskRef?: { system: string; workspace: string; id: string }; reviewers?: 2 | 3;
 };
+export function developmentEvaluators(request: DevelopmentRequest): readonly Exclude<DevelopmentRole, "implementer">[] {
+  return request.schemaVersion === 2 && request.reviewers === 3 ? ["reviewer-1", "reviewer-2", "reviewer-3", "tester"] : evaluators;
+}
 export function developmentRequest(value: any): DevelopmentRequest {
   assert(value && (value.schemaVersion === 1 || value.schemaVersion === 2) && typeof value.process === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(value.process), "Invalid development identity");
   if (value.schemaVersion === 1) assert(typeof value.bead === "string" && /^[\w.:-]{1,100}$/.test(value.bead), "Invalid development identity");
   else {
-    const fields = ["schemaVersion", "process", "thread", "member", "baseCommit", "task", "acceptanceCriteria", "publishCandidate", "taskRef", "delivery"];
+    const fields = ["schemaVersion", "process", "thread", "member", "baseCommit", "task", "acceptanceCriteria", "publishCandidate", "taskRef", "delivery", "reviewers"];
     assert(Object.keys(value).every(key => fields.includes(key)) && typeof value.thread === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value.thread), "Invalid standalone development fields");
     if (value.taskRef !== undefined) assert(value.taskRef && Object.keys(value.taskRef).sort().join(",") === "id,system,workspace" &&
       Object.values(value.taskRef).every(v => typeof v === "string" && v.length > 0 && v.length <= 200), "Invalid optional tracker reference");
+    assert(value.reviewers === undefined || value.reviewers === 2 || value.reviewers === 3, "Reviewer count must be 2 or 3");
   }
   assert(typeof value.member === "string" && value.member.length > 0 && value.member.length <= 100 &&
     (value.schemaVersion === 2 && value.baseCommit === undefined || typeof value.baseCommit === "string" && /^[a-f0-9]{40}$/.test(value.baseCommit)), "Source member and valid optional legacy base required");
@@ -53,7 +57,7 @@ export function resolveDevelopmentRequest(request: DevelopmentRequest, members: 
   assert(member && /^[a-f0-9]{40}$/.test(member.commit), "Requested source branch was not resolved");
   return { ...request, baseCommit: request.baseCommit ?? member.commit };
 }
-export type Evaluation = { role: typeof evaluators[number]; sessionId: string; candidate: string; approval: "approve" | "reject"; summary: string; findings: string[] };
+export type Evaluation = { role: Exclude<DevelopmentRole, "implementer">; sessionId: string; candidate: string; approval: "approve" | "reject"; summary: string; findings: string[] };
 export function evaluation(value: any, role: Evaluation["role"], sessionId: string, candidate: string): Evaluation {
   assert(value?.candidate === candidate && ["approve", "reject"].includes(value.approval) && typeof value.summary === "string" &&
     value.summary.length > 0 && value.summary.length <= 12000 && Array.isArray(value.findings) && value.findings.length <= 50 &&
@@ -123,7 +127,7 @@ export class Development {
   }
   async allocate(role: DevelopmentRole, model?: string) {
     this.signal.throwIfAborted();
-    assert(["implementer", ...evaluators].includes(role) && !this.agents.has(role) && this.state.status === "running", "Role already allocated or unavailable");
+    assert(["implementer", ...developmentEvaluators(this.request)].includes(role) && !this.agents.has(role) && this.state.status === "running", "Role already allocated or unavailable");
     assert((this.reviewBase ? role !== "implementer" && this.candidateTask : this.implementation) && (role === "implementer" ? !this.state.candidate : this.state.candidate), "Role order/candidate mismatch");
     const task = role === "implementer" ? this.implementation! : await this.sources.create(`c${this.state.cycle}-${role}`, this.request.member, this.state.candidate);
     const dir = join(this.home, "agents", `c${this.state.cycle}-${role}`);
@@ -277,8 +281,9 @@ export class Development {
     return { candidate };
   }
   async assess() {
-    assert(this.state.candidate && this.candidateTask && evaluators.every(role => this.agents.get(role)?.result), "All three evaluations are required");
-    assert(new Set(this.state.evaluations.map(e => e.sessionId)).size === 3 && this.state.evaluations.length === 3, "Distinct evaluator receipts required");
+    const required = developmentEvaluators(this.request);
+    assert(this.state.candidate && this.candidateTask && required.every(role => this.agents.get(role)?.result), "All configured evaluations are required");
+    assert(new Set(this.state.evaluations.map(e => e.sessionId)).size === required.length && this.state.evaluations.length === required.length, "Distinct evaluator receipts required");
     assert(localGit(this.sources.directory(this.candidateTask), ["rev-parse", "HEAD"]) === this.state.candidate && !localGit(this.sources.directory(this.candidateTask), ["status", "--porcelain"]), "Frozen candidate changed");
     const tester = this.agents.get("tester")!;
     const requiredCount = this.request.schemaVersion === 1 ? this.request.testCommands.length : tester.requiredChecks?.length ?? 0;
