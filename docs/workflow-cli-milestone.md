@@ -1,0 +1,186 @@
+# Portable workflow CLI: delivered milestone and limits
+
+This is a **bounded milestone 1**, not the complete [specification](workflow-cli-spec.md).
+The existing QRSPI launchers are unchanged. No review or methodology acceptance is
+inferred from these commands. Spec Kit remains the only scheduler. There is no
+Devframe dependency, alternate engine, S3 definition registry, workflow dispatch,
+artifact upload, keyword chooser, or agent delegation in this slice.
+
+## Reproduce
+
+Use the existing package-lock and frozen Spec Kit lock, not a new project flake:
+
+```sh
+npm ci --prefix .github/qrspi-hosted --ignore-scripts
+uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
+cd .github/qrspi-hosted
+npm run check
+npm run test:workflow
+npm run workflow -- --help
+```
+
+Node >=22.19, Git, and uv 0.13.7 are the existing supported bootstrap tools.
+`runner/fixtures/flake.nix` and its lock pin nixpkgs, but serve the separate
+benchmark toolchain; do not import the entire workspace into the Nix store to run
+this CLI. No missing tools required ad-hoc Nix installation in implementation.
+Spec Kit is the locked third-party Python engine; all new first-party code is
+TypeScript. npm audit currently reports vulnerabilities in existing dependencies;
+this change does not replace or upgrade the pinned runtime.
+
+## Scope of the supported graph
+
+`workflow-entry.ts` reads the definition and resources using `git show` at the
+request's exact 40-character commit, checks regular Git file modes, operator
+workspace/repository binding and capabilities, and compiles registered capability
+steps into Spec Kit shell steps. It never iterates to schedule steps itself.
+The currently supported YAML profile adds `x-portable` to the Spec Kit header:
+
+```yaml
+schema_version: '1.0'
+workflow: { id: author-chosen, name: Example, version: 0.1.0 }
+x-portable:
+  inputs: [message]
+  files: [fixtures/portable/check.test.mjs]
+steps:
+  - id: author-chosen-check
+    type: capability
+    adapter: node-test
+    file: fixtures/portable/check.test.mjs
+```
+
+This **narrow extension profile is not arbitrary Spec Kit YAML**. The sole adapter
+is `node-test`, authorized by `execute-tests`. Inputs must match declared string
+keys exactly and are written to private `inputs.json`. Declared resources must be
+under `fixtures/`. Unknown YAML fields, step types, adapters, input keys, source
+members, and request capabilities reject before execution. Two fixture graphs in
+`.github/qrspi-hosted/fixtures/portable/` use the same adapter with different IDs
+and step counts, without any host ID allowlist or copied launcher.
+
+This adapter runs trusted author-supplied Node test code with a minimal environment
+(PATH, private HOME and LANG); no provider/storage/inference credentials are
+passed. **It is not an OS sandbox**: tests have the operator's filesystem/network
+permissions. Only use trusted graph commits and resources. Public hostile workflow
+execution needs container isolation and a separate authority-qualified adapter.
+No source mutation, Pi agents/prompts, dynamic roles, parallel fanout, reviewer
+methodology or orchestrator selection is implemented in this profile. Those are
+remaining architecture milestones, not simulated by these command fixtures.
+
+## Configuration and example
+
+The operator supplies an absolute checkout with the requested Git objects already
+present, a bound workspace, and the capabilities authorized for that workspace.
+Configuration must be trusted, not obtained from task prose or graph inputs. For
+example, from the repository root, create private files under `$HOME`:
+
+```sh
+# Fill these operator-specific bindings with your actual authorized workspace.
+export WORKFLOW_WORKSPACE_HANDLE=local-fixture
+export WORKFLOW_WORKSPACE_REF=local-fixture-v1
+export WORKFLOW_REPOSITORY_ROOT="$PWD"
+export WORKFLOW_CHECKOUT="$(mktemp -d "$HOME/workflow-fixture.XXXXXX")"
+mkdir -p "$WORKFLOW_CHECKOUT/fixtures/portable"
+cp .github/qrspi-hosted/fixtures/portable/* "$WORKFLOW_CHECKOUT/fixtures/portable/"
+git -C "$WORKFLOW_CHECKOUT" init -q
+git -C "$WORKFLOW_CHECKOUT" add fixtures
+git -C "$WORKFLOW_CHECKOUT" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'Private fixture source'
+export WORKFLOW_COMMIT="$(git -C "$WORKFLOW_CHECKOUT" rev-parse HEAD)"
+```
+
+The private fixture repository includes only the three declared fixture files.
+The assigned source repository is never committed by these commands. For candidate testing, `test:workflow` creates a private disposable Git
+repository, commits only fixture resources, and uses the resulting **actual** SHA
+without committing the assignment worktree. It does not pretend untracked files
+are contained in HEAD.
+
+```sh
+node --input-type=module <<'JS'
+import { writeFileSync } from 'node:fs';
+const e = process.env;
+writeFileSync(`${e.HOME}/workflow-config.json`, JSON.stringify({
+  repository: 'mickmister/gh-agentic-workflows', checkout: e.WORKFLOW_CHECKOUT,
+  workspace: {handle:e.WORKFLOW_WORKSPACE_HANDLE,ref:e.WORKFLOW_WORKSPACE_REF},
+  capabilities:['execute-tests']
+}), {mode:0o600});
+writeFileSync(`${e.HOME}/workflow-request.json`, JSON.stringify({
+  schemaVersion:1,requestId:'portable-fixture-1',mode:'workflow',
+  workflow:{repository:'mickmister/gh-agentic-workflows',commit:e.WORKFLOW_COMMIT,
+    path:'fixtures/portable/one.yml'},
+  inputs:{message:'portable'},
+  workspace:{handle:e.WORKFLOW_WORKSPACE_HANDLE,ref:e.WORKFLOW_WORKSPACE_REF},
+  sources:[],policy:{capabilities:['execute-tests'],timeoutSeconds:30}
+}), {mode:0o600});
+JS
+```
+
+```sh
+cd "$WORKFLOW_REPOSITORY_ROOT/.github/qrspi-hosted"
+npm run workflow -- validate --request "$HOME/workflow-request.json" --config "$HOME/workflow-config.json" --json
+npm run workflow -- run --request "$HOME/workflow-request.json" --config "$HOME/workflow-config.json" --runtime local --state-dir "$HOME/workflow-state" --wait --json
+# Use returned runId:
+npm run workflow -- inspect RUN_ID --state-dir "$HOME/workflow-state" --json
+npm run workflow -- status RUN_ID --state-dir "$HOME/workflow-state" --json
+```
+
+Use the direct Node entry rather than `npm run` when stdout must contain **only**
+one JSON value; npm prints its own script banner. Errors return a versioned JSON
+error and nonzero exit. Help is human-readable. `run` requires `local --wait` and
+runs in the foreground: **prompt asynchronous Docker/Actions handles are not yet
+implemented**. This exception to the target spec is explicit, not a claimed parity
+transport. Successful exit means command-graph completion, never approval.
+
+## Durable API and recovery
+
+`workflow-contract.ts` exports strict validation, canonical hashing and exact engine
+identity. `workflow-run.ts` exports a provider-neutral `Runs` API. Identity includes
+the complete effective request, runtime and pinned engine. Request ID reuse with
+any differing input is a conflict. Stable IDs deliberately fence the whole private
+state directory; use a separate directory for a separate authority scope.
+
+The API uses exclusive per-run lock files and atomic synced record replacement.
+Intent is persisted before launch. Any exception after entering provider launch
+is conservatively `uncertain`. An identical retry returns the record without
+launching again. Status reconciliation is a separate provider operation correlated
+by stable run ID; the local CLI has no automatic uncertain recovery. A crash while
+holding a lock requires read-only inspection and operator investigation before
+stale lock removal, **not** automatic TTL replay. Caller wait timeout leaves the
+provider active. Cancel records the request first, then asks the adapter to settle;
+only adapter-confirmed settlement may become canceled. These wait/cancel/provider
+edge contracts are deterministic fake-provider tests, not Docker/Actions evidence.
+The CLI intentionally rejects wait/cancel rather than advertising a background
+local service which does not exist. Never manually redispatch an uncertain run to
+obtain a passing verdict.
+
+Records/evidence reside in the explicit absolute private state directory, not in a
+disposable container or Actions artifact. Status/inspect are read-only and never
+replay. Interrupted nonterminal records are presented as uncertain. Inspect
+currently returns the complete compact request, engine/check result, timestamps,
+output/history locations and explicit cleanup/coverage limits; do not put secrets
+in inputs. Native engine JSON/output and `.specify/workflows/runs` remain private.
+Output is bounded to 2 MB; overflow fails and is explicitly marked truncated.
+Timeout kills only the owned process group. Engine close and kill request are
+recorded; descendant settlement is **not** claimed verified. No daemon prune or
+unrelated process cleanup is performed.
+
+## Evidence and remaining required work
+
+Implementation checks: TypeScript check; five new regression tests, including
+**real frozen Spec Kit execution of both graphs** through the same Node CLI,
+exact Git object reads despite dirty graph files, actual command assertions,
+native history completion, credential environment separation, duplicate fencing,
+unknown fields/capabilities/recipes, uncertain dispatch, cancel and wait timeout.
+This is command-only native engine evidence: there are no model sessions, costs,
+Pi spans, model-provider results, Docker/Actions runs or signed-cache qualification.
+Tests inspect the actual persisted native history rather than only a green CLI.
+
+Remaining: reusable graph-authored Pi-role/capability integration and native session
+inspection; fanout and methodology-owned acceptance adapters; Docker `--rm`/owned
+cleanup qualification; pinned shared image/package provenance; real Actions dispatch,
+private remote evidence and correlation reconciliation; authorized task chooser and
+selection record; asynchronous launch and provider CLI wait/cancel; recipe resolution,
+platform/cache hit/miss/change/signature/access/error tests. `nixRecipeId` always
+rejects as unsupported, never silently ignores or classifies failures as misses.
+No provider invocation or required independent review approval is claimed here.
+
+Observed full existing suite: 168 tests, 162 passed, six skipped, zero failures.
+Skipped coverage includes external publication/parser fixtures and gated native Nix
+checks; those are not claimed as executed qualification.
