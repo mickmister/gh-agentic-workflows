@@ -54,9 +54,21 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     let value = await read(name);
     let resolvedName = name;
-    if (value === undefined && deep && /^cycles\/[1-4]\/native\//.test(name)) {
-      resolvedName = name.replace("/native/", "/interrupted/");
-      value = await read(resolvedName);
+    let failureName: string | undefined;
+    if (deep && /^cycles\/[1-4]\/native\//.test(name)) {
+      const interruptedName = name.replace("/native/", "/interrupted/");
+      const interrupted = await read(interruptedName);
+      if (interrupted !== undefined) { resolvedName = interruptedName; value = interrupted; }
+      else {
+        const key = name.replace("/native/", "/capture-failure/");
+        const captureFailure = await read(key);
+        if (captureFailure !== undefined && value !== undefined) {
+          failureName = key;
+          const archive = value as any;
+          value = { ...archive, session: { ...archive.session, status: "failed" }, result: { ...archive.result, status: "failed" }, captureFailure,
+            evidenceStatus: "failed", provisionalArchive: name };
+        }
+      }
     }
     if (value === undefined) return { name, available: false };
     assert(args.view === undefined || args.view === "summary", "Unknown evidence view");
@@ -65,7 +77,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
       const archive = value as any;
       const rows = (archive.native ?? []).map((row: any) => typeof row === "string" ? JSON.parse(row) : row);
       value = { summary: nativeSummary(archive), sampled: true, retainedRows: rows.length,
-        source: resolvedName, resultRecorded: archive.resultRecorded, piCapture: archive.piCapture,
+        source: resolvedName, resultRecorded: archive.resultRecorded, piCapture: archive.piCapture, captureFailure: archive.captureFailure,
         sample: rows.filter((row: any) => row.type === "message").slice(-4).map((row: any) => ({
           timestamp: row.timestamp, role: row.message?.role, toolName: row.message?.toolName,
           isError: row.message?.isError, stopReason: row.message?.stopReason,
@@ -75,6 +87,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     const text = JSON.stringify(value);
     assert(offset <= text.length, "Evidence offset exceeds object");
     coverage.add(resolvedName);
+    if (failureName) coverage.add(failureName);
     return { name: resolvedName, requestedName: name, available: true, text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
   } };
 }

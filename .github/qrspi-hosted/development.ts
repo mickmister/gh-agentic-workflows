@@ -253,10 +253,11 @@ export class Development {
     agent.resultRecorded = true;
     if (nativeStop.status === "rejected") throw nativeStop.reason;
     if (piStop.status === "rejected") throw piStop.reason;
-    await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
-      nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir, false, { piEventsStreamed: true }),
-      piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id }, piCapture: agent.stopPi.capture.metrics() });
+    const files = await nativeFiles(agent.dir, false, { piEventsStreamed: true });
     await agent.finish(); await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true;
+    await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
+      nativeTruncated: agent.stopNative.capture.truncated, files,
+      piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id }, piCapture: agent.stopPi.capture.metrics() });
     await this.save(`cycles/${this.state.cycle}/capture/${role}.json`, { sessionId: agent.session.id,
       status: "complete", resultRecorded: true, pi: agent.stopPi.capture.metrics() });
     await this.progress(role === "implementer" ? "implementation-complete" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
@@ -267,7 +268,7 @@ export class Development {
     return { role, sessionId: agent.session.id, completed: true };
     } catch (error) {
       const primary = this.evidence.failureReason() ?? error;
-      agent.failed = true;
+      agent.failed = true; agent.closed = false;
       this.state.evaluations = this.state.evaluations.filter(value => value.sessionId !== agent.session.id);
       // Diagnostic storage can also be unavailable. Attempt both writes, preserving the primary failure.
       await Promise.allSettled([this.save(`cycles/${this.state.cycle}/capture-failure/${role}.json`, { sessionId: agent.session.id,

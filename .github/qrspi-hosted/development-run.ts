@@ -64,13 +64,13 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     assert(code === 0 && JSON.parse(output).status === "completed" && development.state.status !== "running", "Spec Kit development workflow did not settle");
     return development.state;
   } catch (error) {
-    failure = error; stop(); development.state.status = "uncertain";
-    await development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay");
-    throw error;
+    failure = evidence.failureReason() ?? error; stop(); development.state.status = "uncertain";
+    try { await development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"); } catch {}
+    throw failure;
   } finally {
     clearTimeout(timer); combined.removeEventListener("abort", stop); process.removeListener("SIGTERM", stop); process.removeListener("SIGINT", stop);
     await development.killAgents("SIGKILL"); clearTimeout(killTimer);
-    const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= error; } };
+    const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= evidence.failureReason() ?? error; } };
     await attempt(() => development.closeAgents());
     await attempt(() => bridge.close()); await attempt(() => rm(socketDir, { recursive: true, force: true }));
     await attempt(() => save("engine.json", { workflow: yaml, output, stderr, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state }));

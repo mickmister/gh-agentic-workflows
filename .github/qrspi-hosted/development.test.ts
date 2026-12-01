@@ -138,7 +138,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected"]) {
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "upload-failure"]) {
       cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
@@ -157,8 +157,21 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const binding = developmentBinding({ workspace: "fixture", workspace_ref: "ws-fixture" }, request);
       const key = `development/${digest(binding)}`;
       saved.set("identity.json", { binding, executionId: "1-1", request });
-      const evidence = new ExecutionEvidence(binding, "1-1", async (suffix, value) => { saved.set(`evidence/${suffix}`, structuredClone(value)); });
+      const uploadError = Error("original production-control stdout upload failed");
+      const evidence = new ExecutionEvidence(binding, "1-1", async (suffix, value: any) => {
+        if (mode === "upload-failure" && value.events?.some((event: any) => event.kind === "pi" && event.data?.event?.type === "agent_end")) throw uploadError;
+        saved.set(`evidence/${suffix}`, structuredClone(value));
+      });
       try {
+        if (mode === "upload-failure") {
+          await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
+            async (key, value) => { saved.set(key, structuredClone(value)); }), error => error === uploadError);
+          assert.equal(saved.get("engine.json").failure, uploadError.message);
+          assert.equal(saved.get("cycles/1/results/implementer.json").result.summary, "Implemented the fixture");
+          assert.equal(saved.get("progress.json").status, "uncertain");
+          assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
+          continue;
+        }
         const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); });
         const accepted = mode === "retry" || mode === "standalone" || mode === "standalone-three";
         assert.equal(result.status, accepted ? "accepted" : "exhausted");
@@ -206,7 +219,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         assert.equal(summary.agents.length, result.cycle * (count + 1)); assert.equal(summary.evidence.unresolvedOperations, 0);
         assert(summary.evidence.spans > 0); assert.equal(summary.engine.status, "completed");
         assert.equal(JSON.stringify(summary).includes("fixed cycle"), false, "Inspection must not emit native payloads");
-      } finally { await evidence.close(); }
+      } finally { await evidence.close().catch(error => { if (mode !== "upload-failure") throw error; }); }
     }
   } finally {
     server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok()));

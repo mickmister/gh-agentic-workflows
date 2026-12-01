@@ -123,11 +123,19 @@ test("validated worker rejection survives stdout failure without becoming an acc
 
 test("deep review discovers interrupted archives with exact coverage, without inventing completion", async () => {
   const name = "cycles/1/interrupted/reviewer-3.json";
-  const tools = reviewEvidenceTools({}, async key => key === name ? { backend: "spec-kit", resultRecorded: true, session: { status: "failed" }, native: [] } : undefined, true);
+  const tools = reviewEvidenceTools({}, async key => key === name ? { backend: "spec-kit", resultRecorded: true, session: { status: "failed" }, native: [] }
+    : key === "cycles/1/native/reviewer-3.json" ? { backend: "spec-kit", session: { status: "completed" }, native: [] } : undefined, true);
   const value = await tools.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/1/native/reviewer-3.json", view: "summary" } } });
   assert.equal((value as any).name, name);
   assert.deepEqual([...tools.coverage], [name]);
   assert(JSON.parse((value as any).text).resultRecorded);
+  assert.equal(JSON.parse((value as any).text).summary.resultStatus, "failed", "Interrupted terminal state supersedes a provisional successful archive");
+  const failureName = "cycles/1/capture-failure/reviewer-3.json";
+  const fallback = reviewEvidenceTools({}, async key => key === failureName ? { status: "failed", error: "late capture failure" }
+    : key === "cycles/1/native/reviewer-3.json" ? { backend: "spec-kit", session: { status: "completed" }, result: { status: "completed" }, native: [] } : undefined, true);
+  const page = await fallback.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/1/native/reviewer-3.json", view: "summary" } } });
+  assert.equal(JSON.parse((page as any).text).summary.resultStatus, "failed");
+  assert(fallback.coverage.has(failureName));
 });
 
 test("late session-span failure cannot retain an eligible approval or be masked by failed diagnostics", async () => {
@@ -161,6 +169,7 @@ test("late session-span failure cannot retain an eligible approval or be masked 
         await assert.rejects(dev.complete(role), error => error === primary);
         assert(saved.has("cycles/1/results/reviewer-1.json"));
         assert(!saved.has("cycles/1/evaluations/reviewer-1.json"));
+        assert(!saved.has("cycles/1/native/reviewer-1.json"), "Terminal span failure cannot leave a successful native archive");
       } else {
         if (role === "tester") {
           const argv = [process.execPath, "-e", "process.exit(0)"];
