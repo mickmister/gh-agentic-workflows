@@ -49,6 +49,24 @@ capability preparation must apply in both environments, with actual image/store
 warmth and provider differences recorded. This unified client and Actions adapter
 are not implemented by the bundle-review entry yet.
 
+### Optional Nix recipe input
+
+The common run request should accept optional `nixRecipeId`; an illustrative CLI
+flag is `--nix-recipe <id>`. This input applies to Docker and both CI entrypoints.
+It selects an exact requested starting environment, not a mutable alias or a grant
+of additional capabilities. The host resolves its pinned configuration/input
+manifest, checks authorization and platform, and looks up verified cached outputs.
+A cache miss can still realize the same recipe from its pinned inputs; an unknown
+recipe, platform mismatch or signature/access failure must remain distinguishable.
+
+When omitted, the agent can discover, choose or create its Nix configuration under
+the configured policy; no pre-existing recipe or proposal ceremony is required.
+An agent may extend or replace the starting configuration when authorized, but
+changed inputs produce a new recorded recipe identity. Never report the new
+environment under the supplied old recipe ID. Record requested and actually used
+recipes separately, retaining workflow/source/lock provenance. This optional field
+is part of the planned unified API, not a flag accepted by the current bundle entry.
+
 ### Two distinct GitHub Actions entrypoints
 
 These are required design contracts, not additional hosted-qualified workflows yet:
