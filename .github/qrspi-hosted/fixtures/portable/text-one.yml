@@ -1,0 +1,11 @@
+schema_version: '1.0'
+workflow: {id: author-text, name: Text analyst, version: 0.1.0}
+x-portable:
+  inputs: [message]
+  files: [fixtures/portable/text.md]
+steps:
+  - id: analysis
+    type: capability
+    adapter: pi-text
+    role: analyst
+    file: fixtures/portable/text.md

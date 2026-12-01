@@ -11,9 +11,10 @@ export const help = `workflow (milestone 1, repository-local Node 22.19+ entry)
   node --experimental-strip-types .github/qrspi-hosted/workflow.ts status|inspect RUN_ID --state-dir ABSOLUTE --json
 Configuration: trusted JSON {repository,checkout,workspace:{handle,ref},capabilities}.
 No default workspace or state directory. Run records/evidence are private local files.
-This bounded command-only Spec Kit fixture slice runs synchronously (--wait required).
-No model dispatch. node-test is the only adapter; capabilities: execute-tests.
-Docker, github-actions, task chooser, remote status/cancel/wait, Pi roles, fanout,
+This bounded Spec Kit fixture slice runs synchronously (--wait required).
+Adapters: node-test (execute-tests), pi-text (tool-less Pi, inference config required).
+Graph-authored text roles and bounded fanout supported; no role/graph-ID allowlist.
+Docker, github-actions, task chooser, remote status/cancel/wait, workspace-enabled Pi roles,
 additional source members and nixRecipeId resolution are NOT implemented and reject.
 validate reads exact local Git objects and graph resources; no builds/models/writes.
 A completed engine is NOT methodology approval. Do not put secrets in requests.
@@ -47,16 +48,22 @@ export async function main(args: string[]) {
   if(command === 'validate') { emit({schemaVersion:1,valid:true,workflow:request.workflow,definitionDigest:prepared.definitionDigest,engine:prepared.engine}); return; }
   assert(typeof flags['--state-dir'] === 'string','Explicit private state directory required');
   const runs=new Runs(flags['--state-dir']);
+  const interruption = new AbortController();
+  const interrupt = (signal: NodeJS.Signals) => interruption.abort(signal);
+  const onInt = () => interrupt('SIGINT'), onTerm = () => interrupt('SIGTERM');
+  process.on('SIGINT',onInt); process.on('SIGTERM',onTerm);
   const provider: Provider = {runtime:'local',async launch(record) {
-    const result=await executePrepared(prepared,join(runs.location(record.runId),'execution'));
+    const result=await executePrepared(prepared,join(runs.location(record.runId),'execution'),interruption.signal);
     await writeFile(join(runs.location(record.runId),'result.json'),JSON.stringify(result),{mode:0o600}); return {id:record.runId};
   },async status(record) {
     const result=JSON.parse(await readFile(join(runs.location(record.runId),'result.json'),'utf8'));
     return {state:result.state,provider:{id:record.runId,status:result.engineStatus,conclusion:result.state},evidence:result};
   },async cancel() { throw new Error('Local cancellation API unsupported'); }};
+  try {
   let record=await runs.launch(request,provider);
   if(record.state === 'queued') record=await runs.refresh(record.runId,provider);
   emit(record); if(record.state !== 'completed') process.exitCode=1;
+  } finally { process.removeListener('SIGINT',onInt); process.removeListener('SIGTERM',onTerm); }
 }
 if(process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2)).catch((error: unknown) => {
   const message = error instanceof Error && !('cmd' in error) ? error.message : 'Pinned source or configuration could not be read';

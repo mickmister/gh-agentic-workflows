@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, copyFile, readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { validateRequest, digest } from './workflow-contract.ts';
 import { Runs, type Provider } from './workflow-run.ts';
@@ -14,6 +14,12 @@ async function temporary(action: (dir:string)=>Promise<void>) { const dir=await 
 test('strict malformed/unknown input, pins, capability and recipe rejection',()=>{
   assert.equal(validateRequest(request()).mode,'workflow');
   for(const patch of [{extra:true},{mode:'task'},{schemaVersion:2},{workflow:{...request().workflow,commit:'main'}},{inputs:[]},{policy:{capabilities:['source-write'],timeoutSeconds:30}},{nixRecipeId:'unknown'},{workspace:{...request().workspace,extra:true}}]) assert.throws(()=>validateRequest({...request(),...patch}));
+  for (const field of ['repository','commit']) for (const value of [[request().workflow[field as 'repository'|'commit']],42,null,{}]) {
+    assert.throws(()=>validateRequest({...request(),workflow:{...request().workflow,[field]:value}}));
+  }
+  for (const field of ['repository','commit','member']) for (const value of [['valid'],42,null,{}]) {
+    assert.throws(()=>validateRequest({...request(),sources:[{repository:'owner/repo',commit:'a'.repeat(40),member:'app',[field]:value}]}));
+  }
   assert.equal(digest({a:1,b:2}),digest({b:2,a:1}));
 });
 test('durable intent, identical/conflicting retries, uncertain dispatch never replays, timeout and cancellations',async()=>temporary(async root=>{
@@ -91,3 +97,115 @@ test('CLI emits one versioned JSON error with a nonzero exit, no config required
     });
   }
 });
+
+test('invalid IDs reject before creating any state directory or lock path',async()=>temporary(async root=>{
+  const state=join(root,'not-created'), runs=new Runs(state);
+  const provider:Provider={runtime:'fake',async launch(){throw Error('unexpected');},async status(){throw Error('unexpected');},async cancel(){throw Error('unexpected');}};
+  for(const id of ['../escape','../../escape','', 'g'.repeat(64)]) {
+    await assert.rejects(runs.locked(id,async()=>{}),/Invalid run ID/);
+    await assert.rejects(runs.refresh(id,provider),/Invalid run ID/);
+    await assert.rejects(runs.wait(id,provider,1),/Invalid run ID/);
+  }
+  assert.deepEqual(await readdir(root),[]);
+}));
+test('wait deadline bounds delayed or stalled provider observations without replay or cancellation',async()=>temporary(async root=>{
+  for(const never of [false,true]) {
+    const runs=new Runs(join(root,String(never))); let effects=0, cancels=0, observations=0;
+    let settle!: (v:any)=>void;
+    const pending=new Promise<any>(ok=>settle=ok);
+    const provider:Provider={runtime:'fake',async launch(){effects++;return {id:'native'};},async status(){observations++;return pending;},async cancel(){cancels++;}};
+    const r=await runs.launch(request(),provider);
+    const started=Date.now();
+    const result=await runs.wait(r.runId,provider,0.05);
+    assert.equal(result.outcome,'timeout'); assert(Date.now()-started < 1000);
+    assert.equal(effects,1); assert.equal(cancels,0); assert.equal(observations,1);
+    assert.equal((await runs.read(r.runId)).state,'queued');
+    assert(!(await readdir(runs.root)).some(f=>f.endsWith('.lock')));
+    if(!never) {
+      settle({state:'completed',provider:{id:'native'}});
+      await new Promise(ok=>setTimeout(ok,10));
+      assert.equal((await runs.read(r.runId)).state,'queued'); // late response discarded
+      assert.equal((await runs.wait(r.runId,provider,1)).outcome,'completed');
+    }
+  }
+}));
+test('foreground CLI interruption settles owned quiet checks and persists evidence without replay', {timeout:30000},async()=>temporary(async root=>{
+  const checkout=join(root,'source'); await mkdir(join(checkout,'fixtures'),{recursive:true});
+  await writeFile(join(checkout,'fixtures/quiet.test.mjs'),
+    "import {writeFileSync} from 'node:fs'; writeFileSync('quiet.pid',String(process.pid)); setInterval(()=>{},1000);");
+  await writeFile(join(checkout,'fixtures/quiet.yml'),
+    "schema_version: '1.0'\nworkflow: {id: quiet, name: Quiet, version: 0.1.0}\nx-portable: {inputs: [message], files: [fixtures/quiet.test.mjs]}\nsteps:\n  - {id: quiet, type: capability, adapter: node-test, file: fixtures/quiet.test.mjs}\n");
+  const git=async(args:string[]) => (await exec('git',args,{cwd:checkout})).stdout.trim();
+  await git(['init','-q']); await git(['add','.']); await git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','quiet fixture']);
+  const commit=await git(['rev-parse','HEAD']);
+  const config=join(root,'config.json'), input=join(root,'request.json'), state=join(root,'state');
+  await writeFile(config,JSON.stringify({repository:'owner/repo',checkout,workspace:request().workspace,capabilities:['execute-tests']}));
+  const cli=new URL('workflow.ts',import.meta.url).pathname;
+  for(const signal of ['SIGTERM','SIGINT'] as const) {
+    const r={...request(),requestId:signal,workflow:{repository:'owner/repo',commit,path:'fixtures/quiet.yml'}};
+    await writeFile(input,JSON.stringify(r));
+    const args=['--experimental-strip-types',cli,'run','--request',input,'--config',config,'--state-dir',state,'--runtime','local','--wait','--json'];
+    const child=spawn(process.execPath,args,{stdio:['ignore','pipe','pipe']});
+    let output='', stderr=''; child.stdout.on('data',c=>output+=c); child.stderr.on('data',c=>stderr+=c);
+    const closed=new Promise<number|null>((ok,fail)=>{child.once('error',fail);child.once('close',ok);});
+    const execution=join(state,digest({requestId:signal}),'execution');
+    let pid=0;
+    try {
+      for(let i=0;i<500;i++) {
+        pid=Number(await readFile(join(execution,'quiet.pid'),'utf8').catch(()=>''));
+        if(pid) break;
+        await new Promise(ok=>setTimeout(ok,20));
+      }
+      assert(pid,'quiet check must actually start before interruption');
+      child.kill(signal);
+      assert.equal(await closed,1,stderr);
+      const record=JSON.parse(output); assert.equal(record.state,'canceled');
+      const native=JSON.parse(await readFile(join(execution,'engine-output.json'),'utf8'));
+      assert.equal(native.interruption,signal); assert.equal(native.stopped,true);
+      // Linux may retain a reparented zombie until PID 1 reaps it. A zombie is
+      // settled (cannot execute), not evidence of a running owned descendant.
+      const settled=async()=>{
+        try { return /\) Z /.test(await readFile('/proc/'+pid+'/stat','utf8')); }
+        catch(e:any) { if(e.code==='ENOENT') return true; throw e; }
+      };
+      for(let i=0;i<100 && !await settled();i++) await new Promise(ok=>setTimeout(ok,20));
+      assert(await settled(),'owned check must be absent or exited');
+      assert(!(await readdir(state)).some(f=>f.endsWith('.lock')));
+      const retry=await exec(process.execPath,args).catch(e=>e);
+      assert.equal(JSON.parse(retry.stdout).runId,record.runId);
+      assert.equal(await readFile(join(execution,'quiet.pid'),'utf8'),String(pid));
+    } finally { child.kill('SIGKILL'); if(pid) try {process.kill(pid,'SIGKILL');} catch {} }
+  }
+}));
+test('graph-authored Pi roles and input fanout validate through the same entry; authority fails closed',async()=>temporary(async root=>{
+  await mkdir(join(root,'fixtures/portable'),{recursive:true});
+  for(const name of ['text-one.yml','text-team.yml','text.md']) await copyFile(new URL(`fixtures/portable/${name}`,import.meta.url),join(root,'fixtures/portable',name));
+  const git=async(args:string[]) => (await exec('git',args,{cwd:root})).stdout.trim();
+  await git(['init','-q']); await git(['add','.']); await git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','text fixture']);
+  const commit=await git(['rev-parse','HEAD']);
+  const binding={repository:'owner/repo',checkout:root,workspace:request().workspace,capabilities:['pi-text']};
+  for(const name of ['text-one.yml','text-team.yml']) {
+    const r=validateRequest({...request(),workflow:{repository:'owner/repo',commit,path:`fixtures/portable/${name}`},
+      inputs:name==='text-one.yml'?{message:'portable'}:{message:'portable',roles:'["skeptic","writer","arbitrary-author-role"]'},policy:{capabilities:['pi-text'],timeoutSeconds:30}});
+    const prepared=await prepare(r,binding);
+    assert.equal(prepared.graph.workflow.id,name==='text-one.yml'?'author-text':'author-text-team');
+    await assert.rejects(prepare(r,{...binding,capabilities:[]}),/authorized/);
+    const config=join(root,'config.json'),input=join(root,'request.json');
+    await writeFile(config,JSON.stringify(binding)); await writeFile(input,JSON.stringify(r));
+    const valid=await exec(process.execPath,['--experimental-strip-types',new URL('workflow.ts',import.meta.url).pathname,'validate','--request',input,'--config',config,'--json']);
+    assert.equal(JSON.parse(valid.stdout).valid,true); // no model dispatch
+    if(name==='text-team.yml') await assert.rejects(prepare({...r,inputs:{...r.inputs,roles:'[{}]'}},binding),/fanout roles/);
+  }
+}));
+test('Spec Kit schedules fanout of existing command capability without graph-ID changes',async()=>temporary(async root=>{
+  const base={request:validateRequest(request()),files:[{path:'fixtures/pass.test.mjs',content:"import {test} from 'node:test'; test('fanout check',()=>{});"}],definitionDigest:'fixture',engine:(await import('./workflow-contract.ts')).engine,
+    graph:{schema_version:'1.0',workflow:{id:'author-fanout',name:'Fanout',version:'0.1.0'},steps:[{id:'team',type:'fan-out',items:['first','second','third'],max_concurrency:3,step:{id:'check',type:'capability',adapter:'node-test',file:'fixtures/pass.test.mjs'}}]}};
+  const result=await executePrepared(base,join(root,'execution')); assert.equal(result.state,'completed');
+  const native=JSON.parse(await readFile(join(root,'execution','engine-output.json'),'utf8'));
+  const history=JSON.parse(native.stdout); assert.equal(history.status,'completed');
+  const runsDir=join(root,'execution','.specify/workflows/runs');
+  const [run]=await readdir(runsDir);
+  const files=await readdir(join(runsDir,run));
+  const records=await Promise.all(files.filter(f=>f.endsWith('.json')).map(async f=>JSON.parse(await readFile(join(runsDir,run,f),'utf8'))));
+  assert(records.some(r=>r.status==='completed' && Object.keys(r.step_results ?? {}).length===4),JSON.stringify(records));
+}));

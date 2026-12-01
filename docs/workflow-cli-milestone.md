@@ -4,7 +4,7 @@ This is a **bounded milestone 1**, not the complete [specification](workflow-cli
 The existing QRSPI launchers are unchanged. No review or methodology acceptance is
 inferred from these commands. Spec Kit remains the only scheduler. There is no
 Devframe dependency, alternate engine, S3 definition registry, workflow dispatch,
-artifact upload, keyword chooser, or agent delegation in this slice.
+artifact upload, keyword chooser, or CLI task delegation in this slice.
 
 ## Reproduce
 
@@ -22,7 +22,8 @@ npm run workflow -- --help
 Node >=22.19, Git, and uv 0.13.7 are the existing supported bootstrap tools.
 `runner/fixtures/flake.nix` and its lock pin nixpkgs, but serve the separate
 benchmark toolchain; do not import the entire workspace into the Nix store to run
-this CLI. No missing tools required ad-hoc Nix installation in implementation.
+this CLI. Runtime tools were available; revision 2 used a pinned ad-hoc inspection shell
+for missing ripgrep, recorded below.
 Spec Kit is the locked third-party Python engine; all new first-party code is
 TypeScript. npm audit currently reports vulnerabilities in existing dependencies;
 this change does not replace or upgrade the pinned runtime.
@@ -48,8 +49,9 @@ steps:
     file: fixtures/portable/check.test.mjs
 ```
 
-This **narrow extension profile is not arbitrary Spec Kit YAML**. The sole adapter
-is `node-test`, authorized by `execute-tests`. Inputs must match declared string
+This **narrow extension profile is not arbitrary Spec Kit YAML**. Registered adapters are `node-test`, authorized by `execute-tests`, and `pi-text`,
+authorized by `pi-text`. The latter uses the pinned Pi integration and shared
+`configurePi`, `pi-launch` and `verifyNative` helpers, with **no tools** granted. Inputs must match declared string
 keys exactly and are written to private `inputs.json`. Declared resources must be
 under `fixtures/`. Unknown YAML fields, step types, adapters, input keys, source
 members, and request capabilities reject before execution. Two fixture graphs in
@@ -61,9 +63,10 @@ This adapter runs trusted author-supplied Node test code with a minimal environm
 passed. **It is not an OS sandbox**: tests have the operator's filesystem/network
 permissions. Only use trusted graph commits and resources. Public hostile workflow
 execution needs container isolation and a separate authority-qualified adapter.
-No source mutation, Pi agents/prompts, dynamic roles, parallel fanout, reviewer
-methodology or orchestrator selection is implemented in this profile. Those are
-remaining architecture milestones, not simulated by these command fixtures.
+No source mutation, workspace-enabled Pi roles, reviewer methodology or orchestrator
+selection is implemented. Graph-authored tool-less Pi text roles and bounded Spec Kit
+fanout are implemented; see the revision notes below for the important execution
+qualification gap.
 
 ## Configuration and example
 
@@ -86,7 +89,7 @@ git -C "$WORKFLOW_CHECKOUT" -c user.name=Fixture -c user.email=fixture@example.i
 export WORKFLOW_COMMIT="$(git -C "$WORKFLOW_CHECKOUT" rev-parse HEAD)"
 ```
 
-The private fixture repository includes only the three declared fixture files.
+The private fixture repository includes only the copied fixture files.
 The assigned source repository is never committed by these commands. For candidate testing, `test:workflow` creates a private disposable Git
 repository, commits only fixture resources, and uses the resulting **actual** SHA
 without committing the assignment worktree. It does not pretend untracked files
@@ -163,7 +166,7 @@ unrelated process cleanup is performed.
 
 ## Evidence and remaining required work
 
-Implementation checks: TypeScript check; five new regression tests, including
+Implementation checks: TypeScript check; ten focused regression tests, including
 **real frozen Spec Kit execution of both graphs** through the same Node CLI,
 exact Git object reads despite dirty graph files, actual command assertions,
 native history completion, credential environment separation, duplicate fencing,
@@ -172,8 +175,8 @@ This is command-only native engine evidence: there are no model sessions, costs,
 Pi spans, model-provider results, Docker/Actions runs or signed-cache qualification.
 Tests inspect the actual persisted native history rather than only a green CLI.
 
-Remaining: reusable graph-authored Pi-role/capability integration and native session
-inspection; fanout and methodology-owned acceptance adapters; Docker `--rm`/owned
+Remaining: live Pi-text graph execution and native session
+inspection; workspace-enabled role and methodology-owned acceptance adapters; Docker `--rm`/owned
 cleanup qualification; pinned shared image/package provenance; real Actions dispatch,
 private remote evidence and correlation reconciliation; authorized task chooser and
 selection record; asynchronous launch and provider CLI wait/cancel; recipe resolution,
@@ -181,6 +184,60 @@ platform/cache hit/miss/change/signature/access/error tests. `nixRecipeId` alway
 rejects as unsupported, never silently ignores or classifies failures as misses.
 No provider invocation or required independent review approval is claimed here.
 
-Observed full existing suite: 168 tests, 162 passed, six skipped, zero failures.
+Revision 2 full suite: 173 tests, 167 passed, six skipped, zero failures.
 Skipped coverage includes external publication/parser fixtures and gated native Nix
 checks; those are not claimed as executed qualification.
+
+## Revision 2: graph-authored text roles and repairs
+
+`text-one.yml`, `text-team.yml` and `text.md` demonstrate graph-authored roles and
+pinned prompts using the same registered `pi-text` adapter. The second graph needs
+only YAML/prompts and a JSON string `roles` input, for example
+`["skeptic","writer","editor"]`; there are no host role/graph-ID changes.
+Spec Kit schedules bounded fanout (1–4 concurrency, 1–16 role items). Items may be a
+literal list or the exact expression `{{ inputs.roles | from_json }}` (any declared
+input key, not arbitrary expressions). `role: '{{ item }}'` binds each role.
+Prompts may reference declared inputs with native Spec Kit expressions.
+
+For execution, supply INFERENCE_BASE_URL, INFERENCE_API_KEY and WORKFLOW_MODEL
+(or QRSPI_MODEL); optional CF Access credentials must be supplied as a pair.
+Only Pi receives inference credentials. Pi has no builtin, MCP, workspace or
+delegation tools. Private `pi-sessions/UUID` directories retain identity, JSONL and
+bounded process output; native assistant completion is verified using the shared
+helper, **not methodology acceptance**. This is a deliberately narrower reusable
+capability than source-editing roles; it does not reuse methodology-specific role
+allowlists. Commands remain trusted code, not a security sandbox.
+
+Both text graphs were validated through the common CLI with real Git pins and
+operator permission checks. **No Pi model was dispatched by the new entry and no
+native Pi session from it was inspected in this revision.** Spec Kit command
+fanout was actually executed and its native history inspected. Live Pi-text
+fanout/session qualification is still required before claiming the graph-authored
+role execution acceptance criterion complete. Existing runtime tests use synthetic
+inference for their separate Pi integrations; they do not qualify this new adapter.
+
+Identity fields now require strings before pattern checks. Run IDs validate before
+any directory/lock creation. Wait deadlines bound provider status observation,
+not execution: the optional observation AbortSignal releases the lock and discards
+late results, including a provider promise that never settles. No cancel or launch
+is used to implement caller timeout. Foreground SIGINT/SIGTERM signal the owned
+process group, await engine close, persist interruption in `engine-output.json`,
+settle the record as canceled and release its lock. Regression tests interrupt an
+actually running quiet check with each signal, confirm it is absent or exited
+(zombie) on Linux, and verify duplicate requests do not replay. General descendant
+settlement remains an explicit coverage limit, not inferred from these fixtures.
+
+Setup reused Node 22.23.4, npm package-lock with `npm ci --ignore-scripts`, uv
+0.13.7 and frozen Python 3.12.16 Spec Kit. Missing ripgrep was immediately provisioned
+for inspection using the existing repository nixpkgs pin:
+
+```sh
+nix shell github:NixOS/nixpkgs/b6018f87da91d19d0ab4cf979885689b469cdd41#ripgrep --command rg PATTERN PATH
+```
+
+This scoped inspection shell was temporary, not a runtime dependency or a project
+flake migration. Child-shell PATH does not persist. No recipe/cache or hosted
+acceptance is inferred from it. Checks this revision: TypeScript, 10 focused tests,
+full suite (173 total, 167 pass, six skip), and CLI help. Six skipped external/Nix
+checks and existing npm audit findings remain unqualified. No independent reviewer
+or tester approval is claimed by this implementation report.

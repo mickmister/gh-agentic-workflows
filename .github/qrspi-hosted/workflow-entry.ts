@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
+import { configurePi } from './pi.ts';
 import { assert } from './core.ts';
 import { object, path, text, validateRequest, engine, digest, type Request } from './workflow-contract.ts';
 const exec = promisify(execFile);
@@ -35,11 +36,41 @@ export async function prepare(request: Request, binding: Binding) {
   assert(new Set(files.map(f => f.path)).size === files.length, 'Duplicate graph resource');
   assert(Array.isArray(graph.steps) && graph.steps.length > 0 && graph.steps.length <= 32, 'Invalid steps');
   const ids = new Set<string>();
-  for(const step of graph.steps) {
-    object(step,['id','type','adapter','file']); path(step.id); assert(!ids.has(step.id), 'Duplicate step'); ids.add(step.id);
-    assert(step.type === 'capability' && step.adapter === 'node-test' && request.policy.capabilities.includes('execute-tests'), 'Unsupported or unauthorized adapter');
-    path(step.file); assert(files.some(f => f.path === step.file), 'Test file not declared');
-  }
+  // Capability registry, not graph or role IDs. Each adapter validates its own
+  // resources/permission; scheduling and fanout remain in Spec Kit.
+  const adapters = {
+    'node-test': (step: any) => {
+      object(step,['id','type','adapter','file']);
+      assert(request.policy.capabilities.includes('execute-tests'), 'Unauthorized node-test adapter');
+    },
+    'pi-text': (step: any) => {
+      object(step,['id','type','adapter','role','file']);
+      assert(request.policy.capabilities.includes('pi-text'), 'Unauthorized pi-text adapter');
+      text(step.role); assert(/^[\w-]+$/.test(step.role) || step.role === '{{ item }}', 'Invalid graph-authored role');
+    }
+  };
+  const validateStep = (step: any, nested = false) => {
+    assert(step && typeof step === 'object', 'Invalid step');
+    path(step.id); assert(!ids.has(step.id), 'Duplicate step'); ids.add(step.id);
+    if(step.type === 'fan-out') {
+      object(step,['id','type','items','max_concurrency','step']);
+      assert(!nested && Number.isInteger(step.max_concurrency) && step.max_concurrency >= 1 && step.max_concurrency <= 4, 'Invalid fanout');
+      let items = step.items;
+      if(typeof items === 'string') {
+        const match = /^{{ inputs\.([\w-]+) \| from_json }}$/.exec(items);
+        assert(match && graph['x-portable'].inputs.includes(match[1]), 'Unsupported fanout input expression');
+        items = JSON.parse(request.inputs[match[1]] as string);
+      }
+      assert(Array.isArray(items) && items.length > 0 && items.length <= 16 && items.every(i => typeof i === 'string' && /^[\w-]+$/.test(i)), 'Invalid fanout roles');
+      validateStep(step.step,true);
+    } else {
+      assert(step.type === 'capability' && typeof step.adapter === 'string' && Object.hasOwn(adapters,step.adapter), 'Unsupported adapter');
+      adapters[step.adapter as keyof typeof adapters](step);
+      path(step.file); assert(files.some(f=>f.path===step.file), 'Capability resource not declared');
+      assert(nested || step.role !== '{{ item }}', 'Item role requires fanout');
+    }
+  };
+  graph.steps.forEach((step: any) => validateStep(step));
   return { request, graph, files, definitionDigest:digest(definition), engine };
 }
 export async function executePrepared(prepared: Awaited<ReturnType<typeof prepare>>, root: string, signal?: AbortSignal) {
@@ -48,12 +79,31 @@ export async function executePrepared(prepared: Awaited<ReturnType<typeof prepar
   await mkdir(root,{recursive:true,mode:0o700}); await mkdir(join(root,'.specify'),{mode:0o700});
   for(const file of files) { await mkdir(dirname(join(root,file.path)),{recursive:true,mode:0o700}); await writeFile(join(root,file.path),file.content,{mode:0o600,flag:'wx'}); }
   await writeFile(join(root,'inputs.json'),JSON.stringify(request.inputs),{mode:0o600,flag:'wx'});
-  // One registered capability adapter. Spec Kit, not this host, schedules every step.
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-  const yaml = stringify({schema_version:graph.schema_version,workflow:graph.workflow,steps:graph.steps.map((s: any) => ({id:s.id,type:'shell',strict:true,timeout:request.policy.timeoutSeconds,run:`${quote(process.execPath)} --test ${quote(s.file)}`}))});
+  const hasPi = JSON.stringify(graph.steps).includes('"pi-text"');
+  const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'};
+  if(hasPi) {
+    await configurePi(root,{setEnvironment:false});
+    env.PI_CODING_AGENT_DIR = join(root,'pi');
+    for(const key of ['INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL'])
+      if(process.env[key]) env[key] = process.env[key];
+    const launcher = join(root,'pi-entry');
+    await writeFile(launcher, '#!/bin/sh\nexec '+quote(process.execPath)+' --experimental-strip-types '+quote(fileURLToPath(new URL('workflow-pi.ts',import.meta.url)))+' "$@"\n',{mode:0o700,flag:'wx'});
+    env.SPECKIT_INTEGRATION_PI_EXECUTABLE = launcher;
+  }
+  const compile = (s: any): any => {
+    if(s.type === 'fan-out') return {...s,step:compile(s.step)};
+    if(s.adapter === 'pi-text') return {id:s.id,type:'prompt',integration:'pi',prompt:s.role+'\n'+files.find(f=>f.path===s.file)!.content,
+      capture:true,capture_max_bytes:16384,timeout:request.policy.timeoutSeconds};
+    // Command code never receives the engine's inference credentials.
+    return {id:s.id,type:'shell',strict:true,timeout:request.policy.timeoutSeconds,
+      run:'env -i PATH='+quote(process.env.PATH ?? '')+' HOME='+quote(root)+' LANG=C.UTF-8 '+quote(process.execPath)+' --test '+quote(s.file)};
+  };
+  const yaml = stringify({schema_version:graph.schema_version,workflow:graph.workflow,
+    inputs:Object.fromEntries(Object.entries(request.inputs).map(([k,v])=>[k,{type:'string',default:v}])),steps:graph.steps.map(compile)});
   await writeFile(join(root,'workflow.yml'),yaml,{mode:0o600,flag:'wx'});
   const specify = resolve(fileURLToPath(new URL('../qrspi-spec-kit/.venv/bin/specify',import.meta.url)));
-  const child = spawn(specify,['workflow','run',join(root,'workflow.yml'),'--json'],{cwd:root,env:{PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'},detached:true,stdio:['ignore','pipe','pipe']});
+  const child = spawn(specify,['workflow','run',join(root,'workflow.yml'),'--json'],{cwd:root,env,detached:true,stdio:['ignore','pipe','pipe']});
   let stdout = '', stderr = '', exceeded = false, stopped = false;
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const kill = (sig: NodeJS.Signals) => { if(child.pid) try { process.kill(-child.pid,sig); } catch {} };
@@ -67,13 +117,13 @@ export async function executePrepared(prepared: Awaited<ReturnType<typeof prepar
   let code: number|null = null;
   try { if(signal?.aborted) stop(); code = await new Promise<number|null>((ok,fail) => { child.once('error',fail); child.once('close',ok); }); }
   finally { clearTimeout(timer); clearTimeout(escalation); signal?.removeEventListener('abort',stop); kill('SIGKILL'); }
-  await writeFile(join(root,'engine-output.json'),JSON.stringify({stdout,stderr,code,exceeded,stopped}),{mode:0o600});
+  await writeFile(join(root,'engine-output.json'),JSON.stringify({stdout,stderr,code,exceeded,stopped,interruption:signal?.aborted ? signal.reason ?? 'aborted' : null}),{mode:0o600});
   let history: any = null;
   try { history = JSON.parse(stdout); } catch {}
   return { state: signal?.aborted ? 'canceled' as const : code === 0 && !exceeded && !stopped && history?.status === 'completed' ? 'completed' as const : 'failed' as const,
     startedAt, finishedAt:new Date().toISOString(), durationMs:Date.now()-started,
     engine, definitionDigest:prepared.definitionDigest, engineStatus:history?.status ?? null, exitCode:code,
     checks:graph.steps.map((s: any) => ({id:s.id,adapter:s.adapter,file:s.file})),
-    evidence:{directory:root,engineOutput:'engine-output.json',nativeHistory:'.specify/workflows/runs',coverage:exceeded ? 'truncated: output limit exceeded' : 'engine output retained; no Pi sessions (command-only graph)',files:await readdir(root)},
+    evidence:{directory:root,engineOutput:'engine-output.json',nativeHistory:'.specify/workflows/runs',coverage:exceeded ? 'truncated: output limit exceeded' : hasPi ? 'engine output retained; private Pi sessions under pi-sessions; no methodology acceptance inferred' : 'engine output retained; no Pi sessions (command-only graph)',files:await readdir(root)},
     cleanup:{processGroupKillRequested:true,engineClosed:true,descendantSettlementVerified:false},methodologyAcceptance:null };
 }

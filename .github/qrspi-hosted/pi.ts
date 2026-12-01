@@ -7,14 +7,14 @@ import type { ExecutionEvidence } from "./execution.ts";
 import { NativeCapture } from "./native-capture.ts";
 
 /** Shared Pi configuration and evidence helpers for Spec Kit integrations. */
-export async function configurePi(home: string) {
+export async function configurePi(home: string, options: { setEnvironment?: boolean } = {}) {
   for (const name of ["INFERENCE_BASE_URL", "INFERENCE_API_KEY"])
     assert(process.env[name], `Missing ${name}`);
   assert(Boolean(process.env.CF_ACCESS_CLIENT_ID) === Boolean(process.env.CF_ACCESS_CLIENT_SECRET), "Cloudflare Access requires both credentials");
   const model = process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
   const dir = join(home, "pi");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  process.env.PI_CODING_AGENT_DIR = dir;
+  if (options.setEnvironment !== false) process.env.PI_CODING_AGENT_DIR = dir;
   await writeFile(join(dir, "models.json"), JSON.stringify({ providers: { hosted: {
     baseUrl: process.env.INFERENCE_BASE_URL, api: "openai-completions", apiKey: "${INFERENCE_API_KEY}",
     ...(process.env.CF_ACCESS_CLIENT_ID ? { headers: { "CF-Access-Client-Id": "${CF_ACCESS_CLIENT_ID}", "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}" } } : {}),

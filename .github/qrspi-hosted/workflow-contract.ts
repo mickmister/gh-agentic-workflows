@@ -9,8 +9,9 @@ export function text(v: any): asserts v is string { assert(typeof v === 'string'
 export function path(v: any): asserts v is string { text(v); assert(/^[\w./-]+$/.test(v) && !v.startsWith('/') && !v.split('/').some(p => p === '..' || p === '.' || !p), 'Invalid relative path'); }
 export function pin(v: any, workflow = false) {
   object(v, workflow ? ['repository', 'commit', 'path'] : ['repository', 'commit', 'member']);
+  text(v.repository); text(v.commit);
   assert(/^[\w.-]+\/[\w.-]+$/.test(v.repository) && /^[a-f0-9]{40}$/.test(v.commit), 'Expected exact Git identity');
-  if (workflow) path(v.path); else assert(/^[\w-]+$/.test(v.member), 'Invalid member');
+  if (workflow) path(v.path); else { text(v.member); assert(/^[\w-]+$/.test(v.member), 'Invalid member'); }
 }
 export type Request = { schemaVersion: 1; requestId: string; mode: 'workflow'; workflow: { repository: string; commit: string; path: string }; inputs: Record<string, unknown>; workspace: { handle: string; ref: string }; sources: { repository: string; commit: string; member: string }[]; policy: { capabilities: string[]; timeoutSeconds: number }; nixRecipeId?: string };
 export function validateRequest(v: any): Request {
@@ -22,7 +23,7 @@ export function validateRequest(v: any): Request {
   assert(Array.isArray(v.sources) && v.sources.length <= 16, 'Invalid sources'); v.sources.forEach((s: any) => pin(s));
   assert(new Set(v.sources.map((s: any) => s.member)).size === v.sources.length, 'Duplicate member');
   object(v.policy, ['capabilities','timeoutSeconds']);
-  assert(Array.isArray(v.policy.capabilities) && v.policy.capabilities.every((c: any) => c === 'execute-tests') && new Set(v.policy.capabilities).size === v.policy.capabilities.length, 'Unsupported capability');
+  assert(Array.isArray(v.policy.capabilities) && v.policy.capabilities.every((c: any) => (c === 'execute-tests' || c === 'pi-text')) && new Set(v.policy.capabilities).size === v.policy.capabilities.length, 'Unsupported capability');
   assert(Number.isInteger(v.policy.timeoutSeconds) && v.policy.timeoutSeconds >= 1 && v.policy.timeoutSeconds <= 3600, 'Invalid timeout');
   assert(v.nixRecipeId === undefined, 'nixRecipeId resolution is unsupported (not a cache miss)');
   return v;
