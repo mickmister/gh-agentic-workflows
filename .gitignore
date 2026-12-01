@@ -1,2 +1,5 @@
 __pycache__/
 *.py[cod]
+
+# Local linked worktrees are repository checkouts, not source artifacts.
+/worktrees/
