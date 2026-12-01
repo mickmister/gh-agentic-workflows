@@ -69,6 +69,9 @@ test("project inputs bind relevant cross-repo files, not unrelated source or oth
     assert.deepEqual(projectCacheRequest(request), request);
     assert.throws(() => projectCacheRequest({ ...request, sources: [{ ...members[0], commit: "main" }] }));
     assert.throws(() => projectCacheRequest({ ...request, checks: [["caller-injected-command"]] }));
+    assert.throws(() => projectCacheRequest({ ...request, schemaVersion: 2, definition: { id: "old", revision: "d".repeat(64) } }));
+    assert.throws(() => projectCacheRequest({ ...request, definition: { id: "old", revision: "d".repeat(64) } }));
+    assert.throws(() => projectCacheRequest({ ...request, expectedDefault: null }));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 test("signed imports distinguish exact hits, previous-environment warmups and failures", async () => {
@@ -106,4 +109,9 @@ test("qualification, independent builder/signer and reader use separate credenti
   assert.equal(workflow.jobs.validate.steps.some((s: any) => s.env?.NIX_CACHE_SIGNING_KEY), false);
   assert.equal(workflow.jobs["fresh-reader"].steps.some((s: any) => s.env?.NIX_CACHE_SIGNING_KEY), false);
   assert.equal(workflow.jobs.publish.steps.filter((s: any) => s.env?.NIX_CACHE_SIGNING_KEY).length, 1);
+  assert.equal("activate-profile" in workflow.on.workflow_dispatch.inputs, false);
+  assert.equal("activate" in workflow.jobs, false);
+  for (const job of Object.values(workflow.jobs) as any[]) for (const step of job.steps) {
+    if (/runtime.ts prepare$/.test(step.run ?? "")) assert(!step.env?.S3_CACHE_SECRET_ACCESS_KEY, "Git preparation must not read definitions from S3");
+  }
 });

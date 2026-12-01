@@ -11,7 +11,6 @@ import { ExecutionEvidence } from "./execution.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { digest } from "./storage.ts";
 import { developmentContext, developmentBinding } from "./development-context.ts";
-import { environmentFixture, webDefinition } from "./.test-fixtures/environments.ts";
 
 test("standalone identity is tracker-free, strict and preserves exact historical bindings", () => {
   const seed = { schema_version: 2, workspace: "fixture", workspace_ref: `ws-${"a".repeat(32)}`, engagement: "personal" };
@@ -60,17 +59,17 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     const role = text.match(/Assigned role: (implementer|reviewer-1|reviewer-2|tester)/)?.[1];
     assert(role); cycle = Number(text.match(/"cycle":(\d+)/)?.[1]); assert(cycle > 0);
     const key = `${mode}-${cycle}-${role}`, round = rounds.get(key) ?? 0; rounds.set(key, round + 1);
-    if (role === "implementer" && mode.startsWith("standalone") && round < 2) {
+    if (role === "implementer" && round === 0) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `environment-${cycle}-${round}`, type: "function", function: {
-        name: "workspace_operation", arguments: JSON.stringify({ area: "environment", operation: round === 0 ? "list" : "restore", args: round === 0 ? {} : { name: "web" } }) } }] };
+        name: "workspace_operation", arguments: JSON.stringify({ area: "help" }) } }] };
       res.end(`data: ${JSON.stringify({ id: "environment", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
       return;
     }
-    const step = role === "implementer" && mode.startsWith("standalone") ? round - 2 : round;
+    const step = role === "implementer" ? round - 1 : round;
     let delta: any, finish = "stop";
     if (role === "implementer") {
-      if (mode.startsWith("standalone")) assert(text.includes('"status":"disabled"'), "Executing roles can request cache restore without credentials when disabled");
+      assert(!text.includes("environment list/read") && !text.includes("environment materialize/restore"), "Role help must not advertise retired S3 definition operations");
       if (step === 0) {
         finish = "tool_calls";
         delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `workspace-${cycle}`, type: "function", function: {
@@ -97,7 +96,6 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       assert(text.includes("implementation-command-proof"), "Evaluators must receive actual implementer command evidence");
       assert(text.includes('"exitCode":0'));
       assert(text.includes("Project-owned native setup"), "Evaluator receives environment evidence");
-      if (mode.startsWith("standalone")) assert(text.includes('"status":"disabled"'), "Evaluator receives host-recorded cache observations rather than only a model summary");
       if (role === "tester" && mode.startsWith("standalone") && round === 1) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `setup-${cycle}`, type: "function", function: {
@@ -127,7 +125,8 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
   await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
   try {
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
-      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false" });
+      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
+      S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
     for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks"]) {
       cycle = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
@@ -141,9 +140,6 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const libraryCommit = localGit(library, ["rev-parse", "HEAD"]); await writeFile(join(library, "setup.txt"), "mutable sibling setup\n");
       const sources = new Sources(root, directory, [{ path: "app", repository: "owner/app", branch: "refs/heads/feature", commit: baseCommit },
         { path: "library", repository: "other-owner/library", branch: "refs/heads/main", commit: libraryCommit }], {} as any, true, mode);
-      const central = environmentFixture(sources.members), ref = await central.store.create(webDefinition());
-      await central.qualify(ref); await central.store.activate("owner/app", "web", ref, null);
-      const environments = { store: central.store, context: await central.store.capture("ws-fixture", sources.members), proposals: [] };
       const request = developmentRequest(mode.startsWith("standalone") ? { schemaVersion: 2, process: mode, thread: "conversation", member: "app", task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"], publishCandidate: false } : { schemaVersion: 1, process: mode, bead: "task-fixture", member: "app", baseCommit, task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"],
         setupCommands: [[process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path').join(process.env.HOME,'.npm','cache','a','b','c','d','e','f','g','h','i');fs.mkdirSync(p,{recursive:true});fs.writeFileSync(require('node:path').join(p,'index.json'),'package-cache-not-native-evidence')"]],
         testCommands: [[process.execPath, "-e", mode === "failed-tests" ? "process.exit(1)" : "if(!require('node:fs').readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]], publishCandidate: false });
@@ -152,7 +148,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       saved.set("identity.json", { binding, executionId: "1-1" });
       const evidence = new ExecutionEvidence(binding, "1-1", async (suffix, value) => { saved.set(`evidence/${suffix}`, structuredClone(value)); });
       try {
-        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); }, undefined, environments);
+        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); });
         const accepted = mode === "retry" || mode === "standalone";
         assert.equal(result.status, accepted ? "accepted" : "exhausted");
         assert.equal(result.cycle, mode === "standalone" ? 1 : mode === "retry" ? 2 : 4); assert.equal(maximum, 3);
@@ -175,14 +171,12 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           assert.equal(environment.report.maintenance.disposition, "git");
           assert.deepEqual(environment.gitEnvironment, { base: baseCommit, candidate: result.candidate, qualification: "git-source-only",
             declarations: [{ path: "setup.cjs", mode: "100644", blob: localGit(sources.directory(sources.tasks[0]), ["rev-parse", `${result.candidate}:setup.cjs`]) }] });
-          assert.equal(environments.proposals.length, 0, "Git authoring must not require a central proposal");
         } else assert.equal(environment.gitEnvironment, null);
         assert.equal(environment.commandIds.length, mode.startsWith("standalone") ? 1 : 2);
-        const caches = saved.get(`cycles/${result.cycle}/native/implementer.json`).environmentCaches;
-        assert.deepEqual(caches.map(({ environment, status }: any) => ({ environment, status })),
-          mode.startsWith("standalone") ? [{ environment: "web", status: "disabled" }] : []);
-        if (mode.startsWith("standalone")) assert.deepEqual(caches[0].definition, ref);
-        assert.deepEqual(saved.get("environment-context.json"), environments.context);
+        const retained = saved.get(`cycles/${result.cycle}/native/implementer.json`);
+        assert.equal("environmentCaches" in retained, false);
+        assert.equal("environmentProposals" in retained, false);
+        assert.equal(saved.has("environment-context.json"), false, "Configured S3 credentials must not trigger a legacy definition lookup");
         assert.equal(JSON.stringify(saved.get(`cycles/${result.cycle}/native/implementer.json`).files).includes("package-cache-not-native-evidence"), false);
         assert.equal(saved.get("progress.json").nextStep, accepted ? "deliver-approved-candidate" : "publish-blocked-review");
         assert.equal(JSON.parse(saved.get("engine.json").output).status, "completed");

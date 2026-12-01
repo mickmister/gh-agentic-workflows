@@ -2,13 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeMarker } from "./nix-environment.ts";
 import { localGit } from "./workspace.ts";
-import { environmentDefinition, materializeEnvironment } from "./environment-store.ts";
 
 test("real pinned Nix provisions and immediately uses a tool, then replays its saved declaration", {
   skip: process.env.NIX_INTEGRATION !== "true", timeout: 240000,
@@ -31,10 +30,9 @@ test("real pinned Nix provisions and immediately uses a tool, then replays its s
     // after the host freezes a new candidate. Shared objects are also avoided.
     localGit(root, ["clone", "--quiet", "--no-local", root, checkout]);
     localGit(checkout, ["clone", "--quiet", "--no-hardlinks", checkout, source]);
-    const seed = environmentDefinition(JSON.parse(await readFile(new URL("../environment-seeds/workflow-web.json", import.meta.url), "utf8")));
-    await materializeEnvironment(seed, source);
-    localGit(source, ["add", "flake.nix", "flake.lock", "qualify.mts"]);
-    localGit(source, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "Materialize historical feasibility fixture"]);
+    await cp(new URL(".test-fixtures/nix/", import.meta.url), source, { recursive: true });
+    localGit(source, ["add", "flake.nix", "flake.lock"]);
+    localGit(source, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "Copy Git-owned feasibility fixture"]);
     localGit(source, ["worktree", "add", "--quiet", "-b", "agentic/fixture/implementer", worktree, "HEAD"]);
     const flake = await readFile(join(worktree, "flake.nix"), "utf8");
     const lock = await readFile(join(worktree, "flake.lock"), "utf8");

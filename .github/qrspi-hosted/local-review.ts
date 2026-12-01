@@ -37,7 +37,7 @@ export async function localReview(repository: string, base: string, output: stri
   const evidence = new ExecutionEvidence(binding, process, (key, value) => save(`evidence/${key}`, value));
   await save("identity.json", { binding, executionId: process, repository, base, candidate, agents });
   try {
-    const result = await runDevelopment(output, request, sources, binding, process, evidence, save, undefined, undefined, { reviewBase: base, inputs: { agents } });
+    const result = await runDevelopment(output, request, sources, binding, process, evidence, save, undefined, { reviewBase: base, inputs: { agents } });
     await save("result.json", result);
     return { status: result.status, candidate, output, result: join(output, "result.json") };
   } finally {

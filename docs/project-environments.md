@@ -5,8 +5,8 @@ steps. Agents inspect the selected project and relevant workspace source, reuse
 working setup, and provision missing dependencies in the current session/job.
 Using setup for another repository does not require engine-side registration.
 Private binary-cache eligibility is a separate capability. See
-[central environments](central-environments.md) for S3 definitions and bindings,
-on-demand signed imports and separate clean-runner qualification/publication.
+[project cache](project-nix-cache.md) for Git-owned cache declarations and separate
+clean-runner qualification/publication. S3 definition/proposal bindings are removed.
 
 ## Callers and workspace members
 
@@ -46,7 +46,7 @@ when the task needs those capabilities instead of claiming they were validated.
 - Reuse pinned scoped environments. Keep web/mobile environments separate when
   their dependencies differ. Enter the relevant shell for each command.
 - Use project package managers, lockfiles and version-pinned vendor setup when
-  useful. Persist reusable environment procedures in central proposals and notes;
+  useful. Persist reusable environment procedures in Git files, locks and scripts;
   preserve existing application-owned procedures where they remain appropriate.
 - Keep access credentials, signing and account entitlements host-managed. A
   dependency declaration does not provide those prerequisites.
@@ -77,16 +77,17 @@ command IDs. It is marked `implementation-observations-only`, with
 `cleanRunnerValidated:false` and `cachePublished:false`. Neither the report nor
 three same-runner evaluations authorize cache signing or reusable promotion.
 
-Central standalone runs also require a reasoned maintenance disposition. Known
-draft changes must be proposed to S3 or explicitly temporary. Proposals and pinned
-environment context are retained for evaluators and the read-only exit interview.
+Use a reasoned maintenance disposition: git for changed declarations delivered in
+the candidate, unchanged for no setup changes, or temporary for task-local setup.
+Git reports bind changed regular-file blobs/modes or deletions to exact commits.
+There is no central proposal or default binding to maintain.
 
 ## Cache and remaining issue-18 work
 
 The existing [pre-Pi B2 prefetch](development-nix-cache.md) still recognizes one
-reviewed historical recipe. The [central on-demand path](central-environments.md)
-discovers repository defaults without source configuration and has separate clean-runner
-qualification, independent rebuild/signing and fresh-import jobs. Project outputs
+reviewed historical recipe. The [Git-owned cache path](project-nix-cache.md)
+uses explicit source declarations and has separate clean-runner qualification,
+independent rebuild/signing and fresh-import jobs. Project outputs
 are not automatically published by coding agents. Alohak Android capability
 expansion, realistic incremental reuse measurements and retirement
 of superseded setup/cache infrastructure remain tracked under

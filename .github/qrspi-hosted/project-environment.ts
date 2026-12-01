@@ -46,7 +46,7 @@ export function workspaceSource(sources: Sources, task: Task, operation: string,
 }
 
 export type EnvironmentReport = { summary: string; declarationPaths: string[]; limitations: string[];
-  maintenance?: { disposition: "unchanged" | "git" | "proposed" | "temporary"; reason: string } };
+  maintenance?: { disposition: "unchanged" | "git" | "temporary"; reason: string } };
 export function environmentReport(value: any, paths: string[]): EnvironmentReport | null {
   // Historical workers need not return this field. Absence is unknown, not a
   // successful setup or clean-runner qualification.
@@ -56,7 +56,7 @@ export function environmentReport(value: any, paths: string[]): EnvironmentRepor
     value.declarationPaths.every((path: unknown) => typeof path === "string" && paths.includes(path)) &&
     Array.isArray(value.limitations) && value.limitations.length <= 50 && value.limitations.every((item: unknown) => typeof item === "string" && item.length > 0 && item.length <= 4000),
   "Environment report requires summary, changed declaration paths and explicit limitations");
-  if (value.maintenance !== undefined) assert(value.maintenance && ["unchanged", "git", "proposed", "temporary"].includes(value.maintenance.disposition) &&
+  if (value.maintenance !== undefined) assert(value.maintenance && ["unchanged", "git", "temporary"].includes(value.maintenance.disposition) &&
     typeof value.maintenance.reason === "string" && value.maintenance.reason.trim() && value.maintenance.reason.length <= 4000, "Explicit environment maintenance disposition required");
   if (value.maintenance?.disposition === "git") assert(value.declarationPaths.length > 0 && new Set(value.declarationPaths).size === value.declarationPaths.length,
     "Git environment maintenance requires distinct changed declaration paths");

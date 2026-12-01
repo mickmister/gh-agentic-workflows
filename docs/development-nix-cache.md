@@ -5,10 +5,10 @@ private B2 Nix cache before Pi starts. The cache supplies dependencies, not appr
 or test results. Agents keep the existing immediate `nix shell` / `nix develop`
 command path and independent repair bootstrap.
 
-This page describes the legacy fixed pre-Pi recipe. Arbitrary projects can now use
-the [central environment contract](central-environments.md), with on-demand
-environment selection and separate clean-runner validation/publication. The fixed
-recipe is retained for existing consumers; it is not the general onboarding path.
+This page describes the fixed pre-Pi binary-cache recipe. Arbitrary projects can use
+the [Git-owned cache contract](project-nix-cache.md) with separate clean-runner
+validation/publication. S3 environment definitions and bindings have been removed;
+signed binary-cache storage remains. The fixed recipe is not general onboarding.
 
 ## Configuration
 

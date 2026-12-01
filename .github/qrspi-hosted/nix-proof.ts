@@ -15,7 +15,7 @@ import { assessNixLoop, inspectNixCommands, loopCommands, nixCache, nixCacheEnvi
 
 const exec = promisify(execFile);
 let root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-// Historical feasibility proof only. Live profiles are central S3 revisions.
+// Historical feasibility proof only. Reusable setup is authored in Git.
 const fixtureCommit = "91ba76729e00259a6c6d01a6edda15b9c1151aa4";
 const env = process.env;
 const run = env.NIX_PROOF_RUN || env.GITHUB_RUN_ID!, attempt = env.NIX_PROOF_ATTEMPT || env.GITHUB_RUN_ATTEMPT!;

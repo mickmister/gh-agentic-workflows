@@ -1,9 +1,9 @@
-# Historical repository-owned Nix cache contract
+# Git-owned Nix cache contract
 
-The current destination is [central environments](central-environments.md).
-Reusable definitions and notes live in S3; application repositories need no cache
-configuration. This page documents the legacy schema-1 compatibility path and its
-earlier qualification evidence. New profiles use central schema-2 requests.
+Reusable definitions and notes live in Git. S3 stores signed Nix binaries/receipts
+and private qualification evidence, not authored definitions, proposals or defaults.
+The qualification workflow accepts schema-1 Git-source requests; central schema-2
+requests and default activation are removed.
 
 Projects can declare named environments in `.agentic/environments.json`. The
 development agent can author this file through normal source changes. No engine
@@ -50,10 +50,11 @@ Receipt objects are under `nix-development/v1/project-receipts/`, and a signed
 previous-environment pointer is under `project-latest/`. Native objects share the
 existing `store/`. The existing S3 key is read/write; paths do not enforce isolation.
 
-Agents call `workspace_operation` with `area:"environment", operation:"list"`, then
-`operation:"restore", args:{name:"web"}` for the needed environment. The host reads
-declarations and verifies metadata without evaluating project code with credentials.
-Only executing roles can restore; all roles can list.
+The cache library verifies metadata without evaluating project code with credentials.
+The former agent environment list/restore surface has been removed with the central
+definition store. A generic Git-owned agent cache resolver remains follow-up work;
+agents provision through explicit Nix commands in the meantime. Cache-library results
+have these meanings:
 
 - `hit`: exact recipe verified and imported. Use the returned profile through
   `nix develop <profile> --command ...`.
@@ -67,9 +68,9 @@ Only executing roles can restore; all roles can list.
 Cache import never reuses current-task tests or approval. The store import itself
 does not execute the profile. New agent-built paths are not automatically signed.
 Unsigned, malformed or cross-project/environment pointers are rejected.
-Host-recorded import receipts are retained in role archives, including interrupted
-roles. Automatic/GET-only development assessment projects bounded per-role cache
-facts separately from model summaries; historical archives without them are unknown.
+Historical host import receipts remain inspectable in old role archives. New role
+archives do not emit central definition/cache/proposal fields. Fixed pre-Pi prefetch
+records its own host receipt separately from agent model summaries.
 
 ## Clean-runner qualification and publication
 
@@ -110,4 +111,5 @@ The guinea-pig project qualifies Node plus a pinned npm-installed tool, persiste
 between checks, and a disposable local HTTP service with cleanup. This does not
 establish Android/Xcode/private-registry capability, cost savings or outage and
 concurrent source-change qualification. The legacy fixed-recipe pre-Pi prefetch
-remains available; the general path is selected on demand by environment name.
+remains available; the Git-owned qualification path selects a declared environment
+name. Generic on-demand agent restoration is not delivered yet.

@@ -2,11 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cacheRecipe, recipeId, signReceipt, verifyReceipt } from "./nix-development-cache.ts";
-import { environmentDefinition, materializeEnvironment } from "./environment-store.ts";
 
 test("real Nix key format signs a receipt for an actual reviewed web profile", {
   skip: process.env.NIX_INTEGRATION !== "true", timeout: 180000,
@@ -21,7 +20,7 @@ test("real Nix key format signs a receipt for an actual reviewed web profile", {
   };
   try {
     const root = join(home, "environment");
-    await materializeEnvironment(environmentDefinition(JSON.parse(await readFile(new URL("../environment-seeds/workflow-web.json", import.meta.url), "utf8"))), root);
+    await cp(new URL(".test-fixtures/nix/", import.meta.url), root, { recursive: true });
     const profile = join(home, "profile");
     assert.equal(await nix(["develop", `path:${root}#web`, "--no-update-lock-file", "--profile", profile, "--command", "node", "--version"]), "v22.22.2");
     const path = await nix(["path-info", profile]);

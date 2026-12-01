@@ -43,27 +43,19 @@ Command descendants are cleaned up when their owning command ends. Start local
 services, wait for readiness, run checks and clean up in one foreground project
 command with a cleanup trap. Do not change host credentials or trusted cache keys.
 
-## Explicit legacy central-S3 compatibility
+## Cache and evidence boundaries
 
-The environment tool's list/read/materialize/restore/write/propose/create operations
-still address legacy central S3 definitions, not Git files. Use them only when an
-assigned legacy binding is useful; they are not prerequisites for Git authoring.
-Never switch to them silently after a Git configuration or evaluation error.
+There is no central environment catalog, proposal API or default binding in S3.
+Inspect Git-owned setup through files and pinned workspace reads. Implementers
+edit assigned source; testers reproduce candidate setup; reviewers inspect only.
+The retired area:environment operations are not supported. Report Git configuration
+or evaluation errors directly rather than selecting a different setup silently.
 
-- list discovers bound aliases and immutable references; read inspects notes/files.
-- materialize {name,proposalRevision?} returns a private flake outside source.
-- restore {name,proposalRevision?} verifies/imports cache paths. hit is the exact
-  legacy recipe; warm only seeds prior paths. miss/disabled allow normal provisioning;
-  auth/network/signature/content failures are errors. Cache never reuses task tests.
-- write {name,path,content,executable?}, propose {name,reason,paths?,...}, and create
-  {definition,reason} retain the historical S3 lifecycle for explicit compatibility.
-  They do not create Git changes or activate defaults. Changed materialized legacy
-  files must still match a saved proposal or have a reasoned temporary disposition.
-  A git disposition alone does not persist a modified legacy draft.
-
-Testers may materialize/restore and read saved proposals, but not edit/propose them.
-Reviewers inspect only. Storage/signing credentials remain host-side. Trusted cache
-qualification/publication is separate from authoring and does not approve task work.
+Signed Nix binaries and private execution evidence can still use S3. Credentials
+remain host-side. Trusted cache qualification/publication is separate from source
+authoring and never approves task work or reuses its test verdict. The current
+fixed-recipe host prefetch and Git-owned project qualification workflow are not a
+generic agent-facing recipe resolver; that integration is separate work.
 
 ## Final environment evidence
 
@@ -71,15 +63,14 @@ Implementers include an environment object in final JSON:
 {"summary":"setup used and actually exercised",
  "declarationPaths":["changed setup files also included in paths"],
  "limitations":["unavailable verification or external prerequisites"],
- "maintenance":{"disposition":"git|unchanged|temporary|proposed","reason":"why"}}.
+ "maintenance":{"disposition":"git|unchanged|temporary","reason":"why"}}.
 
 Use git for durable configuration changes in the candidate; it requires nonempty,
 distinct changed declaration paths. The host binds these to candidate Git blobs
 (or explicit deletions). This proves source persistence, not environment realization,
 complete Nix input closure, fresh-runner validation, cache publication or approval.
-Use unchanged for no setup changes, temporary for explained task-local setup, or
-proposed only for a real legacy S3 proposal with a host receipt. Use empty arrays
-when appropriate. Report non-Nix and ad-hoc installs too.
+Use unchanged for no setup changes or temporary for explained task-local setup.
+Use empty arrays when appropriate. Report non-Nix and ad-hoc installs too.
 
 Evaluators inspect the environment report, candidate setup and actual commands.
 The tester reproduces setup in its own HOME and runs nonempty required checks.

@@ -105,7 +105,7 @@ export async function writeProjectSnapshot(plan: ProjectPlan, root: string) {
   return join(root, plan.recipe.member, plan.definition.flake);
 }
 export type ProjectReceipt = { schemaVersion: 2; recipe: ProjectRecipe; recipeId: string; profile: string; narHash: string;
-  validation: { engineCommit: string; run: string; attempt: string; sources: Member[]; checksDigest: string; definition?: { id: string; revision: string }; member?: string } };
+  validation: { engineCommit: string; run: string; attempt: string; sources: Member[]; checksDigest: string } };
 export function signProjectReceipt(receipt: ProjectReceipt, publicKey: string, secret: string) {
   const envelope = { receipt, signature: signCacheBytes(publicKey, secret, Buffer.from(JSON.stringify(receipt))) };
   verifyProjectReceipt(receipt.recipe, envelope, publicKey); return envelope;

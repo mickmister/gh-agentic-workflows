@@ -28,9 +28,9 @@ its installer and binary. The local verification used the tarball digest above.
 The action does not grant the runner user Nix daemon `trusted-users` privileges.
 Flake configuration cannot add trusted substituters/keys automatically.
 
-The migration seed `.github/environment-seeds/workflow-web.json` contains flake
-and lock bytes pinned to Nixpkgs `b6018f87da91d19d0ab4cf979885689b469cdd41`.
-Live reusable definitions now use [central S3 revisions](central-environments.md).
+The Git-owned `.github/qrspi-hosted/.test-fixtures/nix/` contains flake and lock
+bytes pinned to Nixpkgs `b6018f87da91d19d0ab4cf979885689b469cdd41` for feasibility
+tests. Reusable setup belongs in Git; central S3 definitions/bindings are removed.
 The historical Linux `web` fixture supplies
 Node **22.22.2**. The host bootstrap remains on Node **22.23.4**. These are distinct
 environments, not an attempt to change the running agent's parent environment.

@@ -59,6 +59,7 @@ test("setup reports cannot attribute unchanged or unreturned declarations to the
   assert.equal(environmentReport({ ...good, maintenance }, ["scripts/check.sh"])?.maintenance?.disposition, "git");
   assert.throws(() => environmentReport({ ...good, maintenance, declarationPaths: [] }, []));
   assert.throws(() => environmentReport({ ...good, maintenance, declarationPaths: ["scripts/check.sh", "scripts/check.sh"] }, ["scripts/check.sh"]));
+  assert.throws(() => environmentReport({ ...good, maintenance: { disposition: "proposed", reason: "Retired S3 authoring" } }, ["scripts/check.sh"]));
 });
 
 test("Git setup evidence binds changes and deletions to immutable blobs, not dirty files or source claims", async () => {
