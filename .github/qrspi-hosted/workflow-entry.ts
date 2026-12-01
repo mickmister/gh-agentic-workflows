@@ -7,8 +7,9 @@ import { parse, stringify } from 'yaml';
 import { configurePi } from './pi.ts';
 import { assert } from './core.ts';
 import { object, path, text, validateRequest, engine, digest, type Request } from './workflow-contract.ts';
+import { nativeConfiguration, type NativeAuthority } from './workflow-native.ts';
 const exec = promisify(execFile);
-export type Binding = { repository: string; checkout: string; workspace: { handle: string; ref: string }; capabilities: string[] };
+export type Binding = { repository: string; checkout: string; workspace: { handle: string; ref: string }; capabilities: string[]; native?: NativeAuthority };
 // Configuration is trusted operator authority, never supplied by graph inputs.
 export async function prepare(request: Request, binding: Binding) {
   validateRequest(request);
@@ -32,7 +33,7 @@ export async function prepare(request: Request, binding: Binding) {
   assert(Object.keys(request.inputs).every(k => graph['x-portable'].inputs.includes(k)) && graph['x-portable'].inputs.every((k: string) => typeof request.inputs[k] === 'string'), 'Unknown or missing graph input');
   assert(Array.isArray(graph['x-portable'].files) && graph['x-portable'].files.length <= 16, 'Invalid graph files');
   const files: { path: string; content: string }[] = [];
-  for(const name of graph['x-portable'].files) { path(name); assert(name.startsWith('fixtures/'), 'Only fixtures/ resources supported'); files.push({path:name,content:await gitFile(name)}); }
+  for(const name of graph['x-portable'].files) { path(name); files.push({path:name,content:await gitFile(name)}); }
   assert(new Set(files.map(f => f.path)).size === files.length, 'Duplicate graph resource');
   assert(Array.isArray(graph.steps) && graph.steps.length > 0 && graph.steps.length <= 32, 'Invalid steps');
   const ids = new Set<string>();
@@ -42,6 +43,12 @@ export async function prepare(request: Request, binding: Binding) {
     'node-test': (step: any) => {
       object(step,['id','type','adapter','file']);
       assert(request.policy.capabilities.includes('execute-tests'), 'Unauthorized node-test adapter');
+    },
+    'pi-native': (step: any) => {
+      object(step,['id','type','adapter','role','file','cwd','config','mcp'],['id','type','adapter','role','file','cwd','config']);
+      assert(request.policy.capabilities.includes('pi-native'), 'Unauthorized pi-native adapter');
+      text(step.role); assert(/^[\w-]+$/.test(step.role) || step.role === '{{ item }}', 'Invalid graph-authored role');
+      nativeConfiguration(step,files,binding.native);
     },
     'pi-text': (step: any) => {
       object(step,['id','type','adapter','role','file']);
@@ -71,20 +78,25 @@ export async function prepare(request: Request, binding: Binding) {
     }
   };
   graph.steps.forEach((step: any) => validateStep(step));
-  return { request, graph, files, definitionDigest:digest(definition), engine };
+  return { request, graph, files, definitionDigest:digest(definition), engine, nativeAuthority:binding.native };
 }
-export async function executePrepared(prepared: Awaited<ReturnType<typeof prepare>>, root: string, signal?: AbortSignal) {
+export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof prepare>>, 'nativeAuthority'> & {nativeAuthority?:NativeAuthority}, root: string, signal?: AbortSignal) {
   const startedAt = new Date().toISOString(), started = Date.now();
   const {graph,files,request} = prepared;
   await mkdir(root,{recursive:true,mode:0o700}); await mkdir(join(root,'.specify'),{mode:0o700});
   for(const file of files) { await mkdir(dirname(join(root,file.path)),{recursive:true,mode:0o700}); await writeFile(join(root,file.path),file.content,{mode:0o600,flag:'wx'}); }
   await writeFile(join(root,'inputs.json'),JSON.stringify(request.inputs),{mode:0o600,flag:'wx'});
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-  const hasPi = JSON.stringify(graph.steps).includes('"pi-text"');
+  const hasPi = /"pi-(text|native)"/.test(JSON.stringify(graph.steps));
+  const native: Record<string,unknown> = Object.create(null);
+  const collect=(s:any):void=>{ if(s.type==='fan-out') collect(s.step); else if(s.adapter==='pi-native') native[s.id]={...nativeConfiguration(s,files,prepared.nativeAuthority),source:request.workflow}; };
+  graph.steps.forEach(collect);
+  await writeFile(join(root,'native-config.json'),JSON.stringify(native),{mode:0o600,flag:'wx'});
   const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'};
   if(hasPi) {
     await configurePi(root,{setEnvironment:false});
     env.PI_CODING_AGENT_DIR = join(root,'pi');
+    env.WORKFLOW_NATIVE_MANIFEST = join(root,'native-config.json');
     for(const key of ['INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL'])
       if(process.env[key]) env[key] = process.env[key];
     const launcher = join(root,'pi-entry');
@@ -93,7 +105,7 @@ export async function executePrepared(prepared: Awaited<ReturnType<typeof prepar
   }
   const compile = (s: any): any => {
     if(s.type === 'fan-out') return {...s,step:compile(s.step)};
-    if(s.adapter === 'pi-text') return {id:s.id,type:'prompt',integration:'pi',prompt:s.role+'\n'+files.find(f=>f.path===s.file)!.content,
+    if(s.adapter === 'pi-native' || s.adapter === 'pi-text') return {id:s.id,type:'prompt',integration:'pi',prompt:(s.adapter==='pi-native'?'@native:'+s.id+':':'')+s.role+'\n'+files.find(f=>f.path===s.file)!.content,
       capture:true,capture_max_bytes:16384,timeout:request.policy.timeoutSeconds};
     // Command code never receives the engine's inference credentials.
     return {id:s.id,type:'shell',strict:true,timeout:request.policy.timeoutSeconds,

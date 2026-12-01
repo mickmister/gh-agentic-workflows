@@ -33,7 +33,7 @@ this change does not replace or upgrade the pinned runtime.
 `workflow-entry.ts` reads the definition and resources using `git show` at the
 request's exact 40-character commit, checks regular Git file modes, operator
 workspace/repository binding and capabilities, and compiles registered capability
-steps into Spec Kit shell steps. It never iterates to schedule steps itself.
+steps into native Spec Kit shell or Pi prompt steps. It never iterates to schedule steps itself.
 The currently supported YAML profile adds `x-portable` to the Spec Kit header:
 
 ```yaml
@@ -53,7 +53,7 @@ This **narrow extension profile is not arbitrary Spec Kit YAML**. Registered ada
 authorized by `pi-text`. The latter uses the pinned Pi integration and shared
 `configurePi`, `pi-launch` and `verifyNative` helpers, with **no tools** granted. Inputs must match declared string
 keys exactly and are written to private `inputs.json`. Declared resources must be
-under `fixtures/`. Unknown YAML fields, step types, adapters, input keys, source
+regular Git blobs at declared repository-relative paths (not restricted to `fixtures/`). Unknown YAML fields, step types, adapters, input keys, source
 members, and request capabilities reject before execution. Two fixture graphs in
 `.github/qrspi-hosted/fixtures/portable/` use the same adapter with different IDs
 and step counts, without any host ID allowlist or copied launcher.
@@ -287,3 +287,137 @@ truncated, so it is not presented as a complete transcript; the focused 12-test
 output was retained without truncation. Six skips still include external
 publication/parser/intake and gated native Nix qualification. CLI help and
 Git diff whitespace checks passed. No independent role's approval is claimed.
+
+
+## Native Pi configuration slice
+
+`pi-native` is an opt-in extension of the **same common entry**, not an execution
+backend or a new scheduler. `pi-text` is unchanged. A capability step uses
+`role`, `file` (prompt), `cwd` (`.` for repository-root snapshot), `config`
+(native settings JSON), and optional `mcp` (native MCP JSON). Declare every
+resource in `x-portable.files`; files are exact regular Git blobs, never dirty
+checkout reads. Fanout/labels remain graph-authored. The compiled YAML uses only
+Spec Kit's real `prompt`, `integration: pi`, capture and timeout fields. The
+`@native:<step>:<role>` header is private shared-hook metadata, **not a Pi or
+Spec Kit YAML field**. Actual locked-engine tests cover that invocation contract.
+
+See `fixtures/native/alpha/` and `beta/` for two environments. Their example
+resource paths are `agents/alpha/...` and `agents/beta/...` in an authored source;
+the regression test copies these reusable fixtures into a private Git repository.
+The MCP example listens at localhost:8765; tests substitute an ephemeral local
+endpoint **before** creating the fixture commit and operator digest.
+
+The settings reference accepts the native `skills` and `defaultTools` fields.
+Skills are explicit `SKILL.md` paths relative to the selected settings file;
+Pi itself parses frontmatter and advertises/loads skills. Other settings and
+executable project packages/extensions are deliberately unsupported, not ignored.
+The shared launcher uses native `--skill`, `--tools`, built-in MCP/codemode/search
+extensions and an isolated agent-directory `mcp.json`, rather than a custom SDK
+executor. No role-ID edits are needed to add another graph/environment.
+
+Trusted operator configuration additionally supplies:
+
+```json
+{
+  "native": {
+    "tools": ["read", "codemode", "tool_search", "mcp__catalog__lookup"],
+    "mcpDigests": ["SHA256_OF_CANONICAL_NATIVE_MCP_JSON"]
+  }
+}
+```
+
+Compute MCP approval with `digest(JSON.parse(text))` from `workflow-contract.ts`;
+this is SHA256 of canonical JSON, not a raw-file checksum. The request must also
+carry `pi-native` in capabilities and the binding must authorize it. Editable
+settings cannot exceed the operator tool list or select an unapproved MCP config.
+Only HTTP MCP is supported here; stdio, executable interpolation, OAuth setup,
+remote secret provisioning and arbitrary native settings remain future work.
+Native `${ENV_NAME}` header references remain references, not embedded secrets;
+this slice forwards only the existing inference/Access credentials, **not** host
+publishing/storage credentials or an arbitrary MCP-secret environment. Approve
+only trusted MCP endpoints; a server is executable remote authority, not an OS
+sandbox. Never point a server header at inference credentials without separately
+authorizing that disclosure. Digest approval is configuration authority, not
+methodology acceptance.
+
+Each invocation gets its own HOME, agentDir, selected-source snapshot, MCP state,
+models file and transcript. It may use snapshot-root cwd, not an artificial role
+directory. Only declared source resources are present; this is not a full checkout
+or an editing adapter. Reads are realpath-contained in that snapshot, including
+nested codemode reads. Shell/edit/write and worker delegation tools are absent.
+Native MCP filtering uses an explicit MCP allowlist even when no server tool is
+selected, so codemode/search cannot recover unselected tools. A trusted extension
+also enforces exact tool names at actual call time (including nested calls).
+`codemode`/`deferred` exposure means callable, **not denied**. Evidence separates
+exposure, active declaration and operator authorization.
+
+Ancestor context/skills, inherited user configuration and project execution are
+explicitly disabled (`--no-context-files`, `--no-skills`, `--no-extensions`,
+`--no-approve`); explicit skills and built-ins still load under Pi 1.5.2. `.pi`
+resource paths reject: Pi reads project sessionDir even before trust. This slice
+cannot safely advertise arbitrary project initialization/trust as implemented.
+Private `native-resources.json`, `effective-tools.json`, `tool-audit.jsonl`,
+`native-policy.json` and identity/session files record actual loaded skills,
+context, tool exposure/calls, selected resource digests and source pin.
+
+Reproduce setup with the commands above, then run:
+
+```sh
+cd .github/qrspi-hosted
+npm run check
+npx tsx --test workflow-native.test.ts workflow-cli.test.ts
+```
+
+Tests run locked Spec Kit/Pi with deterministic synthetic inference, full skill
+reads, allowed nested MCP calls, forbidden direct/codemode/search attempts,
+source pinning despite dirty prompts, two distinct tool/skill selections,
+isolated sessions, ancestor suppression and owned cancellation cleanup. They are
+not live inference, browser, hosted delivery or fresh-runner qualification. The
+existing browser `/3` evaluator denominator is a cross-repository follow-up, not
+changed here. Broader transports, recipe resolution, source lifecycle and Git
+pre-review publication/merged-only cleanup remain bounded follow-ups. Worker
+source changes do not alter the trusted host currently running this task or
+supply the required independent reviewer/tester approvals.
+
+### Recovery and revision provenance (new development process)
+
+This change imports only the retained 19-file native-configuration delta from
+`d0e50eeef4b494914191a5feb311961d6f3a2762` to
+`bc4b624e4d5c8f19423e636de694a1cd51117fef`. The recovery ref
+`refs/heads/recovery/native-config-46712197277` was fetched directly from
+`https://github.com/mickmister/gh-agentic-workflows.git`; `FETCH_HEAD` matched that
+exact candidate. The binary delta passed `git apply --check` and applied cleanly
+onto repaired base `4d98cd89c0adf158376619fc8d2fb7a07832bbeb`, without moving HEAD,
+committing, replaying old inference or importing an archive. Stability-repair
+source and the existing pinned engine configuration remain intact. No approval
+from the old run is inherited.
+
+The new revision fixes two rejected boundary cases: native invocation step IDs
+now use the same relative-path validation as preparation, including dots, and
+explicit skill selection checks the `SKILL.md` basename, including repository-root
+`SKILL.md`. The permanent alpha/beta fixtures are unchanged. A third disposable
+Git-authored variant derived from alpha puts settings and skill at repository
+root and uses `team.v1` / `inspect.v1`. It executes through the public CLI and real
+locked Spec Kit/Pi with synthetic inference; assertions require actual loaded
+root skill contents, authorized direct/nested MCP execution, forbidden tool
+denial, source provenance and isolated sessions, not merely preparation success.
+
+Implementer checks on this revision: `npm ci --ignore-scripts --no-audit --no-fund`
+and frozen `uv sync --python 3.12.16 --no-dev` succeeded with the existing locks;
+Node 22.23.4 and uv 0.13.7 were already available. TypeScript passed. The focused
+native tests passed (2/2). Full serial runtime suite with `QRSPI_INTEGRATION=1`
+passed: 190 total, 184 passed, six skipped, zero failed. This includes capture
+stability, common CLI/tool-less Pi and delivery regressions. Four skips require
+the external production review CLI; two are opt-in Nix qualification tests.
+`GITHUB_ULTIMATE_ROOT` was not provisioned for this run. `git diff --check` passed.
+These are implementer checks, not the independent tester's declared verification
+or three source-review approvals, and not hosted PR-delivery evidence.
+
+No reusable setup declaration changed. The missing inspection utility `rg` was
+used in a task-local `nix shell` pinned to the existing fixture's Nixpkgs commit
+`b6018f87da91d19d0ab4cf979885689b469cdd41#ripgrep`; this did not change the parent
+PATH or claim to persist a project toolchain dependency. No project flake was
+needed for the existing pinned npm/uv test setup. Test logs and temporary fixture
+repositories stayed under private HOME; raw execution evidence is not published.
+The parent must obtain new exact-candidate reviews/tests and handle any authorized
+review publication and pull-request delivery; no merge authorization is added.

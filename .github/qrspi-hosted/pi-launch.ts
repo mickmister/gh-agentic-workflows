@@ -29,6 +29,9 @@ for (const key of [
   "WORKSPACE_AGENT_ROLE",
 ])
   if (process.env[key]) env[key] = process.env[key];
+const nativePolicy = process.env.WORKFLOW_NATIVE_POLICY;
+const native = nativePolicy ? JSON.parse(await readFile(nativePolicy,'utf8')) : null;
+if(nativePolicy) env.WORKFLOW_NATIVE_POLICY=nativePolicy;
 const child = spawn(
   process.execPath,
   [
@@ -39,10 +42,16 @@ const child = spawn(
       ),
     ),
     ...args,
-    ...(env.QRSPI_TOOL_SOCKET && env.QRSPI_TOOL_TOKEN
+    ...(native ? [
+      '--no-builtin-tools','--tools', [...native.tools,'mcp__never__match'].join(','),
+      '--no-approve',
+      '--extension',fileURLToPath(new URL('workflow-native-extension.ts',import.meta.url)),
+      '--extension','builtin:mcp','--extension','builtin:codemode','--extension','builtin:tool-search',
+      ...native.skills.flatMap((name:string)=>['--skill',join(native.snapshot,name)]),
+    ] : env.QRSPI_TOOL_SOCKET && env.QRSPI_TOOL_TOKEN
       ? ["--no-builtin-tools", "--extension", fileURLToPath(new URL("workspace-extension.ts", import.meta.url))]
       : ["--no-tools"]),
-    "--no-mcp",
+    ...(native ? [] : ["--no-mcp"]),
     "--no-extensions",
     "--no-skills",
     "--no-context-files",
