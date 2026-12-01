@@ -1,0 +1,26 @@
+schema_version: '1.0'
+workflow:
+  id: bundle-review
+  name: Independent reviews of a pinned review bundle
+  version: 0.1.0
+inputs:
+  reviewers:
+    type: string
+    default: '[{"id":"reviewer-1","focus":"Agent autonomy, ZFC and Git-owned configuration","model":""},{"id":"reviewer-2","focus":"Nix recipes, signed caches and migration correctness","model":""},{"id":"reviewer-3","focus":"Tool discoverability, workflow reuse and Actions readiness","model":""}]'
+steps:
+  - id: reviewers
+    type: fan-out
+    items: '{{ inputs.reviewers | from_json }}'
+    max_concurrency: 3
+    step:
+      id: review
+      type: prompt
+      integration: pi
+      prompt: 'bundle-review:{{ item.id }}'
+      model: '{{ item.model }}'
+      capture: true
+      capture_max_bytes: 16384
+      timeout: 1200
+  - id: collect
+    type: fan-in
+    wait_for: [reviewers]

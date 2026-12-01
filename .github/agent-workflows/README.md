@@ -1,5 +1,47 @@
 # Local agent workflows
 
+## Pinned bundle review
+
+`bundle-review.yml` runs three independent document reviewers. Its authored role
+items specify focus and model; the shared adapter does not score or select findings.
+It reuses Spec Kit fan-out/fan-in, the pinned Pi launcher, scoped Unix-socket tools,
+native-session verification and bounded process execution. There is no tester or
+source modification in this graph.
+
+```sh
+WORKFLOW_SPECIFY=/opt/spec-kit/.venv/bin/specify \
+  node --experimental-strip-types .github/qrspi-hosted/bundle-review-run.ts \
+  VERIFIED_BUNDLE_JSON NEW_PRIVATE_OUTPUT
+GITHUB_ULTIMATE_ROOT=PINNED_COMPATIBLE_CHECKOUT WORKSPACE_ROOT=BOUND_WORKSPACE \
+  node --experimental-strip-types .github/qrspi-hosted/bundle-review-publish.ts \
+  NEW_PRIVATE_OUTPUT
+```
+
+The trusted caller captures a published document-only request and exact member
+pins/bytes as `{request:{pin,text},members:[{id,pin,text}]}`. Blob hashes are checked
+before models run. Each reviewer can read that bundle and submit member-bound
+comments once; it has no shell, source write, delegation or storage credentials.
+Submission queues local feedback. After native settlement the trusted publisher
+validates production review schemas and persists separate immutable responses with
+exact request pins and readback verification. An uncertain publication requires
+inspection; do not blindly replay it.
+
+The current review schema accepts GitHub principals, not first-class agent
+principals. Responses therefore use the actual authenticated publishing account,
+with explicit AI role/model/native-session provenance in every comment. They are
+not three human identities or human approvals. Publication does not dispatch a
+continuation. Raw native/command evidence belongs in private S3, not Documents or
+Actions artifacts. This entry is usable from a configured job, but a dedicated
+Actions adapter and hosted acceptance are not yet provided by it.
+
+New workflows should reuse the same engine, launcher and capability adapters.
+New graphs/role focuses should primarily be YAML and prompts. A new resource
+capability, such as bundle feedback submission, needs host code once; hundreds of
+workflows should not require hundreds of copied launchers or Actions files.
+
+The current environment API and how agents learn it are documented in
+[`docs/environment-agent-api.md`](../../docs/environment-agent-api.md).
+
 Spec Kit schedules agents through its pinned Pi integration. QRSPI is a specific
 methodology, not a name for the shared runtime. Existing `qrspi-hosted/` and
 `qrspi-spec-kit/` paths still contain shared adapters and the frozen dependencies.
