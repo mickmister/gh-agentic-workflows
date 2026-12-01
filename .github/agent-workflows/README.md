@@ -42,12 +42,44 @@ workflows should not require hundreds of copied launchers or Actions files.
 The target runtime API is one client accepting the same pinned workflow, inputs,
 source/config references and execution policy with either `docker` or
 `github-actions` as its transport. The Docker adapter creates a disposable container;
-the Actions adapter dispatches one generic job whose provider-created container
-runs the same in-environment entry. Neither adapter owns toolchain selection or a
-second Nix installer. Shared recipe identity, signed-cache restore and staged
+the Actions adapter dispatches the explicit workflow entrypoint described below.
+Its provider-created container runs the same in-environment entry. Neither adapter
+owns toolchain selection or a second Nix installer. Shared recipe identity, signed-cache restore and staged
 capability preparation must apply in both environments, with actual image/store
 warmth and provider differences recorded. This unified client and Actions adapter
 are not implemented by the bundle-review entry yet.
+
+### Two distinct GitHub Actions entrypoints
+
+These are required design contracts, not additional hosted-qualified workflows yet:
+
+| Entrypoint | Input | Who chooses the Spec Kit workflow? |
+| --- | --- | --- |
+| Agent-directed CI task | Task/instructions, authorized workspace/source/config context, execution policy | The CI agent inspects context and chooses a workflow and inputs. |
+| Explicit Spec Kit dispatch | Exact workflow reference/revision and inputs, source/config context, execution policy | The local caller already chose; CI executes that selection. |
+
+Keep two GitHub workflow entrypoints rather than disguising the choice behind
+framework heuristics or forcing an extra selection agent into explicit dispatch.
+The agent-directed entry first starts an authorized orchestration agent. It can
+discover/read allowed workflow definitions and request their execution; this is not
+a delegation capability automatically granted to every reviewer or worker. Record
+the agent's selected workflow revision and inputs before execution. Invalid explicit
+requests fail structurally instead of being silently rerouted through a chooser.
+
+Both entrypoints reuse one execution implementation and the same request/run-handle
+contracts, Spec Kit/Pi integration, container packaging, source isolation, Nix
+recipe/cache/readiness, cancellation and private evidence. The chooser can invoke
+the shared entry in its existing job; separate child CI runs are not required for
+each choice. If a separately authorized child run is requested, retain parent/child
+run identities and reconcile dispatch outcomes. Workflow capability authority is
+explicit user configuration, not inferred approval from an agent decision.
+
+Prepare the chooser's minimal agent runtime first. Prepare heavier Nix profiles
+when its selected workflow requires them; explicit dispatch can request those
+known prerequisites immediately. Do not duplicate installers or fetch every
+possible workflow toolchain for the chooser. Acceptance must exercise both actual
+GitHub entrypoints and show the same selected pinned graph reaching the shared
+executor with attributable decisions, correct cache identity and cleanup.
 
 The current environment API and how agents learn it are documented in
 [`docs/environment-agent-api.md`](../../docs/environment-agent-api.md).
