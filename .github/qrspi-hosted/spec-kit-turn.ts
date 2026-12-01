@@ -100,7 +100,9 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
       await archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
         specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", engineOutput: output, engineStderr: stderr,
-        native: stopNative.capture.snapshot(), nativeFiles: await nativeFiles(dir), failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false });
+        native: stopNative.capture.snapshot(), nativeFiles: await nativeFiles(dir, false, { piEventsStreamed: true }),
+        piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
+        failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false });
       await record(final);
     } finally { await bridge.close(); await rm(dir, { recursive: true, force: true }); }
   }

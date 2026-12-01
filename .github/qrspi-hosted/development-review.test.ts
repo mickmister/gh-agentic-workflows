@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reviewEvidenceTools } from "./development-review.ts";
+import { initialReviewEvidence, reviewEvidenceTools } from "./development-review.ts";
 
 test("review author cannot execute, write, delegate or escape its assigned evidence; fast review excludes full OTLP", async () => {
   const reads: string[] = [], tools = reviewEvidenceTools({ candidate: "exact" }, async name => { reads.push(name); return { content: "e".repeat(20000) }; }, false);
@@ -33,4 +33,50 @@ test("large Unicode assignments stay readable in bounded windows instead of fail
     offset = page.nextOffset;
   }
   assert.deepEqual(JSON.parse(text), assignment);
+});
+
+test("initial assignment delivers real compact evidence and counts only material actually returned", async () => {
+  const records: Record<string, unknown> = {
+    "source-vector.json": { members: [{ repository: "owner/repo", commit: "a".repeat(40) }], request: { task: "not duplicated" } },
+    "cycles/3/verification.json": { candidate: "b".repeat(40), commands: [["npm", "test"]] },
+    "cycles/3/environment.json": { candidate: "b".repeat(40), report: { summary: "Git setup" }, qualification: "observations", commandIds: ["not duplicated"] },
+  };
+  const embedded = await initialReviewEvidence(async name => records[name], 3);
+  assert.deepEqual(embedded["source-vector.json"], { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] });
+  const tools = reviewEvidenceTools({ candidate: "b".repeat(40) }, async () => undefined, false, embedded);
+  assert.equal(tools.coverage.size, 0);
+  const response: any = await tools.call({ args: { area: "assignment" } });
+  assert.deepEqual(response.embeddedEvidence, embedded);
+  assert.deepEqual([...tools.coverage].sort(), Object.keys(records).sort());
+  const missing = reviewEvidenceTools({}, async () => undefined, false, await initialReviewEvidence(async () => undefined, 1));
+  await missing.call({ args: { area: "assignment" } });
+  assert.equal(missing.coverage.size, 0, "missing evidence is never invented");
+});
+
+test("partial assignment windows do not claim inspection of embedded evidence", async () => {
+  const embedded = { "source-vector.json": { members: ["界".repeat(60000)] } };
+  const tools = reviewEvidenceTools({}, async () => undefined, false, embedded);
+  const first: any = await tools.call({ args: { area: "assignment" } });
+  assert.equal(tools.coverage.size, 0);
+  await tools.call({ args: { area: "assignment", args: { offset: 60000 } } });
+  assert.equal(tools.coverage.size, 0, "skipping pages is not complete coverage");
+  let offset = first.nextOffset;
+  while (offset !== null) {
+    const page: any = await tools.call({ args: { area: "assignment", args: { offset } } });
+    offset = page.nextOffset;
+  }
+  assert(tools.coverage.has("source-vector.json"));
+});
+
+test("native summaries expose bounded observed samples without duplicated archive files", async () => {
+  const archive = { backend: "spec-kit", native: [JSON.stringify({ type: "session", id: "native" }),
+    JSON.stringify({ type: "message", timestamp: "now", message: { role: "toolResult", isError: true, toolName: "workspace_operation", content: [{ type: "text", text: "x".repeat(50000) }] } })],
+    files: { "pi-events.log": "never repeated" } };
+  const tools = reviewEvidenceTools({}, async () => archive, true);
+  const page: any = await tools.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/1/native/tester.json", view: "summary" } } });
+  const value = JSON.parse(page.text);
+  assert.equal(value.sampled, true); assert.equal(value.sample[0].isError, true);
+  assert(value.sample[0].contentPreview.length <= 2000);
+  assert(!page.text.includes("never repeated"));
+  await assert.rejects(tools.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/1/native/tester.json", view: "invented" } } }), /Unknown evidence view/);
 });

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { assert } from "./core.ts";
 import { developmentContext, developmentBinding, developmentThread } from "./development-context.ts";
-import { developmentRequest, resolveDevelopmentRequest } from "./development.ts";
+import { developmentRequest, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { PrivateStore, digest } from "./storage.ts";
@@ -85,7 +85,7 @@ async function main() {
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();
     await save("progress.json", state);
     const delivery = await deliverDevelopment(sources, sources.get(`c${state.cycle}-implementer`), state, read, save,
-      request.schemaVersion === 2 ? request.delivery : "auto");
+      request.schemaVersion === 2 ? request.delivery : "auto", developmentEvaluators(request));
     await save("delivery.json", delivery);
     deliveryState = delivery.status;
     state.currentStep = "prepare-initial-review"; state.nextStep = "deferred-evidence-analysis";

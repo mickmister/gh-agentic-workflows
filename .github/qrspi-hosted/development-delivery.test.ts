@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { localGit } from "./workspace.ts";
 import { Sources } from "./source.ts";
 import type { GitHub } from "./github.ts";
-import type { DevelopmentProgress } from "./development.ts";
+import { developmentEvaluators, type DevelopmentProgress, type DevelopmentRequest } from "./development.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
 
-async function fixture(t: any) {
+async function fixture(t: any, reviewers: 2 | 3 = 2) {
   const root = await mkdtemp(join(tmpdir(), "development-delivery-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const remote = join(root, "remote.git"), repo = join(root, "repo"), home = join(root, "home");
@@ -59,7 +59,9 @@ async function fixture(t: any) {
   await writeFile(join(dir, "source.txt"), "implemented\n"); localGit(dir, ["add", "."]);
   localGit(dir, ["commit", "--quiet", "-m", "implementation"]);
   const candidate = localGit(dir, ["rev-parse", "HEAD"]);
-  const evaluations = ["reviewer-1", "reviewer-2", "tester"].map(role => ({ role, sessionId: role, candidate, approval: "approve", summary: "Approved", findings: [] })) as DevelopmentProgress["evaluations"];
+  const request: DevelopmentRequest = { schemaVersion: 2, process: "delivery-test", thread: "thread", member: "repo", task: "Test delivery", acceptanceCriteria: ["Exact candidate"], reviewers };
+  const required = developmentEvaluators(request);
+  const evaluations = required.map(role => ({ role, sessionId: role, candidate, approval: "approve", summary: "Approved", findings: [] })) as DevelopmentProgress["evaluations"];
   const state: DevelopmentProgress = { schemaVersion: 1, methodology: "implement-review-test", binding: { schemaVersion: 2, workspace: "workspace", workspace_ref: "workspace-ref", thread: "thread", process: "delivery-test" },
     executionId: "123-1", status: "accepted", cycle: 1, maxCycles: 4, currentStep: "candidate-accepted", nextStep: "deliver", candidate, evaluations,
     history: [{ cycle: 1, candidate, evaluations: structuredClone(evaluations), testsPassed: true }] };
@@ -68,7 +70,7 @@ async function fixture(t: any) {
     assert(!objects.has(key), "immutable journal objects"); writes.push(key); objects.set(key, structuredClone(value));
   };
   const read = async (key: string) => objects.get(key);
-  const deliver = (mode?: "auto" | "pull-request") => deliverDevelopment(sources, task, state, read, save, mode);
+  const deliver = (mode?: "auto" | "pull-request") => deliverDevelopment(sources, task, state, read, save, mode, required);
   const advance = async () => {
     await writeFile(join(repo, "other.txt"), "parallel user work\n"); localGit(repo, ["add", "."]);
     localGit(repo, ["commit", "--quiet", "-m", "parallel"]); localGit(repo, ["push", "--quiet", "origin", "main"]);
@@ -88,6 +90,34 @@ test("approved candidate fast-forwards only the configured branch and retains a 
   assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.candidate);
   assert.equal(f.posts.length, 0); assert.equal(f.pushes.length, 1);
   assert.deepEqual(await f.deliver(), result); assert.equal(f.pushes.length, 1);
+});
+
+test("three reviewers and tester deliver the exact accepted candidate through PR delivery", async t => {
+  const f = await fixture(t, 3), result = await f.deliver("pull-request");
+  assert.equal(result.status, "delivered");
+  assert.equal(f.state.evaluations.length, 4);
+  assert.equal(f.posts.length, 1);
+  assert.equal(localGit(f.remote, ["rev-parse", `refs/heads/${f.task.branch}`]), f.candidate);
+  assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.base);
+  assert.deepEqual(await f.deliver("pull-request"), result);
+  assert.equal(f.posts.length, 1); assert.equal(f.pushes.length, 1);
+});
+
+test("configured approvals reject missing, duplicate, stale and rejected receipts before any effect", async t => {
+  for (const defect of ["missing", "duplicate-role", "duplicate-session", "stale", "reject", "history", "checks", "status"] as const) {
+    const f = await fixture(t, 3);
+    if (defect === "missing") f.state.evaluations.pop();
+    if (defect === "duplicate-role") f.state.evaluations[2].role = "reviewer-1";
+    if (defect === "duplicate-session") f.state.evaluations[2].sessionId = f.state.evaluations[0].sessionId;
+    if (defect === "stale") f.state.evaluations[2].candidate = f.base;
+    if (defect === "reject") f.state.evaluations[2].approval = "reject";
+    if (defect === "checks") f.state.history[0].testsPassed = false;
+    if (defect === "status") f.state.status = "exhausted";
+    if (defect !== "history") f.state.history[0].evaluations = structuredClone(f.state.evaluations);
+    else f.state.history[0].evaluations[2].summary = "different retained evaluation";
+    assert.equal((await f.deliver()).status, "blocked", defect);
+    assert.equal(f.pushes.length, 0, defect); assert.equal(f.posts.length, 0, defect);
+  }
 });
 
 test("a lost push response reconciles to the exact remote commit without another push", async t => {

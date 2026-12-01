@@ -2,7 +2,7 @@ import { assert } from "./core.ts";
 import { digest } from "./storage.ts";
 import { localGit } from "./workspace.ts";
 import type { Sources, Task } from "./source.ts";
-import type { DevelopmentProgress } from "./development.ts";
+import { evaluators, type DevelopmentProgress, type Evaluation } from "./development.ts";
 
 type Read = (key: string) => Promise<unknown | undefined>;
 type Save = (key: string, value: unknown) => Promise<unknown>;
@@ -40,17 +40,19 @@ async function effect(key: string, intent: Intent, read: Read, save: Save,
   return result;
 }
 
-/** Deliver only the frozen, clean, three-approved and tested candidate. Source
+/** Deliver only the frozen, clean, methodology-approved and tested candidate. Source
  * changes/rebases are never introduced here: those require another checked cycle.
  * A moved branch selects a PR before any integration effect is attempted.
  */
 export async function deliverDevelopment(sources: Sources, task: Task, state: DevelopmentProgress,
-  read: Read, save: Save, mode: "auto" | "pull-request" = "auto"): Promise<DevelopmentDelivery> {
+  read: Read, save: Save, mode: "auto" | "pull-request" = "auto",
+  required: readonly Evaluation["role"][] = evaluators): Promise<DevelopmentDelivery> {
   const blocked = (reason: string, receipts: string[] = []): DevelopmentDelivery => ({ status: "blocked", reason, candidate: state.candidate, receipts });
   const latest = state.history.at(-1);
   if (state.status !== "accepted" || !state.candidate || !latest?.testsPassed || latest.cycle !== state.cycle || latest.candidate !== state.candidate ||
-    state.evaluations.length !== 3 || new Set(state.evaluations.map(e => e.sessionId)).size !== 3 ||
-    !["reviewer-1", "reviewer-2", "tester"].every(role => state.evaluations.some(e => e.role === role && e.candidate === state.candidate && e.approval === "approve")) ||
+    required.length === 0 || new Set(required).size !== required.length ||
+    state.evaluations.length !== required.length || new Set(state.evaluations.map(e => e.sessionId)).size !== required.length ||
+    !required.every(role => state.evaluations.some(e => e.role === role && e.sessionId && e.candidate === state.candidate && e.approval === "approve")) ||
     digest(latest.evaluations) !== digest(state.evaluations)) return blocked("candidate-not-accepted");
   assert(sources.writable && sources.process === state.binding.process, "Bound source delivery authority required");
   const member = sources.members.find(m => m.path === task.member);

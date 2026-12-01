@@ -47,6 +47,21 @@ required tester checks are necessary. Adding this role does not add an engine or
 copy an Actions workflow. The buildable target CLI contract is in
 [`docs/workflow-cli-spec.md`](../../docs/workflow-cli-spec.md).
 
+Delivery consumes the same configured evaluator set as the development methodology;
+it does not impose a separate three-receipt rule. Exact candidate decisions, distinct
+sessions, successful required checks and matching cycle history remain mandatory.
+Source publication still uses durable effect intents and read-only reconciliation.
+
+The initial review assignment embeds compact source, verification and environment
+records. Returning those records through the assignment tool counts as evidence
+coverage; partial paginated reads do not. Missing records do not create coverage.
+The report author can inspect additional scoped evidence without waiting for the
+deferred interview. Deep readers can request `view: "summary"` for role archives;
+these are explicitly sampled native observations, not complete transcript coverage.
+Completed mini-workflow archives reference already-streamed Pi stdout by session
+and trace instead of copying the root stdout spool. Native sessions, stderr and
+existing evidence bounds remain intact.
+
 The target runtime API is one client accepting the same pinned workflow, inputs,
 source/config references and execution policy with either `docker` or
 `github-actions` as its transport. The Docker adapter creates a disposable container;

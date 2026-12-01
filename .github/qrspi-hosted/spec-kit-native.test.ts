@@ -8,7 +8,8 @@ import { randomUUID } from "node:crypto";
 import { specKitTurn } from "./spec-kit-turn.ts";
 import { workspaceTurn } from "./workspace-turn.ts";
 import { ExecutionEvidence } from "./execution.ts";
-import { reviewEvidenceTools } from "./development-review.ts";
+import { reviewEvidenceTools, authorDevelopmentReview } from "./development-review.ts";
+import type { DevelopmentProgress, DevelopmentRequest } from "./development.ts";
 
 test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects invalid final output and cancels quiet inference", { timeout: 180000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "spec-kit-native-")), root = join(home, "workspace"); mkdirSync(root);
@@ -23,12 +24,12 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     const turn = round++;
     if (mode === "cancel") { setTimeout(() => cancellation.abort(new Error("Cancel direct Pi fixture")), 50); return; }
     let delta: any, finish = "stop";
-    if (mode === "valid" && turn < 2 || mode === "review" && turn === 0) {
+    if (mode === "valid" && turn < 2 || (mode === "review" || mode === "author") && turn === 0) {
       finish = "tool_calls";
-      const args = mode === "review" ? { area: "evidence", operation: "read", args: { name: "source-vector.json" } } : turn === 0 ? { area: "help" } : { area: "artifact", operation: "write", args: { name: "intake.md", content: "# Actual scoped fixture write\n" } };
+      const args = mode === "author" ? { area: "assignment" } : mode === "review" ? { area: "evidence", operation: "read", args: { name: "source-vector.json" } } : turn === 0 ? { area: "help" } : { area: "artifact", operation: "write", args: { name: "intake.md", content: "# Actual scoped fixture write\n" } };
       delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `call-${turn}`, type: "function", function: { name: "workspace_operation", arguments: JSON.stringify(args) } }] };
     } else delta = { role: "assistant", content: mode === "valid" ? JSON.stringify({ title: "Fixture", question: "What next?", reviewArtifact: "intake.md", approvalOffered: false })
-      : mode === "review" ? JSON.stringify({ title: "Delivered fixture", purpose: "Review exact changes", question: "Any findings?", body: "# Changes\n\nEvidence read; deeper analysis pending." })
+      : mode === "review" || mode === "author" ? JSON.stringify({ title: "Delivered fixture", purpose: "Review exact changes", question: "Any findings?", body: "# Changes\n\nEvidence read; deeper analysis pending." })
       : mode === "setup" ? JSON.stringify({ action: "name: fixture\nruns:\n  using: composite\n  steps: []\n", reason: "Scoped setup fixture" }) : '{"done":true}' };
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }]) {
@@ -46,7 +47,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     async (_id, value) => { archives.push(value); }, async value => { records.push(value); }, evidence, { signal, timeoutMs: 60000 });
   try {
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
-      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model" });
+      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", GITHUB_SHA: "a".repeat(40) });
     assert.equal((await run()).reviewArtifact, "intake.md");
     assert.match(artifacts["intake.md"], /Actual scoped/);
     assert.equal(archives[0].backend, "spec-kit"); assert.equal(JSON.parse(archives[0].engineOutput).status, "completed");
@@ -77,6 +78,19 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     assert.equal(review.title, "Delivered fixture"); assert.equal(round, 2);
     assert.equal(JSON.parse(archives.at(-1).engineOutput).workflow_id, "development-review");
     assert(capabilities.coverage.has("source-vector.json"));
+    assert.equal(Object.keys(archives.at(-1).nativeFiles).some(name => name.endsWith("/pi-events.log")), false);
+    assert.equal(archives.at(-1).piEventsEvidence.kind, "pi");
+    mode = "author"; round = 0;
+    const request: DevelopmentRequest = { schemaVersion: 2, process: "report-fixture", thread: "fixture", member: "repo", task: "Deliver fixture", acceptanceCriteria: ["Review exact source"], reviewers: 3 };
+    const state: DevelopmentProgress = { schemaVersion: 1, methodology: "implement-review-test", binding, executionId: "1-1", status: "accepted", cycle: 1, maxCycles: 4,
+      currentStep: "deliver", nextStep: "review", candidate: "b".repeat(40), evaluations: [], history: [] };
+    const saved = new Map<string, any>();
+    const authored = await authorDevelopmentReview({ home, docs: {} as any, request, state,
+      delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence,
+      read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+      save: async (name, value) => { saved.set(name, value); } });
+    assert.equal(authored.title, "Delivered fixture"); assert.equal(round, 2);
+    assert.deepEqual(saved.get("review-author/draft.json").coverage, ["source-vector.json"]);
     mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");
