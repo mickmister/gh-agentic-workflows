@@ -1,7 +1,23 @@
 # Agent environment and cache API
 
-This describes the current central-S3 development adapter. Git-first authoring is
-the selected next direction, not implemented by these operations yet.
+Git-first authoring uses the existing assigned-source `files write` capability:
+agents edit ordinary Nix files, locks and scripts without a central proposal or
+environment registration. The `environment` operations below remain the explicit
+legacy central-S3 adapter; they do not address Git-owned files.
+
+## Git-owned authoring and evidence
+
+Implementers include changed setup files in final `paths` and
+`environment.declarationPaths`, with `maintenance:{disposition:"git",reason:"..."}`.
+The host freezes the candidate and records exact regular-file Git blobs/modes or
+deletions in `cycles/<cycle>/environment.json`. Each declaration must actually change
+in the candidate. This is source evidence, not a realized profile or full recipe.
+Testers reproduce setup from their isolated candidate worktrees and private HOME.
+Ad-hoc `nix shell` and `nix profile install` do not update the Git declaration.
+
+The injected `.github/development/project-environments.md` teaches this path and
+explicit legacy compatibility together. Existing workflow authorization still applies;
+sibling reads grant no write access. A Git error must not silently select S3 instead.
 
 ## Discover and inspect
 
@@ -52,14 +68,14 @@ The current shell capability is `area:"execute", operation:"run", args:{argv:[..
 seconds?:1800}`. Environment exports do not persist between tool calls. Nix does
 not automatically cache mutable npm, pnpm, Gradle or Cargo build outputs.
 
-## Current authoring and its migration gap
+## Legacy authoring and remaining migration gap
 
 Implementers can call `write`, `propose`, or `create` when no environment exists.
 These save central S3 definitions/proposals; they do not create a Git diff or PR.
 Trusted qualification/signing/default activation are separate operations today.
 
-The next design uses normal Git Nix files and locks in project/deployment repos or
-the future monorepo. Agents choose/create/modify configurations under user policy;
-the host supplies authorized I/O, cache verification and evidence. No mandatory
-proposal ceremony is needed for ordinary authorized provisioning. Cache publishing
-can remain a trusted automated job without becoming a human approval for each edit.
+Git source authoring and candidate-bound reporting are supported, but these legacy
+cache operations are not yet a Git environment resolver. Bounded complete-input
+snapshots, requested/actual recipe resolution, shared runtime preparation and optional
+`nixRecipeId` remain follow-up work. Trusted cache publishing remains separate from
+ordinary authorized configuration edits.

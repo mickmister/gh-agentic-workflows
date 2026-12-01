@@ -11,7 +11,7 @@ import { verifyNative, jsonOutput, nativeFiles, observeNative } from "./pi.ts";
 import { nativeSessionIds, type SessionIdentity } from "./session.ts";
 import { sessionSpan, type ExecutionEvidence } from "./execution.ts";
 import { observePi } from "./live-session.ts";
-import { environmentSources, workspaceSource, environmentReport } from "./project-environment.ts";
+import { environmentSources, workspaceSource, environmentReport, environmentGitEvidence } from "./project-environment.ts";
 import { projectCacheSummary } from "./project-cache.ts";
 import { EnvironmentTools, type EnvironmentServices } from "./environment-tools.ts";
 
@@ -251,7 +251,7 @@ export class Development {
     } else {
       assert(typeof result.summary === "string" && Array.isArray(result.paths) && result.paths.length <= 100 && result.paths.every((p: unknown) => typeof p === "string"), "Implementation requires explicit changed paths");
       result.environment = environmentReport(result.environment, result.paths);
-      if (this.request.schemaVersion === 2 && this.environments) assert(result.environment?.maintenance, "Central environment work requires a maintenance disposition");
+      if (this.request.schemaVersion === 2 && this.environments) assert(result.environment?.maintenance, "Environment work requires a maintenance disposition");
       if (result.environment?.maintenance?.disposition === "proposed") assert(agent.environmentProposals.length > 0, "Environment proposal claim has no host receipt");
       await agent.environments.assertReconciled(result.environment?.maintenance?.disposition);
       agent.result = result;
@@ -277,6 +277,7 @@ export class Development {
     }
     assert(!localGit(cwd, ["status", "--porcelain"]), "Candidate has uncommitted files");
     const candidate = localGit(cwd, ["rev-parse", "HEAD"]);
+    const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
     this.state.candidate = candidate; this.candidateTask = agent.task;
     if (candidate !== this.request.baseCommit) {
       const bundle = join(agent.dir, "candidate.bundle");
@@ -289,7 +290,7 @@ export class Development {
     await this.save(`cycles/${this.state.cycle}/candidate.json`, { candidate, base: this.request.baseCommit, branch: publish ? agent.task.branch : null, summary: agent.result.summary });
     await this.save(`cycles/${this.state.cycle}/environment.json`, { candidate, selectedMember: agent.task.member,
       sources: environmentSources(this.sources, { ...agent.task, base: candidate }),
-      report: agent.result.environment, commandIds: agent.commands.map(command => command.result.commandId),
+      report: agent.result.environment, gitEnvironment, commandIds: agent.commands.map(command => command.result.commandId),
       qualification: "implementation-observations-only", cleanRunnerValidated: false, cachePublished: false });
     await this.progress("evaluate", "collect-evaluations");
     return { candidate };

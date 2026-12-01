@@ -84,8 +84,8 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       } else if (step === 2) {
         finish = "tool_calls";
         delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `command-${cycle}`, type: "function", function: {
-          name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'implementer-only'),'private');console.log('implementation-command-proof')"] } }) } }] };
-      } else delta = { role: "assistant", content: JSON.stringify({ summary: "Implemented the fixture", paths: ["answer.txt"], environment: { summary: "Project-owned native setup", declarationPaths: [], limitations: ["Not a fresh-runner qualification"], maintenance: { disposition: "unchanged", reason: "No toolchain changes needed" } } }) };
+          name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'implementer-only'),'private');console.log('implementation-command-proof');" + (mode.startsWith("standalone") ? `require('node:fs').writeFileSync('setup.cjs', ${JSON.stringify("require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'native-setup'),'ready');")})` : "")] } }) } }] };
+      } else delta = { role: "assistant", content: JSON.stringify({ summary: "Implemented the fixture", paths: mode.startsWith("standalone") ? ["answer.txt", "setup.cjs"] : ["answer.txt"], environment: { summary: "Project-owned native setup", declarationPaths: mode.startsWith("standalone") ? ["setup.cjs"] : [], limitations: ["Not a fresh-runner qualification"], maintenance: { disposition: mode.startsWith("standalone") ? "git" : "unchanged", reason: mode.startsWith("standalone") ? "Persist setup script in the candidate, without an S3 proposal" : "No toolchain changes needed" } } }) };
     } else {
       if (round === 0) {
         res.writeHead(200, { "content-type": "text/event-stream" });
@@ -101,7 +101,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       if (role === "tester" && mode.startsWith("standalone") && round === 1) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `setup-${cycle}`, type: "function", function: {
-          name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path');if(fs.existsSync(p.join(process.env.HOME,'implementer-only')))process.exit(1);fs.writeFileSync(p.join(process.env.HOME,'native-setup'),'ready')"] } }) } }] };
+          name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path');if(fs.existsSync(p.join(process.env.HOME,'implementer-only')))process.exit(1);require('./setup.cjs')"] } }) } }] };
         res.end(`data: ${JSON.stringify({ id: "setup", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
         return;
       }
@@ -171,6 +171,12 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         assert.equal(environment.report.summary, "Project-owned native setup");
         assert.equal(environment.cleanRunnerValidated, false);
         assert.equal(environment.cachePublished, false);
+        if (mode.startsWith("standalone")) {
+          assert.equal(environment.report.maintenance.disposition, "git");
+          assert.deepEqual(environment.gitEnvironment, { base: baseCommit, candidate: result.candidate, qualification: "git-source-only",
+            declarations: [{ path: "setup.cjs", mode: "100644", blob: localGit(sources.directory(sources.tasks[0]), ["rev-parse", `${result.candidate}:setup.cjs`]) }] });
+          assert.equal(environments.proposals.length, 0, "Git authoring must not require a central proposal");
+        } else assert.equal(environment.gitEnvironment, null);
         assert.equal(environment.commandIds.length, mode.startsWith("standalone") ? 1 : 2);
         const caches = saved.get(`cycles/${result.cycle}/native/implementer.json`).environmentCaches;
         assert.deepEqual(caches.map(({ environment, status }: any) => ({ environment, status })),

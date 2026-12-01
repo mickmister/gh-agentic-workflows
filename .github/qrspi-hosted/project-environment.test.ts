@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, symlink, rm, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Sources } from "./source.ts";
 import { localGit } from "./workspace.ts";
-import { environmentReport, environmentSources, workspaceSource } from "./project-environment.ts";
+import { environmentReport, environmentSources, workspaceSource, environmentGitEvidence } from "./project-environment.ts";
 
 test("workspace discovery reads exact member pins without following symlinks or exposing writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "project-environments-"));
@@ -55,4 +55,37 @@ test("setup reports cannot attribute unchanged or unreturned declarations to the
   assert.throws(() => environmentReport(good, []));
   assert.throws(() => environmentReport({ ...good, limitations: "unknown" }, ["scripts/check.sh"]));
   assert.throws(() => environmentReport({ ...good, summary: " " }, ["scripts/check.sh"]));
+  const maintenance = { disposition: "git", reason: "Recorded durable setup in the assigned repository" };
+  assert.equal(environmentReport({ ...good, maintenance }, ["scripts/check.sh"])?.maintenance?.disposition, "git");
+  assert.throws(() => environmentReport({ ...good, maintenance, declarationPaths: [] }, []));
+  assert.throws(() => environmentReport({ ...good, maintenance, declarationPaths: ["scripts/check.sh", "scripts/check.sh"] }, ["scripts/check.sh"]));
+});
+
+test("Git setup evidence binds changes and deletions to immutable blobs, not dirty files or source claims", async () => {
+  const root = await mkdtemp(join(tmpdir(), "git-environment-"));
+  try {
+    localGit(root, ["init", "-qb", "main"]);
+    for (const name of ["flake.nix", "flake.lock", "removed.nix"]) await writeFile(join(root, name), "old");
+    const commit = () => { localGit(root, ["add", "."]); localGit(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "setup"]); return localGit(root, ["rev-parse", "HEAD"]); };
+    const base = commit();
+    await writeFile(join(root, "flake.nix"), "new");
+    await writeFile(join(root, "setup.sh"), "#!/bin/sh\nexit 0\n"); await chmod(join(root, "setup.sh"), 0o755);
+    await rm(join(root, "removed.nix"));
+    await symlink("flake.nix", join(root, "link.nix"));
+    const candidate = commit();
+    await writeFile(join(root, "flake.nix"), "uncommitted unrelated edit");
+    const report = environmentReport({ summary: "Git setup", declarationPaths: ["flake.nix", "setup.sh", "removed.nix"], limitations: [],
+      maintenance: { disposition: "git", reason: "Durable setup" } }, ["flake.nix", "setup.sh", "removed.nix"])!;
+    const evidence = environmentGitEvidence(root, base, candidate, report)!;
+    assert.deepEqual(evidence, { base, candidate, qualification: "git-source-only", declarations: [
+      { path: "flake.nix", mode: "100644", blob: localGit(root, ["rev-parse", `${candidate}:flake.nix`]) },
+      { path: "setup.sh", mode: "100755", blob: localGit(root, ["rev-parse", `${candidate}:setup.sh`]) },
+      { path: "removed.nix", deleted: true },
+    ] });
+    for (const path of ["flake.lock", "missing.nix", "link.nix", "../escape", ".git/config"]) {
+      assert.throws(() => environmentGitEvidence(root, base, candidate, { ...report, declarationPaths: [path] }));
+    }
+    assert.throws(() => environmentGitEvidence(root, candidate, base, report));
+    assert.equal(environmentGitEvidence(root, base, candidate, { ...report, maintenance: { disposition: "temporary", reason: "Task-local" } }), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
