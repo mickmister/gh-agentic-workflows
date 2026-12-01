@@ -16,7 +16,7 @@ import { readBeads } from "./beads-context.ts";
 import { ExecutionEvidence } from "./execution.ts";
 import { reportFailure } from "./diagnostics.ts";
 import { prefetchDevelopmentCache } from "./nix-cache-runtime.ts";
-import { deliverDevelopment } from "./development-delivery.ts";
+import type { DevelopmentDelivery } from "./development-delivery.ts";
 import { authorDevelopmentReview, developmentReviewRequest } from "./development-review.ts";
 import { developmentStatus } from "./development-status.ts";
 
@@ -79,14 +79,13 @@ async function main() {
     await save("nix-cache.json", cacheReceipt);
     const sources = new Sources(workspace.root, home, workspace.members, github, true, request.process);
     await save("source-vector.json", { members: workspace.members, manifest: workspace.manifest, request: resolvedRequest });
-    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save);
+    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { delivery: { read } });
     await evidence.flush();
     assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();
     await save("progress.json", state);
-    const delivery = await deliverDevelopment(sources, sources.get(`c${state.cycle}-implementer`), state, read, save,
-      request.schemaVersion === 2 ? request.delivery : "auto", developmentEvaluators(request));
-    await save("delivery.json", delivery);
+    const delivery = (await read("delivery.json") ?? { status: "blocked", reason: state.status === "exhausted" ? "budget-exhausted" : "candidate-not-accepted", candidate: state.candidate, receipts: [] }) as DevelopmentDelivery;
+    if (!await read("delivery.json")) await save("delivery.json", delivery);
     deliveryState = delivery.status;
     state.currentStep = "prepare-initial-review"; state.nextStep = "deferred-evidence-analysis";
     await save("progress.json", state);
@@ -96,6 +95,7 @@ async function main() {
     const requestId = `development-${request.process}-${executionId}`;
     const resultContract = { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
       status: state.status, currentStep: "initial-review-ready", nextStep: "deferred-evidence-analysis", cycle: state.cycle, candidate: state.candidate,
+      integration: state.integration, destination: state.destination,
       testsPassed: state.history.at(-1)?.testsPassed === true, environmentCache: cacheReceipt, delivery, analysis: "pending", reviewRequestId: requestId,
       evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })) };
     await save("review-author/publication-intent.json", { requestId, name, draftHash: digest(draft), resultContract });

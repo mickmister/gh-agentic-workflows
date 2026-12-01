@@ -29,7 +29,7 @@ async function fixture(t: any, reviewers: 2 | 3 = 2) {
       if (args[0] === "push") {
         assert.equal(write, true); pushes.push(args);
         const key = args.at(-1)!.includes(":refs/heads/main") ? "branch" : "candidate";
-        assert(objects.has(`delivery/${key}/intent.json`), "durable intent precedes every push");
+        assert(objects.has(`delivery/effects/${state.candidate}/r0/${key}/intent.json`), "durable intent precedes every push");
         assert(!args.some(arg => arg.includes("force") || arg.startsWith("+")));
         if (rejectPush) throw new Error("private rejection");
         const result = localGit(dir, localArgs);
@@ -44,7 +44,7 @@ async function fixture(t: any, reviewers: 2 | 3 = 2) {
     api: async (_path: string, token: string, method = "GET", body?: any) => {
       assert.equal(token, "PRIVATE");
       if (method === "POST") {
-        assert(objects.has("delivery/pull-request/intent.json")); posts.push(body);
+        assert(objects.has(`delivery/effects/${state.candidate}/r0/pull-request/intent.json`)); posts.push(body);
         prs.push({ number: 42, state: "open", head: { sha: state.candidate, ref: task.branch, repo: { full_name: "owner/repo" } },
           base: { ref: "main", repo: { full_name: "owner/repo" } } });
         if (losePost) throw new Error("private lost response");
@@ -127,7 +127,7 @@ test("configured approvals reject missing, duplicate, stale and rejected receipt
 test("a lost push response reconciles to the exact remote commit without another push", async t => {
   const f = await fixture(t); f.options({ losePush: true });
   assert.equal((await f.deliver()).status, "delivered");
-  assert.equal((f.objects.get("delivery/branch/receipt.json") as any).reconciled, true);
+  assert.equal((f.objects.get(`delivery/effects/${f.state.candidate}/r0/branch/receipt.json`) as any).reconciled, true);
   await f.deliver(); assert.equal(f.pushes.length, 1);
 });
 
@@ -136,19 +136,19 @@ test("unconfirmed integration never retries or changes route to a PR", async t =
   assert.equal((await f.deliver()).status, "blocked"); await f.advance();
   f.options({}); assert.equal((await f.deliver()).status, "blocked");
   assert.equal(f.pushes.length, 1); assert.equal(f.posts.length, 0);
-  assert(!f.objects.has("delivery/candidate/intent.json"));
+  assert(!f.objects.has(`delivery/effects/${f.state.candidate}/r0/candidate/intent.json`));
 });
 
-test("a moved configured branch gets a PR containing the exact approved candidate", async t => {
-  const f = await fixture(t), parallel = await f.advance(); f.options({ losePost: true });
-  const result = await f.deliver(); assert.equal(result.status, "delivered"); if (result.status !== "delivered") return;
-  assert.equal(result.kind, "pull-request"); assert.equal(result.url, "https://github.com/owner/repo/pull/42");
-  assert.equal(result.baseCommit, f.base); assert.deepEqual(result.commits, [f.candidate]);
+test("a moved configured branch blocks both routes and retains the accepted task branch", async t => {
+  const f = await fixture(t), parallel = await f.advance();
+  for (const mode of ["auto", "pull-request"] as const) {
+    const result = await f.deliver(mode);
+    assert.equal(result.status, "blocked");
+    assert.equal(result.status === "blocked" && result.reason, "destination-moved-integration-required");
+  }
   assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), parallel);
-  assert.equal(localGit(f.remote, ["rev-parse", `refs/heads/${f.task.branch}`]), f.candidate);
-  assert.equal((f.objects.get("delivery/pull-request/receipt.json") as any).reconciled, true);
-  await f.deliver(); assert.equal(f.posts.length, 1); assert.equal(f.pushes.length, 1);
-  assert(!JSON.stringify(result).includes("PRIVATE"));
+  assert.equal(localGit(f.dir, ["rev-parse", f.task.branch]), f.candidate);
+  assert.equal(f.posts.length, 0); assert.equal(f.pushes.length, 0);
 });
 
 test("explicit PR delivery preserves the configured branch even when fast-forward is possible", async t => {
@@ -156,12 +156,12 @@ test("explicit PR delivery preserves the configured branch even when fast-forwar
   assert.equal(result.status, "delivered"); if (result.status !== "delivered") return;
   assert.equal(result.kind, "pull-request");
   assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.base);
-  assert(!f.objects.has("delivery/branch/intent.json"));
+  assert(!f.objects.has(`delivery/effects/${f.state.candidate}/r0/branch/intent.json`));
 });
 
 test("a PR for another candidate or repository is not delivery proof", async t => {
   const f = await fixture(t); await f.deliver("pull-request");
-  f.objects.delete("delivery/pull-request/receipt.json");
+  f.objects.delete(`delivery/effects/${f.state.candidate}/r0/pull-request/receipt.json`);
   f.prs[0].head.sha = f.base;
   assert.equal((await f.deliver()).status, "blocked");
   f.prs[0].head.sha = f.candidate; f.prs[0].base.repo.full_name = "other/repo";
@@ -169,9 +169,9 @@ test("a PR for another candidate or repository is not delivery proof", async t =
 });
 
 test("a retained uncertain PR intent reconciles read-only and never creates another PR", async t => {
-  const f = await fixture(t); await f.advance(); await f.deliver();
-  f.objects.delete("delivery/pull-request/receipt.json"); f.prs.length = 0;
-  const result = await f.deliver(); assert.equal(result.status, "blocked");
+  const f = await fixture(t); await f.deliver("pull-request");
+  f.objects.delete(`delivery/effects/${f.state.candidate}/r0/pull-request/receipt.json`); f.prs.length = 0;
+  const result = await f.deliver("pull-request"); assert.equal(result.status, "blocked");
   assert.equal(f.posts.length, 1); assert.equal(f.pushes.length, 1);
 });
 

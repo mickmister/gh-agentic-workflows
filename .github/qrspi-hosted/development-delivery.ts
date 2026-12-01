@@ -12,7 +12,7 @@ type Receipt = { intent: Intent; status: "verified"; observation: any; reconcile
 export type DevelopmentDelivery = {
   status: "delivered"; kind: "branch" | "pull-request"; repository: string; branch: string;
   candidate: string; baseCommit?: string; commits?: string[]; commitsPartial?: boolean; url: string; receipts: string[];
-} | { status: "blocked"; reason: string; candidate?: string; receipts: string[] };
+} | { status: "blocked"; reason: string; candidate?: string; destination?: string; receipts: string[] };
 
 /** A single effect attempt, then read-only reconciliation. A retained intent is
  * never permission to retry an effect, even when its first response was lost.
@@ -42,12 +42,12 @@ async function effect(key: string, intent: Intent, read: Read, save: Save,
 
 /** Deliver only the frozen, clean, methodology-approved and tested candidate. Source
  * changes/rebases are never introduced here: those require another checked cycle.
- * A moved branch selects a PR before any integration effect is attempted.
+ * Destination divergence blocks; only the development methodology can schedule integration.
  */
 export async function deliverDevelopment(sources: Sources, task: Task, state: DevelopmentProgress,
   read: Read, save: Save, mode: "auto" | "pull-request" = "auto",
   required: readonly Evaluation["role"][] = evaluators): Promise<DevelopmentDelivery> {
-  const blocked = (reason: string, receipts: string[] = []): DevelopmentDelivery => ({ status: "blocked", reason, candidate: state.candidate, receipts });
+  const blocked = (reason: string, receipts: string[] = []): Extract<DevelopmentDelivery, { status: "blocked" }> => ({ status: "blocked", reason, candidate: state.candidate, receipts });
   const latest = state.history.at(-1);
   if (state.status !== "accepted" || !state.candidate || !latest?.testsPassed || latest.cycle !== state.cycle || latest.candidate !== state.candidate ||
     state.roles && (state.roles.some(role => role.status !== "completed") || !required.every(role => state.roles!.some(value => value.role === role && value.status === "completed"))) ||
@@ -73,17 +73,28 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   const github = sources.github;
   // Do not let a worker's local origin setting select the publication repository.
   const remote = async (ref: string) => (await github.git(directory, ["ls-remote", remoteUrl, ref], repository)).split(/\s/)[0] || undefined;
-  const branchKey = "delivery/branch", candidateKey = "delivery/candidate", prKey = "delivery/pull-request";
+  const prefix = `delivery/effects/${candidate}/r${state.integration?.round ?? 0}`;
+  // Historical journals keep their original addresses and arguments. Never
+  // reinterpret an old uncertain write as authority for a new scoped write.
+  const historical = await read("delivery/branch/intent.json") !== undefined ||
+    await read("delivery/candidate/intent.json") !== undefined || await read("delivery/pull-request/intent.json") !== undefined;
+  const journal = historical ? "delivery" : prefix;
+  const branchKey = `${journal}/branch`, candidateKey = `${journal}/candidate`, prKey = `${journal}/pull-request`;
   const branchIntent: Intent = { ...base, operation: "integrate", args: { ref: branch } };
   // Once an effect has an intent, inspect that same effect. Do not change route
   // after a timeout, or silently use a new PR to escape uncertain integration.
   const priorBranch = await read(`${branchKey}/intent.json`);
   const priorCandidate = await read(`${candidateKey}/intent.json`);
   let integrate = priorBranch !== undefined;
-  if (!integrate && priorCandidate === undefined && mode === "auto") {
+  if (priorBranch === undefined && priorCandidate === undefined) {
     await github.git(directory, ["fetch", "--quiet", remoteUrl, branch], repository);
     const head = localGit(directory, ["rev-parse", "FETCH_HEAD"]);
-    try { localGit(directory, ["merge-base", "--is-ancestor", head, candidate]); integrate = true; } catch { integrate = false; }
+    // Both routes require integration acceptance; explicit PR is never an escape
+    // hatch from semantic integration or from an uncertain direct write.
+    try { localGit(directory, ["merge-base", "--is-ancestor", head, candidate]); }
+    catch { return { ...blocked("destination-moved-integration-required"), destination: head }; }
+    if (state.destination && head !== state.destination) return { ...blocked("destination-moved-integration-required"), destination: head };
+    integrate = mode === "auto";
   }
   if (integrate) {
     assert(priorCandidate === undefined, "Conflicting delivery routes; inspect without replay");
@@ -97,7 +108,11 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   const ref = `refs/heads/${task.branch}`;
   if (priorCandidate === undefined) {
     const existing = await remote(ref);
-    if (existing && existing !== candidate) return blocked("candidate-branch-conflict");
+    if (existing && existing !== candidate) {
+      await github.git(directory, ["fetch", "--quiet", remoteUrl, ref], repository);
+      try { localGit(directory, ["merge-base", "--is-ancestor", existing, candidate]); }
+      catch { return blocked("candidate-branch-conflict"); }
+    }
   }
   const candidateIntent: Intent = { ...base, operation: "publish-candidate", args: { ref } };
   const published = await effect(candidateKey, candidateIntent, read, save,

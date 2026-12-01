@@ -12,18 +12,20 @@ import type { Sources } from "./source.ts";
 import type { ExecutionEvidence } from "./execution.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-export type WorkflowOptions = { reviewBase?: string; inputs?: Record<string, unknown> };
+export type WorkflowOptions = { reviewBase?: string; inputs?: Record<string, unknown>; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
 export async function runDevelopment(home: string, request: DevelopmentRequest, sources: Sources, binding: Binding,
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
   await configurePi(home);
   const controller = new AbortController(), combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const development = new Development(request, sources, home, binding, executionId, evidence, save, combined, options.reviewBase);
+  development.delivery = options.delivery;
   const dir = join(home, "engine"); await mkdir(join(dir, ".specify"), { recursive: true, mode: 0o700 });
   const yaml = await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
   await writeFile(join(dir, "development.yml"), yaml, { mode: 0o600 });
   const socketDir = await mkdtemp(join(tmpdir(), "dev-control-"));
   const bridge = await serveTools(join(socketDir, "socket"), { call: async ({ args }: any) => {
+    if (args.operation === "destination") return development.destination();
     if (args.operation === "begin") return development.begin();
     if (args.operation === "review") return development.beginReview();
     if (args.operation === "allocate") return development.allocate(args.role as DevelopmentRole, args.model);

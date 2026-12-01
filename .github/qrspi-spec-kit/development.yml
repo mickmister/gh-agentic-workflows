@@ -11,47 +11,57 @@ inputs:
     type: string
     default: '[{"role":"reviewer-1","model":""},{"role":"reviewer-2","model":""},{"role":"tester","model":""}]'
 steps:
-  - id: cycles
+  - id: integration
     type: do-while
-    condition: "{{ steps.assess.output.data.retry }}"
-    max_iterations: 4
+    condition: "{{ steps.destination.output.data.retry }}"
+    max_iterations: 3
     steps:
-      - id: begin
+      - id: cycles
+        type: do-while
+        condition: "{{ steps.assess.output.data.retry }}"
+        max_iterations: 4
+        steps:
+          - id: begin
+            type: shell
+            strict: true
+            output_format: json
+            run: node --experimental-strip-types "$DEVELOPMENT_STEP" begin
+          - id: implement
+            type: prompt
+            prompt: development:implementer
+            integration: pi
+            model: '{{ inputs.implementer_model }}'
+            capture: true
+            capture_max_bytes: 16384
+            timeout: 1800
+          - id: freeze
+            type: shell
+            strict: true
+            output_format: json
+            run: node --experimental-strip-types "$DEVELOPMENT_STEP" freeze
+          - id: evaluators
+            type: fan-out
+            items: '{{ inputs.agents | from_json }}'
+            max_concurrency: 4
+            step:
+              id: evaluate
+              type: prompt
+              prompt: "development:{{ item.role }}"
+              model: '{{ item.model }}'
+              integration: pi
+              capture: true
+              capture_max_bytes: 16384
+              timeout: 1800
+          - id: collect
+            type: fan-in
+            wait_for: [evaluators]
+          - id: assess
+            type: shell
+            strict: true
+            output_format: json
+            run: node --experimental-strip-types "$DEVELOPMENT_STEP" assess
+      - id: destination
         type: shell
         strict: true
         output_format: json
-        run: node --experimental-strip-types "$DEVELOPMENT_STEP" begin
-      - id: implement
-        type: prompt
-        prompt: development:implementer
-        integration: pi
-        model: '{{ inputs.implementer_model }}'
-        capture: true
-        capture_max_bytes: 16384
-        timeout: 1800
-      - id: freeze
-        type: shell
-        strict: true
-        output_format: json
-        run: node --experimental-strip-types "$DEVELOPMENT_STEP" freeze
-      - id: evaluators
-        type: fan-out
-        items: '{{ inputs.agents | from_json }}'
-        max_concurrency: 4
-        step:
-          id: evaluate
-          type: prompt
-          prompt: "development:{{ item.role }}"
-          model: '{{ item.model }}'
-          integration: pi
-          capture: true
-          capture_max_bytes: 16384
-          timeout: 1800
-      - id: collect
-        type: fan-in
-        wait_for: [evaluators]
-      - id: assess
-        type: shell
-        strict: true
-        output_format: json
-        run: node --experimental-strip-types "$DEVELOPMENT_STEP" assess
+        run: node --experimental-strip-types "$DEVELOPMENT_STEP" destination
