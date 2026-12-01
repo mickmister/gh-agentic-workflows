@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Sources } from "./source.ts";
 import { localGit } from "./workspace.ts";
-import { environmentReport, environmentSources, workspaceSource, environmentGitEvidence } from "./project-environment.ts";
+import { environmentReport, environmentSources, workspaceSource, environmentGitEvidence, candidateDiff } from "./project-environment.ts";
 
 test("workspace discovery reads exact member pins without following symlinks or exposing writes", async () => {
   const root = await mkdtemp(join(tmpdir(), "project-environments-"));
@@ -87,6 +87,30 @@ test("Git setup evidence binds changes and deletions to immutable blobs, not dir
       assert.throws(() => environmentGitEvidence(root, base, candidate, { ...report, declarationPaths: [path] }));
     }
     assert.throws(() => environmentGitEvidence(root, candidate, base, report));
+    const comparison = candidateDiff(root, base, candidate);
+    assert(comparison.text.includes("+new"));
+    assert(!comparison.text.includes("uncommitted unrelated edit"));
+    assert.equal(comparison.base, base); assert.equal(comparison.candidate, candidate);
+    for (const offset of [-1, 0.5, comparison.text.length + 1]) assert.throws(() => candidateDiff(root, base, candidate, offset));
     assert.equal(environmentGitEvidence(root, base, candidate, { ...report, maintenance: { disposition: "temporary", reason: "Task-local" } }), null);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("large comparison windows reconstruct the exact pinned diff including deletions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "candidate-diff-"));
+  try {
+    localGit(root, ["init", "-qb", "main"]);
+    await writeFile(join(root, "removed.json"), JSON.stringify({ payload: "x".repeat(70000) }));
+    localGit(root, ["add", "."]);
+    localGit(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "base"]);
+    const base = localGit(root, ["rev-parse", "HEAD"]);
+    await rm(join(root, "removed.json")); localGit(root, ["add", "-u"]);
+    localGit(root, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "remove"]);
+    const candidate = localGit(root, ["rev-parse", "HEAD"]);
+    let offset: number | null = 0, reconstructed = "", windows = 0;
+    do { const part = candidateDiff(root, base, candidate, offset); assert(part.text.length <= 16000); reconstructed += part.text; offset = part.nextOffset; windows++; } while (offset !== null);
+    assert(windows > 4); assert(reconstructed.includes("deleted file mode"));
+    assert.equal(reconstructed, localGit(root, ["diff", "--no-ext-diff", "--no-textconv", base, candidate, "--"]));
+    assert.throws(() => candidateDiff(root, "main", candidate));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

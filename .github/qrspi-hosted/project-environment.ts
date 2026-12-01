@@ -8,6 +8,15 @@ export function environmentSources(sources: Sources, task: Task) {
   return sources.members.map(member => ({ ...member, commit: member.path === task.member ? task.base : member.commit }));
 }
 
+/** Read the host-selected comparison in bounded character windows, never agent-selected refs. */
+export function candidateDiff(directory: string, base: string, candidate: string, offset = 0) {
+  assert(/^[a-f0-9]{40}$/.test(base) && /^[a-f0-9]{40}$/.test(candidate), "Exact comparison commits required");
+  assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid diff offset");
+  const text = localGit(directory, ["diff", "--no-ext-diff", "--no-textconv", base, candidate, "--"]);
+  assert(offset <= text.length, "Diff offset exceeds comparison");
+  return { base, candidate, text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
+}
+
 /** Read committed sibling source, never its mutable checkout or symlink targets. */
 export function workspaceSource(sources: Sources, task: Task, operation: string, args: any = {}) {
   const members = environmentSources(sources, task);

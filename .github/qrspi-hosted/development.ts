@@ -11,7 +11,7 @@ import { verifyNative, jsonOutput, nativeFiles, observeNative } from "./pi.ts";
 import { nativeSessionIds, type SessionIdentity } from "./session.ts";
 import { sessionSpan, type ExecutionEvidence } from "./execution.ts";
 import { observePi } from "./live-session.ts";
-import { environmentSources, workspaceSource, environmentReport, environmentGitEvidence } from "./project-environment.ts";
+import { environmentSources, workspaceSource, environmentReport, environmentGitEvidence, candidateDiff } from "./project-environment.ts";
 
 export const evaluators = ["reviewer-1", "reviewer-2", "tester"] as const;
 export type DevelopmentRole = "implementer" | typeof evaluators[number];
@@ -137,7 +137,8 @@ export class Development {
       workspace: { selectedMember: task.member, members: environmentSources(this.sources, task),
         inspection: 'Use area:"workspace", operation:"members" or operation:"list"/"read", args:{member,path,offset?} for pinned workspace source. Use area:"files" for your assigned worktree, including current edits. Only an implementer may edit the selected member; sibling inspection does not authorize cross-repository changes.' },
       ...(this.request.schemaVersion === 1 ? { testCommands: this.request.testCommands } : { verification: "Inspect project scripts, CI and acceptance criteria. Tester must declare and run nonempty required checks with area: verification, operation: run, args: {commands: [[executable, ...arguments], ...]}. Exploratory commands alone do not count. Reuse project-owned setup; discover/provision dependencies in this job using Nix or justified conventional setup." }),
-      diff: role === "implementer" ? undefined : localGit(cwd, ["diff", this.reviewBase ?? this.request.baseCommit, this.state.candidate!, "--"]) };
+      diff: role === "implementer" ? undefined : { summary: localGit(cwd, ["diff", "--stat", this.reviewBase ?? this.request.baseCommit, this.state.candidate!, "--"]),
+        inspection: 'Read the full pinned comparison with area:"evidence", operation:"diff", args:{offset:0}; follow nextOffset until null. The summary is not the full diff.' } };
     const runCommand = async (argv: string[], category: string, seconds?: number) => {
       const finish = await this.evidence.begin("command", this.evidence.scope(session));
       let failure: unknown;
@@ -171,9 +172,13 @@ export class Development {
         }
         return { candidate: this.state.candidate, results };
       }
-      if (area === "help" || area === "assignment") return { role, assignment, capabilities: ["assignment", "workspace members/list/read", "files list/read", ...(role === "implementer" ? ["files write", "execute run"] : ["evidence implementation", ...(role === "tester" ? ["execute run", ...(this.request.schemaVersion === 2 ? ["verification run"] : [])] : [])])] };
+      if (area === "help" || area === "assignment") return { role, assignment, capabilities: ["assignment", "workspace members/list/read", "files list/read", ...(role === "implementer" ? ["files write", "execute run"] : ["evidence diff/implementation", ...(role === "tester" ? ["execute run", ...(this.request.schemaVersion === 2 ? ["verification run"] : [])] : [])])] };
       if (area === "workspace") return workspaceSource(this.sources, task, operation, args);
       if (area === "evidence") {
+        if (operation === "diff") {
+          assert(role !== "implementer" && this.state.candidate, "Diff evidence requires a frozen evaluator candidate");
+          return candidateDiff(cwd, this.reviewBase ?? this.request.baseCommit, this.state.candidate, args.offset);
+        }
         assert(role !== "implementer" && operation === "implementation" && this.state.candidate, "Role capability does not permit this evidence");
         if (this.reviewBase) return { candidate: this.state.candidate, summary: "Review-only execution: no implementer session or command observations exist.", commands: [], nextOffset: null };
         const implementer = this.agents.get("implementer"); assert(implementer?.result, "Completed implementation required");

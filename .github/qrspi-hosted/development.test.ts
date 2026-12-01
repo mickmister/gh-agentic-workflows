@@ -66,7 +66,14 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       res.end(`data: ${JSON.stringify({ id: "environment", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
       return;
     }
-    const step = role === "implementer" ? round - 1 : round;
+    if (role !== "implementer" && round === 0) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `diff-${cycle}-${role}`, type: "function", function: {
+        name: "workspace_operation", arguments: JSON.stringify({ area: "evidence", operation: "diff", args: { offset: 0 } }) } }] };
+      res.end(`data: ${JSON.stringify({ id: "diff", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    const step = round - 1;
     let delta: any, finish = "stop";
     if (role === "implementer") {
       assert(!text.includes("environment list/read") && !text.includes("environment materialize/restore"), "Role help must not advertise retired S3 definition operations");
@@ -86,7 +93,8 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'implementer-only'),'private');console.log('implementation-command-proof');" + (mode.startsWith("standalone") ? `require('node:fs').writeFileSync('setup.cjs', ${JSON.stringify("require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'native-setup'),'ready');")})` : "")] } }) } }] };
       } else delta = { role: "assistant", content: JSON.stringify({ summary: "Implemented the fixture", paths: mode.startsWith("standalone") ? ["answer.txt", "setup.cjs"] : ["answer.txt"], environment: { summary: "Project-owned native setup", declarationPaths: mode.startsWith("standalone") ? ["setup.cjs"] : [], limitations: ["Not a fresh-runner qualification"], maintenance: { disposition: mode.startsWith("standalone") ? "git" : "unchanged", reason: mode.startsWith("standalone") ? "Persist setup script in the candidate, without an S3 proposal" : "No toolchain changes needed" } } }) };
     } else {
-      if (round === 0) {
+      assert(text.includes("+fixed cycle"), "Evaluator can read exact candidate diff through bounded evidence");
+      if (step === 0) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `evidence-${cycle}-${role}`, type: "function", function: {
           name: "workspace_operation", arguments: JSON.stringify({ area: "evidence", operation: "implementation", args: { offset: 0 } }) } }] };
@@ -96,14 +104,14 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       assert(text.includes("implementation-command-proof"), "Evaluators must receive actual implementer command evidence");
       assert(text.includes('"exitCode":0'));
       assert(text.includes("Project-owned native setup"), "Evaluator receives environment evidence");
-      if (role === "tester" && mode.startsWith("standalone") && round === 1) {
+      if (role === "tester" && mode.startsWith("standalone") && step === 1) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `setup-${cycle}`, type: "function", function: {
           name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path');if(fs.existsSync(p.join(process.env.HOME,'implementer-only')))process.exit(1);require('./setup.cjs')"] } }) } }] };
         res.end(`data: ${JSON.stringify({ id: "setup", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
         return;
       }
-      if (role === "tester" && mode.startsWith("standalone") && mode !== "standalone-no-checks" && round === 2) {
+      if (role === "tester" && mode.startsWith("standalone") && mode !== "standalone-no-checks" && step === 2) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `checks-${cycle}`, type: "function", function: {
           name: "workspace_operation", arguments: JSON.stringify({ area: "verification", operation: "run", args: { commands: [[process.execPath, "-e", mode === "standalone-failed-checks" ? "process.exit(1)" : "const fs=require('node:fs');if(fs.readFileSync(require('node:path').join(process.env.HOME,'native-setup'),'utf8')!=='ready'||!fs.readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]] } }) } }] };
