@@ -104,7 +104,7 @@ test("three reviewers and tester deliver the exact accepted candidate through PR
 });
 
 test("configured approvals reject missing, duplicate, stale and rejected receipts before any effect", async t => {
-  for (const defect of ["missing", "duplicate-role", "duplicate-session", "stale", "reject", "history", "checks", "status"] as const) {
+  for (const defect of ["missing", "duplicate-role", "duplicate-session", "stale", "reject", "history", "checks", "status", "failed-role", "unfinished-role"] as const) {
     const f = await fixture(t, 3);
     if (defect === "missing") f.state.evaluations.pop();
     if (defect === "duplicate-role") f.state.evaluations[2].role = "reviewer-1";
@@ -113,6 +113,10 @@ test("configured approvals reject missing, duplicate, stale and rejected receipt
     if (defect === "reject") f.state.evaluations[2].approval = "reject";
     if (defect === "checks") f.state.history[0].testsPassed = false;
     if (defect === "status") f.state.status = "exhausted";
+    if (defect === "failed-role" || defect === "unfinished-role") {
+      f.state.roles = f.state.evaluations.map(value => ({ role: value.role, status: "completed" }));
+      f.state.roles[0].status = defect === "failed-role" ? "failed" : "result-recorded";
+    }
     if (defect !== "history") f.state.history[0].evaluations = structuredClone(f.state.evaluations);
     else f.state.history[0].evaluations[2].summary = "different retained evaluation";
     assert.equal((await f.deliver()).status, "blocked", defect);

@@ -50,6 +50,7 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   const blocked = (reason: string, receipts: string[] = []): DevelopmentDelivery => ({ status: "blocked", reason, candidate: state.candidate, receipts });
   const latest = state.history.at(-1);
   if (state.status !== "accepted" || !state.candidate || !latest?.testsPassed || latest.cycle !== state.cycle || latest.candidate !== state.candidate ||
+    state.roles && (state.roles.some(role => role.status !== "completed") || !required.every(role => state.roles!.some(value => value.role === role && value.status === "completed"))) ||
     required.length === 0 || new Set(required).size !== required.length ||
     state.evaluations.length !== required.length || new Set(state.evaluations.map(e => e.sessionId)).size !== required.length ||
     !required.every(role => state.evaluations.some(e => e.role === role && e.sessionId && e.candidate === state.candidate && e.approval === "approve")) ||

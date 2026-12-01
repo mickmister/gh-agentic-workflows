@@ -8,7 +8,7 @@ import { NativeCapture } from "./native-capture.ts";
 import { observePi } from "./live-session.ts";
 import { ExecutionEvidence } from "./execution.ts";
 import { Development } from "./development.ts";
-import { Sources } from "./source.ts";
+import { Sources, command } from "./source.ts";
 import { localGit } from "./workspace.ts";
 import { reviewEvidenceTools } from "./development-review.ts";
 
@@ -128,4 +128,54 @@ test("deep review discovers interrupted archives with exact coverage, without in
   assert.equal((value as any).name, name);
   assert.deepEqual([...tools.coverage], [name]);
   assert(JSON.parse((value as any).text).resultRecorded);
+});
+
+test("late session-span failure cannot retain an eligible approval or be masked by failed diagnostics", async () => {
+  const root = await mkdtemp(join(tmpdir(), "late-finalization-")), app = join(root, "app"), home = join(root, "host");
+  const saved = new Map<string, any>();
+  await mkdir(app); await mkdir(join(home, "pi"), { recursive: true }); await writeFile(join(home, "pi/models.json"), "{}");
+  localGit(app, ["init", "-q"]); await writeFile(join(app, "answer"), "base"); localGit(app, ["add", "answer"]);
+  localGit(app, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"]);
+  const base = localGit(app, ["rev-parse", "HEAD"]);
+  const sources = new Sources(root, home, [{ path: "app", repository: "local/source", branch: "refs/heads/local", commit: base }], undefined as any, false, "late");
+  const evidence = new ExecutionEvidence(binding, "1-1", async () => {});
+  const dev = new Development({ schemaVersion: 2, process: "late", thread: "capture", member: "app", task: "Review", acceptanceCriteria: ["Exact candidate"] },
+    sources, home, binding, "1-1", evidence, async (key, value) => {
+      if (key === "cycles/1/capture-failure/reviewer-1.json") throw Error("secondary diagnostic save failed");
+      saved.set(key, structuredClone(value));
+    }, new AbortController().signal, base);
+  const primary = Error("original terminal-span upload failed");
+  try {
+    await dev.beginReview();
+    for (const role of ["reviewer-1", "reviewer-2", "tester"] as const) {
+      const launch = await dev.allocate(role);
+      const result = { candidate: base, approval: "approve", summary: "Candidate reviewed", findings: [] };
+      await writeFile(join(launch.dir, "sessions/session.jsonl"), [
+        { type: "session", id: "native-" + role },
+        { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify(result) }] } },
+      ].map(v => JSON.stringify(v)).join("\n") + "\n");
+      const agent = (dev as any).agents.get(role);
+      if (role === "reviewer-1") {
+        const finish = agent.finish;
+        agent.finish = async (error: unknown) => { await finish(error); throw primary; };
+        await assert.rejects(dev.complete(role), error => error === primary);
+        assert(saved.has("cycles/1/results/reviewer-1.json"));
+        assert(!saved.has("cycles/1/evaluations/reviewer-1.json"));
+      } else {
+        if (role === "tester") {
+          const argv = [process.execPath, "-e", "process.exit(0)"];
+          agent.requiredChecks = [argv]; agent.tests.push(await command(app, launch.dir, argv));
+        }
+        await dev.complete(role);
+      }
+    }
+    assert.equal(saved.get("progress.json").roles.find((r: any) => r.role === "reviewer-1").status, "failed");
+    await assert.rejects(dev.assess(), /must finish successfully/);
+    assert.notEqual(dev.state.status, "accepted");
+    assert.equal(dev.state.evaluations.length, 2);
+  } finally {
+    await dev.closeAgents().catch(() => {}); await evidence.close();
+    for (const task of sources.tasks) { localGit(app, ["worktree", "remove", "--force", sources.directory(task)]); localGit(app, ["branch", "-D", task.branch]); }
+    await rm(root, { recursive: true, force: true });
+  }
 });

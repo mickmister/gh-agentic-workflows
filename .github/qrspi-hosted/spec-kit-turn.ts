@@ -41,6 +41,8 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   const interrupt = () => controller.abort(new Error("Spec Kit execution interrupted"));
   const tools = options.scopedTools ?? new WorkspaceTools({ ...d, signal: controller.signal, evidence, session, dispatch: canonical && !d.worker ? d.dispatch : undefined });
   const bridge = await serveTools(join(dir, "socket"), tools, { names: canonical && !d.worker ? ["workspace_operation", "workspace_workers"] : ["workspace_operation"], evidence, session });
+  let closingBridge: Promise<void> | undefined;
+  const closeBridge = () => closingBridge ??= bridge.close();
   const env: NodeJS.ProcessEnv = {};
   for (const key of ["PATH", "HOME", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL"])
     if (process.env[key]) env[key] = process.env[key];
@@ -96,23 +98,32 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   finally {
     clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
     process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);
+    const attempt = async (action: () => Promise<unknown>) => {
+      try { await action(); return true; } catch (error) { failure ??= error; return false; }
+    };
     try {
       const stopped = await Promise.allSettled([stopPi(), stopNative()]);
       failure ??= stopped.find(value => value.status === "rejected")?.reason;
       let retainedFiles: Record<string, string> = {};
       try { retainedFiles = await nativeFiles(dir, false, { piEventsStreamed: true }); }
       catch (error) { failure ??= error; }
-      await finish?.(failure);
-      const final = { ...session, nativeSessionIds: nativeSessionIds(stopNative.capture.snapshot()), status: failure ? "failed" as const : "completed" as const };
+      await attempt(async () => { await finish?.(failure); });
+      await attempt(closeBridge);
+      const terminal = () => ({ ...session, nativeSessionIds: nativeSessionIds(stopNative.capture.snapshot()), status: failure ? "failed" as const : "completed" as const });
+      const final = terminal();
       const promptSources = (await Promise.all(["resume", "phase", "worker"].map(slot => readFile(join(dir, `${slot}-sources.json`), "utf8").then(JSON.parse).then(value => ({ slot, ...value })).catch(() => null)))).filter(Boolean);
-      await archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
+      await attempt(() => archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
         specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", engineOutput: output, engineStderr: stderr,
         native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(),
         piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
-        failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false });
-      await record(final);
+        failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false }));
+      await attempt(() => record(terminal()));
       if (failure) throw failure;
-    } finally { await bridge.close(); await rm(dir, { recursive: true, force: true }); }
+    } finally {
+      await attempt(closeBridge);
+      await attempt(() => rm(dir, { recursive: true, force: true }));
+      if (failure) throw failure;
+    }
   }
 }

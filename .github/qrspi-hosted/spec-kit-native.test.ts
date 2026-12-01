@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -107,6 +107,27 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
     assert.equal(saved.get("review-author/session-failed.json").status, "failed");
     assert.equal(saved.get("review-author/native.json").session.status, "failed");
+    round = 0; saved.clear();
+    let rejectUpload = false;
+    const uploadError = Error("original private stdout upload failed");
+    const unavailable = new ExecutionEvidence(binding, "2-1", async () => { if (rejectUpload) throw uploadError; });
+    try {
+      await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state: { ...state, executionId: "2-1" },
+        delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence: unavailable,
+        read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+        save: async (name, value) => {
+          saved.set(name, value);
+          if (name === "review-author/draft.json") {
+            rejectUpload = true;
+            const dir = readdirSync(home).find(name => name.startsWith("spec-kit-")); assert(dir);
+            appendFileSync(join(home, dir, "pi-events.log"), JSON.stringify({ type: "fixture_stdout_upload_failure" }) + "\n");
+          }
+        } }), error => error === uploadError);
+      assert.equal(round, 2, "Failed stdout publication must not replay inference");
+      assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
+      assert.equal(saved.get("review-author/session-failed.json").status, "failed");
+      assert.equal(saved.get("review-author/native.json").failure, uploadError.message);
+    } finally { await unavailable.close().catch(() => {}); }
     mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");

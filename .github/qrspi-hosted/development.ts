@@ -200,11 +200,14 @@ export class Development {
       return runCommand(args.argv, "shell", args.seconds);
     } };
     const socketDir = await mkdtemp(join(tmpdir(), "dev-tools-"));
-    const bridge = await serveTools(join(socketDir, "socket"), tools, { names: ["workspace_operation"], evidence: this.evidence, session });
+    const servedBridge = await serveTools(join(socketDir, "socket"), tools, { names: ["workspace_operation"], evidence: this.evidence, session });
+    let closingBridge: Promise<void> | undefined;
+    const bridge = { ...servedBridge, close: () => closingBridge ??= servedBridge.close() };
     const finish = await this.evidence.begin("session", this.evidence.scope(session), sessionSpan(session.id));
+    let finishing: Promise<void> | undefined;
     const stopNative = observeNative(join(dir, "sessions"), this.evidence, session);
     const stopPi = observePi(dir, this.evidence, session, () => {});
-    const agent: Agent = { role, task, dir, socketDir, session, bridge, finish, stopNative, stopPi, tests, commands };
+    const agent: Agent = { role, task, dir, socketDir, session, bridge, finish: error => finishing ??= finish(error), stopNative, stopPi, tests, commands };
     this.agents.set(role, agent);
     await this.progress(role === "implementer" ? "implement" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
     await this.save(`cycles/${this.state.cycle}/sessions/${role}.json`, { ...session, status: "allocated", candidate: this.state.candidate ?? null, model: model ?? process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL });
@@ -253,21 +256,23 @@ export class Development {
     await this.save(`cycles/${this.state.cycle}/native/${role}.json`, { backend: "spec-kit", session: { ...agent.session, nativeSessionIds: ids, status: "completed" }, result: agent.result, native,
       nativeTruncated: agent.stopNative.capture.truncated, files: await nativeFiles(agent.dir, false, { piEventsStreamed: true }),
       piEventsEvidence: { prefix: "evidence/chunks/", kind: "pi", sessionId: agent.session.id }, piCapture: agent.stopPi.capture.metrics() });
+    await agent.finish(); await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true;
     await this.save(`cycles/${this.state.cycle}/capture/${role}.json`, { sessionId: agent.session.id,
       status: "complete", resultRecorded: true, pi: agent.stopPi.capture.metrics() });
+    await this.progress(role === "implementer" ? "implementation-complete" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
     if (role !== "implementer") {
       await this.save(`cycles/${this.state.cycle}/evaluations/${role}.json`, agent.result);
       this.state.evaluations.push(agent.result);
     }
-    await agent.finish(); await agent.bridge.close(); await rm(agent.socketDir, { recursive: true, force: true }); agent.closed = true;
-    await this.progress(role === "implementer" ? "implementation-complete" : "evaluate", role === "implementer" ? "freeze-candidate" : "collect-evaluations");
     return { role, sessionId: agent.session.id, completed: true };
     } catch (error) {
       agent.failed = true;
-      await this.save(`cycles/${this.state.cycle}/capture-failure/${role}.json`, { sessionId: agent.session.id,
+      this.state.evaluations = this.state.evaluations.filter(value => value.sessionId !== agent.session.id);
+      // Diagnostic storage can also be unavailable. Attempt both writes, preserving the primary failure.
+      await Promise.allSettled([this.save(`cycles/${this.state.cycle}/capture-failure/${role}.json`, { sessionId: agent.session.id,
         status: "failed", resultRecorded: agent.resultRecorded === true, pi: agent.stopPi.capture.metrics(),
-        error: error instanceof Error ? error.message.slice(0, 8000) : "Unknown completion failure" });
-      await this.progress("evidence-finalization-failed", "inspect-retained-evidence-no-blind-replay");
+        error: error instanceof Error ? error.message.slice(0, 8000) : "Unknown completion failure" }),
+        this.progress("evidence-finalization-failed", "inspect-retained-evidence-no-blind-replay")]);
       throw error;
     }
   }
@@ -303,7 +308,9 @@ export class Development {
   }
   async assess() {
     const required = developmentEvaluators(this.request);
-    assert(this.state.candidate && this.candidateTask && required.every(role => this.agents.get(role)?.result), "All configured evaluations are required");
+    assert(this.state.candidate && this.candidateTask && required.every(role => {
+      const agent = this.agents.get(role); return agent?.result && agent.closed && !agent.failed;
+    }), "All configured evaluations must finish successfully");
     assert(new Set(this.state.evaluations.map(e => e.sessionId)).size === required.length && this.state.evaluations.length === required.length, "Distinct evaluator receipts required");
     assert(localGit(this.sources.directory(this.candidateTask), ["rev-parse", "HEAD"]) === this.state.candidate && !localGit(this.sources.directory(this.candidateTask), ["status", "--porcelain"]), "Frozen candidate changed");
     const tester = this.agents.get("tester")!;
