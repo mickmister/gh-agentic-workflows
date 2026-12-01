@@ -39,6 +39,16 @@ New graphs/role focuses should primarily be YAML and prompts. A new resource
 capability, such as bundle feedback submission, needs host code once; hundreds of
 workflows should not require hundreds of copied launchers or Actions files.
 
+The target runtime API is one client accepting the same pinned workflow, inputs,
+source/config references and execution policy with either `docker` or
+`github-actions` as its transport. The Docker adapter creates a disposable container;
+the Actions adapter dispatches one generic job whose provider-created container
+runs the same in-environment entry. Neither adapter owns toolchain selection or a
+second Nix installer. Shared recipe identity, signed-cache restore and staged
+capability preparation must apply in both environments, with actual image/store
+warmth and provider differences recorded. This unified client and Actions adapter
+are not implemented by the bundle-review entry yet.
+
 The current environment API and how agents learn it are documented in
 [`docs/environment-agent-api.md`](../../docs/environment-agent-api.md).
 

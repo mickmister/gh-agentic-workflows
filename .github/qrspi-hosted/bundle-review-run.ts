@@ -1,8 +1,8 @@
 #!/usr/bin/env -S node --experimental-strip-types
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { command } from '../../runner/src/process.ts';
 import { configurePi } from './pi.ts';
@@ -17,7 +17,8 @@ export async function runBundleReview(bundleFile: string, output: string) {
   await writeFile(join(output, 'bundle.json'), JSON.stringify(bundle), { mode: 0o600 });
   await writePrivate(output, 'reviewers.json', reviewers);
   await configurePi(output); await mkdir(join(output, '.specify'), { mode: 0o700 });
-  const executable = fileURLToPath(new URL('bundle-review-pi.ts', import.meta.url)); await chmod(executable, 0o700);
+  const executable = join(output, 'pi-entry.ts');
+  await writeFile(executable, `#!/usr/bin/env -S node --experimental-strip-types\nimport ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('bundle-review-pi.ts', import.meta.url))).href)};\n`, { flag: 'wx', mode: 0o700 });
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['PATH', 'INFERENCE_BASE_URL', 'INFERENCE_API_KEY', 'CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'WORKFLOW_MODEL']) if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { HOME: output, BUNDLE_REVIEW_HOME: output, SPECKIT_INTEGRATION_PI_EXECUTABLE: executable });
