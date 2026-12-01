@@ -64,6 +64,7 @@ export class Runs {
     this.location(id);
     const deadline = Date.now()+seconds*1000;
     let record = await this.read(id);
+    assert(record.runtime === provider.runtime, 'Transport mismatch');
     while (!terminal(record.state)) {
       const remaining = deadline-Date.now();
       if (remaining <= 0) return { schemaVersion:1, outcome:'timeout', record };

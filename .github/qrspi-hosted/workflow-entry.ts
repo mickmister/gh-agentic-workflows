@@ -117,6 +117,33 @@ export async function executePrepared(prepared: Awaited<ReturnType<typeof prepar
   let code: number|null = null;
   try { if(signal?.aborted) stop(); code = await new Promise<number|null>((ok,fail) => { child.once('error',fail); child.once('close',ok); }); }
   finally { clearTimeout(timer); clearTimeout(escalation); signal?.removeEventListener('abort',stop); kill('SIGKILL'); }
+  // Spec Kit capture starts Pi hooks in separate sessions. The engine group
+  // alone cannot settle those hooks. Verify live ownership before signaling;
+  // never trust a stale PID from evidence or prune unrelated process groups.
+  if(hasPi) {
+    const owned: {pid:number; start:string}[] = [];
+    for(const id of await readdir(join(root,'pi-sessions')).catch(()=>[])) {
+      try {
+        const identity = JSON.parse(await readFile(join(root,'pi-sessions',id,'identity.json'),'utf8'));
+        const pid = identity.launcherPid;
+        if(!Number.isSafeInteger(pid) || pid <= 1) continue;
+        const [environment,command,stat] = await Promise.all([
+          readFile('/proc/'+pid+'/environ','utf8'),readFile('/proc/'+pid+'/cmdline','utf8'),readFile('/proc/'+pid+'/stat','utf8')]);
+        const fields = stat.slice(stat.lastIndexOf(')')+2).split(' ');
+        if(environment.split('\0').includes('HOME='+root) && command.split('\0').includes(fileURLToPath(new URL('workflow-pi.ts',import.meta.url))) && Number(fields[2]) === pid) {
+          owned.push({pid,start:fields[19]}); try { process.kill(-pid,'SIGTERM'); } catch {}
+        }
+      } catch(error: any) { if(error.code !== 'ENOENT' && error.code !== 'ESRCH') throw error; }
+    }
+    if(owned.length) {
+      await new Promise(ok=>setTimeout(ok,1000));
+      for(const {pid,start} of owned) try {
+        const stat = await readFile('/proc/'+pid+'/stat','utf8');
+        const fields = stat.slice(stat.lastIndexOf(')')+2).split(' ');
+        if(fields[19] === start && Number(fields[2]) === pid) process.kill(-pid,'SIGKILL');
+      } catch {}
+    }
+  }
   await writeFile(join(root,'engine-output.json'),JSON.stringify({stdout,stderr,code,exceeded,stopped,interruption:signal?.aborted ? signal.reason ?? 'aborted' : null}),{mode:0o600});
   let history: any = null;
   try { history = JSON.parse(stdout); } catch {}

@@ -166,13 +166,14 @@ unrelated process cleanup is performed.
 
 ## Evidence and remaining required work
 
-Implementation checks: TypeScript check; ten focused regression tests, including
+Implementation checks (updated in revision 3): TypeScript check; twelve focused regression tests, including
 **real frozen Spec Kit execution of both graphs** through the same Node CLI,
 exact Git object reads despite dirty graph files, actual command assertions,
 native history completion, credential environment separation, duplicate fencing,
 unknown fields/capabilities/recipes, uncertain dispatch, cancel and wait timeout.
-This is command-only native engine evidence: there are no model sessions, costs,
-Pi spans, model-provider results, Docker/Actions runs or signed-cache qualification.
+Revision 3 additionally executes both Pi graphs against synthetic local inference and
+inspects their real native sessions. This is not live-provider, Docker/Actions or
+signed-cache qualification; costs and Pi spans are not qualified.
 Tests inspect the actual persisted native history rather than only a green CLI.
 
 Remaining: live Pi-text graph execution and native session
@@ -208,13 +209,9 @@ helper, **not methodology acceptance**. This is a deliberately narrower reusable
 capability than source-editing roles; it does not reuse methodology-specific role
 allowlists. Commands remain trusted code, not a security sandbox.
 
-Both text graphs were validated through the common CLI with real Git pins and
-operator permission checks. **No Pi model was dispatched by the new entry and no
-native Pi session from it was inspected in this revision.** Spec Kit command
-fanout was actually executed and its native history inspected. Live Pi-text
-fanout/session qualification is still required before claiming the graph-authored
-role execution acceptance criterion complete. Existing runtime tests use synthetic
-inference for their separate Pi integrations; they do not qualify this new adapter.
+Revision 2 validated both text graphs without execution. Revision 3 now executes
+both through the common pinned-source CLI using synthetic inference, as described
+below. Live-provider qualification remains separate and unavailable.
 
 Identity fields now require strings before pattern checks. Run IDs validate before
 any directory/lock creation. Wait deadlines bound provider status observation,
@@ -241,3 +238,52 @@ acceptance is inferred from it. Checks this revision: TypeScript, 10 focused tes
 full suite (173 total, 167 pass, six skip), and CLI help. Six skipped external/Nix
 checks and existing npm audit findings remain unqualified. No independent reviewer
 or tester approval is claimed by this implementation report.
+
+
+## Revision 3: permanent native Pi CLI regressions
+
+The common CLI regression now launches both Git-pinned text fixtures with the real
+locked Spec Kit and Pi runtimes against a deterministic local SSE inference server.
+It inspects four successful private native sessions: analyst, skeptic, writer and
+arbitrary-author-role. Assertions cover distinct session identities, normally
+completed native assistant messages, Spec Kit completion histories and retained
+native-verification receipts, selected model, rendered caller inputs and fanout
+roles, pinned prompt reads despite dirty files, and empty inference tool surfaces.
+During quiet inference it inspects actual adapter/launcher/native process environments
+via Linux /proc: host GitHub/AWS credentials and workspace tool socket/token are
+absent. These are synthetic model responses, not a live inference-provider verdict,
+methodology acceptance, or a security sandbox claim.
+
+Additional launches exercise abnormal native completion (length), output overflow
+(explicit truncated output), and SIGINT/SIGTERM during actual quiet inference.
+They assert failure/cancellation, retained evidence/timing, released locks, and
+identical-request replay fencing with unchanged inference/session counts. Interrupted
+sessions may have no final assistant event or output.json; they are not asserted to
+have completed native verification. Disposable private evidence is inspected in the
+test before cleanup, not published as an artifact or durable external archive.
+
+The first new interruption regression exposed a real cleanup gap: Spec Kit capture
+starts Pi hooks in separate sessions, beyond the engine's process group. The entry
+now settles identified run-owned hook groups after engine close. Before signaling,
+it verifies the live hook command, private HOME and process-group leadership from
+/proc against the private session identity; escalation rechecks Linux start time
+to avoid signaling a reused PID. Tests verify settlement (absent or zombie) of the
+observed hook, pi-launch and native Pi descendants for both signals. This is bounded
+fixture qualification; general descendantSettlementVerified remains false. There
+is no shared-daemon prune, global process scan, or unrelated group cleanup.
+
+Runs.wait also checks recorded transport before its terminal fast path, including
+zero-timeout calls. Regressions cover active, completed, failed and canceled records
+with a mismatched provider; none may observe or cancel through that provider.
+
+Setup this revision reused installed Node 22.23.4 and uv 0.13.7 with npm ci
+--ignore-scripts --no-audit --no-fund and frozen Spec Kit Python 3.12.16. No tool was
+missing and no Nix shell or source setup change was needed. No Nix recipe/cache,
+container, Actions, live-provider or independent approval claim is made.
+
+Revision 3 checks: TypeScript passed; all 12 focused tests passed; full runtime
+suite passed (175 total, 169 passed, six skipped). Full-suite tool output was
+truncated, so it is not presented as a complete transcript; the focused 12-test
+output was retained without truncation. Six skips still include external
+publication/parser/intake and gated native Nix qualification. CLI help and
+Git diff whitespace checks passed. No independent role's approval is claimed.

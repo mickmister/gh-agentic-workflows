@@ -209,3 +209,139 @@ test('Spec Kit schedules fanout of existing command capability without graph-ID 
   const records=await Promise.all(files.filter(f=>f.endsWith('.json')).map(async f=>JSON.parse(await readFile(join(runsDir,run,f),'utf8'))));
   assert(records.some(r=>r.status==='completed' && Object.keys(r.step_results ?? {}).length===4),JSON.stringify(records));
 }));
+
+test('wait enforces recorded transport for active and all terminal states, including zero timeout',async()=>temporary(async root=>{
+  const runs=new Runs(root);
+  const provider:Provider={runtime:'recorded',async launch(){return {id:'one'};},async status(){throw Error('must not observe');},async cancel(){throw Error('must not cancel');}};
+  const r=await runs.launch(request(),provider);
+  for(const state of ['queued','completed','failed','canceled'] as const) {
+    r.state=state; await runs.save(r);
+    for(const seconds of [0,1]) await assert.rejects(runs.wait(r.runId,{...provider,runtime:'wrong'},seconds),/Transport mismatch/);
+    if(state!=='queued') assert.equal((await runs.wait(r.runId,provider,0)).outcome,state);
+  }
+}));
+
+test('common pinned-source CLI executes Pi graphs and retains native roles, failures and owned interruption without replay', {timeout:180000},async()=>temporary(async root=>{
+  const {createServer}=await import('node:http');
+  const checkout=join(root,'source'); await mkdir(join(checkout,'fixtures/portable'),{recursive:true});
+  for(const name of ['text-one.yml','text-team.yml','text.md']) await copyFile(new URL(`fixtures/portable/${name}`,import.meta.url),join(checkout,'fixtures/portable',name));
+  const git=async(args:string[]) => (await exec('git',args,{cwd:checkout})).stdout.trim();
+  await git(['init','-q']); await git(['add','.']); await git(['-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','text fixture']);
+  const commit=await git(['rev-parse','HEAD']);
+  const config=join(root,'config.json'),input=join(root,'request.json'),state=join(root,'state');
+  await writeFile(config,JSON.stringify({repository:'owner/repo',checkout,workspace:request().workspace,capabilities:['pi-text']}));
+  // Dirty content cannot substitute for the pinned prompt or graph.
+  await writeFile(join(checkout,'fixtures/portable/text.md'),'DIRTY PROMPT MUST NOT EXECUTE');
+  let mode='stop'; const calls:any[]=[];
+  let arrived:()=>void=()=>{};
+  const server=createServer(async(req,res)=>{
+    let body=''; for await(const part of req) body+=part;
+    const payload=JSON.parse(body); calls.push(payload); arrived();
+    if(mode==='quiet') return;
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    const content=mode==='overflow'?'x'.repeat(2_100_000):'Synthetic native completion';
+    for(const chunk of [
+      {choices:[{index:0,delta:{role:'assistant',content},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:mode==='length'?'length':'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}}
+    ]) res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',created:1,model:'fixture-model',...chunk})}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
+  const env={...process.env,INFERENCE_BASE_URL:`http://127.0.0.1:${(server.address() as any).port}/v1`,INFERENCE_API_KEY:'fixture-key',WORKFLOW_MODEL:'fixture-model',CF_ACCESS_CLIENT_ID:'fixture-client',CF_ACCESS_CLIENT_SECRET:'fixture-secret',GITHUB_TOKEN:'must-not-reach-pi',AWS_SECRET_ACCESS_KEY:'must-not-reach-pi',QRSPI_TOOL_SOCKET:'must-not-reach-pi',QRSPI_TOOL_TOKEN:'must-not-reach-pi'};
+  const cli=new URL('workflow.ts',import.meta.url).pathname;
+  const args=['--experimental-strip-types',cli,'run','--request',input,'--config',config,'--state-dir',state,'--runtime','local','--wait','--json'];
+  const invoke=async()=> { try { return {code:0,...await exec(process.execPath,args,{env,maxBuffer:1_000_000})}; } catch(e:any) { return e; } };
+  const sessions=async(execution:string)=>Promise.all((await readdir(join(execution,'pi-sessions'))).map(async id=>{
+    const dir=join(execution,'pi-sessions',id);
+    return {dir,identity:JSON.parse(await readFile(join(dir,'identity.json'),'utf8'))};
+  }));
+  const settled=async(pid:number)=>{
+    try { return /\) Z /.test(await readFile(`/proc/${pid}/stat`,'utf8')); }
+    catch(e:any) { if(e.code==='ENOENT') return true; throw e; }
+  };
+  const descendants=async(pid:number):Promise<number[]>=>{
+    const children=(await readFile(`/proc/${pid}/task/${pid}/children`,'utf8').catch(()=>'' )).trim().split(/\s+/).filter(Boolean).map(Number);
+    return [pid,...(await Promise.all(children.map(descendants))).flat()];
+  };
+  try {
+    for(const scenario of ['one','team','length','overflow','SIGINT','SIGTERM']) {
+      mode=scenario==='length'?'length':scenario==='overflow'?'overflow':scenario.startsWith('SIG')?'quiet':'stop';
+      const team=scenario==='team',roles=team?['skeptic','writer','arbitrary-author-role']:['analyst'];
+      const r={...request(),requestId:scenario,workflow:{repository:'owner/repo',commit,path:`fixtures/portable/${team?'text-team':'text-one'}.yml`},inputs:team?{message:'portable payload',roles:JSON.stringify(roles)}:{message:'portable payload'},policy:{capabilities:['pi-text'],timeoutSeconds:40}};
+      await writeFile(input,JSON.stringify(r));
+      const execution=join(state,digest({requestId:scenario}),'execution');
+      const before=calls.length;
+      let result:any;
+      if(mode!=='quiet') result=await invoke();
+      else {
+        const arrival=new Promise<void>(ok=>arrived=ok);
+        const child=spawn(process.execPath,args,{env,stdio:['ignore','pipe','pipe']});
+        let stdout='',stderr=''; child.stdout.on('data',c=>stdout+=c); child.stderr.on('data',c=>stderr+=c);
+        const closed=new Promise<number|null>((ok,fail)=>{child.once('error',fail);child.once('close',ok);});
+        let owned:number[]=[];
+        try {
+          await Promise.race([arrival,new Promise<never>((_,fail)=>setTimeout(()=>fail(Error('inference did not start')),20000).unref())]);
+          const [session]=await sessions(execution);
+          owned=await descendants(session.identity.launcherPid);
+          assert(owned.length>=3,'actual adapter, pi-launch and native Pi must be alive');
+          for(const pid of owned) {
+            const vars=(await readFile(`/proc/${pid}/environ`,'utf8')).split('\0');
+            assert(!vars.some(v=>/^(GITHUB_TOKEN|AWS_SECRET_ACCESS_KEY|QRSPI_TOOL_SOCKET|QRSPI_TOOL_TOKEN)=/.test(v)),'host credentials and bridge authority must be absent');
+          }
+          child.kill(scenario as NodeJS.Signals);
+          result={code:await closed,stdout,stderr};
+          for(let i=0;i<100 && !(await Promise.all(owned.map(settled))).every(Boolean);i++) await new Promise(ok=>setTimeout(ok,20));
+          assert((await Promise.all(owned.map(settled))).every(Boolean),'all observed owned Pi descendants must settle');
+        } finally { child.kill('SIGKILL'); for(const pid of owned) if(!await settled(pid)) try {process.kill(pid,'SIGKILL');} catch {} }
+      }
+      const success=scenario==='one'||team;
+      assert.equal(result.code,success?0:1,result.stderr);
+      const record=JSON.parse(result.stdout); assert.equal(record.state,success?'completed':mode==='quiet'?'canceled':'failed');
+      assert.equal(record.methodologyAcceptance,null); assert(record.evidence.durationMs>0);
+      const actual=await sessions(execution); assert.equal(actual.length,roles.length);
+      assert.deepEqual(actual.map(s=>s.identity.role).sort(),roles.sort());
+      assert.equal(new Set(actual.map(s=>s.identity.id)).size,roles.length);
+      for(const s of actual) {
+        assert.deepEqual(s.identity.tools,[]);
+        const native=(await readFile(join(s.dir,'session.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+        if(success||scenario==='length') {
+          const assistant=native.filter(row=>row.type==='message'&&row.message?.role==='assistant');
+          assert(assistant.length); assert.equal(assistant.at(-1).message.stopReason,success?'stop':'length');
+        }
+        if(mode!=='quiet') {
+          const output=JSON.parse(await readFile(join(s.dir,'output.json'),'utf8'));
+          assert.equal(output.truncated,scenario==='overflow');
+          if(success) {
+            const verification=JSON.parse(output.stdout.trim().split('\n').at(-1));
+            // output.json is native Pi stdout, not the hook's verification result.
+            assert(verification,'native process output must be retained');
+          }
+        }
+      }
+      const observed=calls.slice(before); assert.equal(observed.length,roles.length,'failed or interrupted inference must not replay');
+      for(const payload of observed) {
+        assert.equal(payload.model,'fixture-model'); assert.equal((payload.tools??[]).length,0);
+        const messages=JSON.stringify(payload.messages);
+        assert(messages.includes('portable payload')); assert(!messages.includes('DIRTY PROMPT'));
+        assert(roles.some(role=>messages.includes(`graph-assigned ${role}`)));
+        assert(messages.includes('No tools or delegation are authorized'));
+      }
+      const output=JSON.parse(await readFile(join(execution,'engine-output.json'),'utf8'));
+      assert.equal(output.exceeded,false); assert.equal(output.stopped,mode==='quiet');
+      if(success) {
+        assert.equal(JSON.parse(output.stdout).status,'completed');
+        const runsDir=join(execution,'.specify/workflows/runs');
+        const [run]=await readdir(runsDir);
+        const histories=await readdir(join(runsDir,run));
+        const records=await Promise.all(histories.filter(f=>f.endsWith('.json')).map(async f=>JSON.parse(await readFile(join(runsDir,run,f),'utf8'))));
+        assert(records.some(h=>h.status==='completed' && Object.keys(h.step_results??{}).length===(team?4:1)));
+        assert(JSON.stringify(records).includes('nativeVerified'), 'Spec Kit must retain the hook verification receipt');
+      }
+      if(mode==='quiet') assert.equal(output.interruption,scenario);
+      assert.equal(record.evidence.cleanup.engineClosed,true);
+      assert(!(await readdir(state)).some(f=>f.endsWith('.lock')));
+      const retry=await invoke(); assert.equal(JSON.parse(retry.stdout).runId,record.runId); assert.equal(calls.length,before+roles.length);
+      assert.deepEqual((await sessions(execution)).map(s=>s.identity.id).sort(),actual.map(s=>s.identity.id).sort());
+    }
+  } finally { server.closeAllConnections(); await new Promise<void>(ok=>server.close(()=>ok())); }
+}));
