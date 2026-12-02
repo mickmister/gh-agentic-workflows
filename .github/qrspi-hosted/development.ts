@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { sourceChanges } from "./run-changes.ts";
 import { mkdir, mkdtemp, rm, copyFile, readFile, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -290,6 +291,8 @@ export class Development {
     }
     assert(!localGit(cwd, ["status", "--porcelain"]), "Candidate has uncommitted files");
     const candidate = localGit(cwd, ["rev-parse", "HEAD"]);
+    const member = this.sources.members.find(member => member.path === agent.task.member)!;
+    await this.save(`cycles/${this.state.cycle}/changes.json`, sourceChanges(cwd, member.repository, this.request.baseCommit, candidate));
     const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
     this.state.candidate = candidate; this.candidateTask = agent.task;
     if (candidate !== this.request.baseCommit) {

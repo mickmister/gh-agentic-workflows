@@ -139,9 +139,10 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     writeFileSync(delayed, `#!/usr/bin/env node\nimport {spawn} from 'node:child_process';const child=spawn(${JSON.stringify(specify)},process.argv.slice(2),{stdio:'inherit'});child.on('error',()=>process.exit(1));child.on('close',code=>setTimeout(()=>process.exit(code??1),3000));\n`);
     chmodSync(delayed, 0o700); process.env.QRSPI_SPECIFY = delayed;
     const earlyError = Error("original live stdout failure before draft persistence");
+    const earlierTurns = new Set(readdirSync(home));
     let failedBeforePersist = false;
     const early = new ExecutionEvidence(binding, "3-1", async () => {
-      const dir = readdirSync(home).find(name => name.startsWith("spec-kit-"));
+      const dir = readdirSync(home).find(name => name.startsWith("spec-kit-") && !earlierTurns.has(name));
       if (dir && existsSync(join(home, dir, "result.json")) && !saved.has("review-author/draft.json")) {
         failedBeforePersist = true; throw earlyError;
       }
