@@ -28,10 +28,10 @@ async function publishPacket(input:any,config:ReviewPublicationConfig,options:Pu
   p.parseReviewRequest(JSON.stringify({...input.request,members:input.members.map((m:any)=>member(m,placeholder(m.resource)))}));
   await mkdir(config.root,{recursive:true,mode:0o700});
   const operationRoot=await mkdtemp(join(config.root,'packet-'));
-  const docs=new Documents(operationRoot,config.workspace,options);docs.ready(config.seed);
+  const docs=new Documents(operationRoot,config.workspace,options);await docs.readyAsync(config.seed);
   const expectedResource=`review-requests/${input.request.request_id}/request.json`;
   if(input.previous) assert(input.previous.resource===expectedResource,'Expected review pin mismatch');
-  const existing=docs.call(['documents','list','--workspace',config.workspace,'--prefix',`review-requests/${input.request.request_id}/`,'--all']).resources ?? [];
+  const existing=(await docs.callAsync(['documents','list','--workspace',config.workspace,'--prefix',`review-requests/${input.request.request_id}/`,'--all'])).resources ?? [];
   const current=existing.find((r:any)=>r.name===expectedResource);
   assert((current?.version ?? undefined)===(input.previous?.version ?? undefined),'Review changed; inspect current revision');
   assert(!existing.some((r:any)=>r.name.startsWith(`review-requests/${input.request.request_id}/responses/`) && !r.name.endsWith('.bead.json')),'Answered reviews require a linked follow-up');

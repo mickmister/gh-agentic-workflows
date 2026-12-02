@@ -57,7 +57,8 @@ export class PublicationCommandError extends Error {
  * refresh the owning deadline for an individual retry. */
 export async function publicationScope<T>(options: PublicationOptions, action: (signal: AbortSignal, deadline: number) => Promise<T>) {
   const inherited = process.env.PUBLICATION_DEADLINE_MS ? Number(process.env.PUBLICATION_DEADLINE_MS) : Infinity;
-  const deadline = Math.min(Date.now() + 180000, options.deadline ?? Infinity, inherited);
+  const workflowDeadline = process.env.WORKFLOW_EXECUTION_DEADLINE ? Number(process.env.WORKFLOW_EXECUTION_DEADLINE) : Infinity;
+  const deadline = Math.min(Date.now() + 180000, options.deadline ?? Infinity, inherited, workflowDeadline);
   assert(Number.isFinite(deadline), "Invalid publication deadline");
   const controller = new AbortController();
   const interrupt = () => controller.abort(new Error("Publication interrupted"));

@@ -271,7 +271,10 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
           continue;
         }
-        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, (mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async key => saved.get(key) } } : {});
+        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, (mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async key => saved.get(key) } } : {}).catch(error=>{
+          const engine=saved.get("engine.json");
+          throw new Error(`Native fixture ${mode} failed: ${engine?.output?.slice(-4000)} ${engine?.stderr?.slice(-2000)}`,{cause:error});
+        });
         if (mode === "standalone-delivery") {
           assert.equal(result.status, "accepted");
           assert.equal(result.cycle, 1);

@@ -6,6 +6,7 @@ import {Ajv} from 'ajv';
 import {assert} from './core.ts';
 import {path, object, validateRequest, digest, type Request} from './workflow-contract.ts';
 import {localGit} from './workspace.ts';
+import {executionTimeoutMs} from './execution-policy.ts';
 
 export type HostedWorkflow = {request: Request; definition: string; graph: any; root: string; descriptor: {module: string; inputSchema: any; capabilities: string[];tool?:string}};
 /** Load workflow-owned binding resources; no graph/role scheduler in this host. */
@@ -40,7 +41,10 @@ export async function executeHosted(prepared: HostedWorkflow) {
   try {
     const module=await import(pathToFileURL(resolve(prepared.root,prepared.descriptor.module)).href);
     assert(typeof module.run==='function','Workflow binding must export run');
-    return await module.run({request:prepared.request,definition:prepared.definition});
+    executionTimeoutMs();
+    const result=await module.run({request:prepared.request,definition:prepared.definition});
+    executionTimeoutMs();
+    return result;
   } finally {
     if(prior===undefined)delete process.env.WORKFLOW_EXECUTION_DEADLINE;
     else process.env.WORKFLOW_EXECUTION_DEADLINE=prior;

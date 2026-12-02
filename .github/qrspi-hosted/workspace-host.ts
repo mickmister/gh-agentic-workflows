@@ -11,7 +11,7 @@ export function assertSpecKitCheckpoint(value: { schemaVersion?: unknown; execut
 }
 
 export async function checkoutWorkspace(home: string, docs: Documents, github: GitHub, workspace: string, prior?: Member[], pinnedManifest?: { text: string; version: string; snapshot: string }) {
-  const doc = pinnedManifest ? pinnedManifest : docs.read("workspace/manifest.json");
+  const doc = pinnedManifest ? pinnedManifest : await docs.readAsync("workspace/manifest.json");
   const declared = manifestMembers(JSON.parse(doc.text) as Manifest, workspace);
   const tokens = new Map<string, string>();
   for (const member of declared) tokens.set(member.repository, await github.token(member.repository));

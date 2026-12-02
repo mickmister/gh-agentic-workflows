@@ -68,7 +68,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
     let publicationDiagnostic = 0;
     const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
-      diagnostic: (value, signal) => store.put(`${key}/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }), github = new GitHub(); docs.ready(seed);
+      diagnostic: (value, signal) => store.put(`${key}/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }), github = new GitHub(); await docs.readyAsync(seed);
     const p = await protocol(protocolRoot);
     const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
     if (request.schemaVersion === 1) {

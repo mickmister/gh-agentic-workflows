@@ -12,12 +12,12 @@ test('common hosted binding validates pinned resources and shares one deadline a
   try {
     await mkdir(join(root,'.github/agent-workflows'),{recursive:true});
     await writeFile(join(root,'.github/agent-workflows/probe.ts'),`import {executionTimeoutMs} from ${JSON.stringify(new URL('./execution-policy.ts',import.meta.url).href)};
-export async function run(){const execution=executionTimeoutMs();await new Promise(ok=>setTimeout(ok,40));const finalization=executionTimeoutMs();await new Promise(ok=>setTimeout(ok,1000));let expired=false;try{executionTimeoutMs();}catch{expired=true;}return {execution,finalization,expired};}`);
+export async function run({request}){const execution=executionTimeoutMs();await new Promise(ok=>setTimeout(ok,40));const finalization=executionTimeoutMs();if(request.inputs.expire)await new Promise(ok=>setTimeout(ok,1000));return {execution,finalization};}`);
     await writeFile(join(root,'.github/agent-workflows/probe.yml'),`schema_version: '1.0'
 x-host:
   module: .github/agent-workflows/probe.ts
   capabilities: [execute-tests]
-  inputSchema: {type: object, additionalProperties: false, required: [assignment], properties: {assignment: {type: string}}}
+  inputSchema: {type: object, additionalProperties: false, required: [assignment], properties: {assignment: {type: string}, expire: {type: boolean}}}
 workflow: {id: arbitrary-probe, name: Probe}
 steps: []
 `);
@@ -27,7 +27,9 @@ steps: []
     const prepared=await prepare();
     for(const invalid of [{...request,inputs:{assignment:2}},{...request,policy:{...request.policy,capabilities:[]}},{...request,workflow:{...request.workflow,repository:'foreign/engine'}}]) await assert.rejects(prepare(invalid));
     const result=await executeHosted(prepared);
-    assert(result.execution>0 && result.execution<=1000);assert(result.finalization<result.execution);assert.equal(result.expired,true);assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
+    assert(result.execution>0 && result.execution<=1000);assert(result.finalization<result.execution);assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
+    await assert.rejects(executeHosted(await prepare({...request,inputs:{assignment:'Inspect',expire:true}})),/execution deadline exceeded/);
+    assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
     await writeFile(join(root,'.github/agent-workflows/probe.ts'),'throw Error("dirty code")');
     await assert.rejects(prepare(),/tracked edits/);
   } finally {await rm(root,{recursive:true,force:true});}

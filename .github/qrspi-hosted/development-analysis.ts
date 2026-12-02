@@ -45,7 +45,7 @@ export async function main() {
     await status("running");
     let publicationDiagnostic = 0;
     const docs = new Documents(home, binding.workspace, { deadline: publicationDeadline,
-      diagnostic: (value, signal) => store.put(`${key}/analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }); docs.ready(seed);
+      diagnostic: (value, signal) => store.put(`${key}/analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }); await docs.readyAsync(seed);
     const p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
     const initial = await read("result.json"), retained = await read("progress.json");
     const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 6,
@@ -62,7 +62,7 @@ export async function main() {
     const draft = await authorDevelopmentReview({ home, docs, request, state, delivery, read, save, evidence, deep: true, assessment, previousBody });
     const thread = developmentThread(binding), name = `threads/${thread}/development/${request.process}.md`;
     const priorRequest = initial?.review ? p.parseReviewRequest(await docs.pin(initial.review.pin)) : undefined;
-    const responses = priorRequest ? docs.call(["documents", "list", "--workspace", binding.workspace, "--prefix", `review-requests/${priorRequest.request_id}/responses/`, "--limit", "1"]).resources ?? [] : [];
+    const responses = priorRequest ? (await docs.callAsync(["documents", "list", "--workspace", binding.workspace, "--prefix", `review-requests/${priorRequest.request_id}/responses/`, "--limit", "1"])).resources ?? [] : [];
     const successor = priorRequest && responses.length > 0 ? priorRequest.request_id : undefined;
     const requestId = `development-${request.process}-${executionId}${successor ? "-analysis" : ""}`;
     const resultContract = { ...(initial?.resultContract ?? { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,

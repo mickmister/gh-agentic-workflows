@@ -15,6 +15,9 @@ export class Documents {
     this.options = options;
   }
   call(args: string[], input?: string): any {
+    this.options.signal?.throwIfAborted();
+    const deadline = Math.min(Date.now()+180000,this.options.deadline??Infinity,Number(process.env.PUBLICATION_DEADLINE_MS??Infinity),Number(process.env.WORKFLOW_EXECUTION_DEADLINE??Infinity));
+    assert(deadline>Date.now(),"Publication deadline exceeded");
     return JSON.parse(
       execFileSync(
         "nugs",
@@ -24,11 +27,23 @@ export class Documents {
           input,
           encoding: "utf8",
           maxBuffer: 32 * 1024 * 1024,
-          timeout: 180000,
+          timeout: Math.max(1,deadline-Date.now()),
+          killSignal: "SIGKILL",
           stdio: ["pipe", "pipe", "pipe"],
         },
       ),
     );
+  }
+  async callAsync(args: string[], input?: string): Promise<any> {
+    return publicationScope(this.options,async(signal,deadline)=>publicationCommand("nugs",[...args,"--remote",process.env.NUGS_STORAGE_URL!],this.root,signal,deadline,input));
+  }
+  async readyAsync(seed: any) {
+    assert(seed.workspace===this.workspace && seed.workspace_ref && seed.engagement,"Workspace handoff mismatch");
+    return this.callAsync(["documents","list","--workspace",this.workspace,"--limit","1"]);
+  }
+  async readAsync(resource: string, snapshot?: string) {
+    const r=(await this.callAsync(["documents","read","--workspace",this.workspace,"--name",resource,...(snapshot?["--snapshot",snapshot]:[])])).document;
+    assert(r?.text!==undefined && r.version,"Document read failed");return r;
   }
   ready(seed: any) {
     // The published explicit CI transport works in an UNATTACHED directory.
@@ -63,7 +78,7 @@ export class Documents {
     return r;
   }
   async pin(pin: Pin, current = false) {
-    const doc = this.read(pin.resource, current ? undefined : pin.snapshot);
+    const doc = await this.readAsync(pin.resource, current ? undefined : pin.snapshot);
     assert(
       doc.version === pin.version,
       "Document pin mismatch: " + pin.resource,

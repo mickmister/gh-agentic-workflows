@@ -8,6 +8,31 @@ import { createServer } from "node:http";
 import { Documents, publish } from "./documents.ts";
 import { publicationCommand, publicationScope, publicationBackoff, publicationDiagnostic, privateCommandDiagnostic, PublicationCommandError } from "./publication-command.ts";
 
+test("hosted document observations obey cancellation and the remaining inherited request deadline", async()=>{
+  const prior={...process.env},home=await mkdtemp(join(tmpdir(),'publication-observation-'));
+  try {
+    const bin=join(home,'bin');await mkdir(bin);
+    await writeFile(join(bin,'nugs'),`#!${process.execPath}\nsetInterval(()=>{},1000);`);await chmod(join(bin,'nugs'),0o700);
+    Object.assign(process.env,{PATH:bin+':'+prior.PATH,NUGS_STORAGE_URL:'fixture'});
+    const seed={workspace:'fixture',workspace_ref:'ws-'+'a'.repeat(32),engagement:'fixture'};
+    let ticked=false;const timer=setTimeout(()=>{ticked=true;},20);
+    const start=Date.now();process.env.WORKFLOW_EXECUTION_DEADLINE=String(start+150);
+    const docs=new Documents(home,'fixture',{deadline:start+180000});
+    await assert.rejects(docs.readyAsync(seed),/Publication deadline exceeded/);
+    clearTimeout(timer);assert(ticked,'Observations must not block the deadline timer');assert(Date.now()-start<1500);
+    await assert.rejects(docs.pin({resource:'threads/fixture/result.md',version_kind:'git-blob',version:'a'.repeat(40),snapshot:'b'.repeat(40)}),/deadline exceeded/);
+    delete process.env.WORKFLOW_EXECUTION_DEADLINE;
+    const canceled=new AbortController(),reason=Error('Owning observation canceled');
+    const pending=new Documents(home,'fixture',{signal:canceled.signal}).readyAsync(seed);
+    setTimeout(()=>canceled.abort(reason),50);await assert.rejects(pending,error=>error===reason);
+    // Exercise the actual workflow-owned publication binding, not a cooperative
+    // probe: an already consumed request budget cannot become a fresh 180s scope.
+    process.env.QRSPI_HOME=home;process.env.WORKFLOW_EXECUTION_DEADLINE=String(Date.now()-1);
+    const {run}=await import(new URL('../agent-workflows/publication-host.ts',import.meta.url).href);
+    await assert.rejects(run({request:{policy:{timeoutSeconds:180},inputs:{packet:{}}} as any,definition:'schema_version: "1.0"'}),/deadline exceeded/);
+  } finally {process.env=prior;await rm(home,{recursive:true,force:true});}
+});
+
 test("publication retries reconcile real published-nugs writes without duplicate or conflicting updates", async () => {
   const prior = { ...process.env }, home = await mkdtemp(join(tmpdir(), "publication-"));
   try {
