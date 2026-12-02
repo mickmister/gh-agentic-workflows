@@ -10,7 +10,7 @@ test('data-only publication uses published nugs and production protocol with exa
   const home=await mkdtemp(join(tmpdir(),'packet-publication-')),prior={...process.env};
   try {
     const root=join(home,'workspace'),remote=join(home,'storage.git');await mkdir(root);execFileSync('git',['init','--bare','--quiet',remote]);
-    Object.assign(process.env,{HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),NUGS_STORAGE_URL:remote,REVIEW_REPOSITORY:'test/storage',REVIEW_APP_URL:'https://example.test/'});
+    Object.assign(process.env,{HOME:home,XDG_CONFIG_HOME:join(home,'config'),XDG_CACHE_HOME:join(home,'cache'),PATH:resolve('node_modules/.bin')+':'+prior.PATH,NUGS_STORAGE_URL:remote,REVIEW_REPOSITORY:'test/storage',REVIEW_APP_URL:'https://example.test/'});
     const seed={workspace:'fixture',workspace_ref:'ws-'+'a'.repeat(32),engagement:'test'};
     const config={root,protocolRoot:prior.GITHUB_ULTIMATE_ROOT!,workspace:'fixture',seed};
     const request={kind:'review-request',schema_version:1,request_id:'packet-test',revision_id:'first',workspace:'fixture',bead_id:'task-fixture',thread:'threads/task-fixture',title:'Shared tool',purpose:'Verify exact publication',question:'Any findings?',status:'published',change_kind:'proposal'};
