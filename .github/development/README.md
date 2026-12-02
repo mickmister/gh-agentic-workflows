@@ -73,6 +73,12 @@ cancellation signal reaches authentication and Git publication. Intent persisten
 push, readback or receipt failure stops freeze and review; the same failed freeze
 cannot publish again. Inspect the retained intent and remote branch read-only.
 
+Git authentication passes cancellation through installation/token API requests.
+Git runs asynchronously in an owned process group: cancellation sends termination,
+escalates to a kill after five seconds, and waits for child closure. The existing
+180-second Git transport and 8 MB per-stream output bounds remain separate from
+the workflow budget. Cancellation or transport failure never retries a push.
+
 Verified Git retention replaces the mandatory S3 source bundle on this explicit
 path. Existing requests that omit or disable publication retain the historical
 bundle path. `candidate-publication-intent.json` and `candidate-publication.json`

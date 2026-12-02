@@ -38,7 +38,11 @@ function fixture() {
     { path: "app", branch: "refs/heads/feature", remotes: [{ name: "origin", url: "https://github.com/owner/app.git" }] },
   ] };
   const git = (dir: string, args: string[]) => localGit(dir, args[0] === "remote" && args[1] === "add" ? ["remote", "add", "origin", remote] : args);
-  const github = { git: async (dir: string, args: string[]) => localGit(dir, args) } as unknown as GitHub;
+  const github = { git: async (dir: string, args: string[], repository: string) => {
+    assert.equal(repository, "owner/app");
+    if (["push", "ls-remote"].includes(args[0]) && args[1] !== "origin") assert.equal(args[1], "https://github.com/owner/app.git");
+    return localGit(dir, args.map(arg => arg === "https://github.com/owner/app.git" ? remote : arg));
+  } } as unknown as GitHub;
   return { root, seed, remote, run, initial, manifest, git, github, close: () => rmSync(root, { recursive: true, force: true }) };
 }
 

@@ -1,5 +1,5 @@
 import { createSign } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { assert } from "./core.ts";
 
 export function gitEnvironment(env: NodeJS.ProcessEnv, repository: string, token: string): NodeJS.ProcessEnv {
@@ -40,25 +40,52 @@ export class GitHub {
     }
     return response.status === 204 ? undefined : response.json();
   }
-  async token(repository: string, access: "read" | "write" | "dispatch" | "inspect" | "pull-request" = "read") {
+  async token(repository: string, access: "read" | "write" | "dispatch" | "inspect" | "pull-request" = "read", signal?: AbortSignal) {
+    signal?.throwIfAborted();
     assert(/^[\w.-]+\/[\w.-]+$/.test(repository), "Invalid GitHub repository");
     const key = `${repository}:${access}`, cached = this.tokens.get(key);
     if (cached && cached.expires > Date.now() + 120000) return cached.token;
     const jwt = this.jwt();
-    const installation = await this.api(`/repos/${repository}/installation`, jwt);
+    const installation = await this.api(`/repos/${repository}/installation`, jwt, "GET", undefined, signal);
     const result = await this.api(`/app/installations/${installation.id}/access_tokens`, jwt, "POST", {
       repositories: [repository.split("/")[1]], permissions: access === "pull-request" ? { contents: "read", pull_requests: "write" }
         : access === "dispatch" || access === "inspect" ? { actions: access === "dispatch" ? "write" : "read", contents: "read" } : { contents: access },
-    });
+    }, signal);
+    signal?.throwIfAborted();
     assert(typeof result.token === "string" && Number.isFinite(Date.parse(result.expires_at)), "Invalid App token response");
     this.tokens.set(key, { token: result.token, expires: Date.parse(result.expires_at) });
     return result.token as string;
   }
   async git(directory: string, args: string[], repository: string, write = false, signal?: AbortSignal) {
     signal?.throwIfAborted();
-    const token = await this.token(repository, write ? "write" : "read");
+    const token = await this.token(repository, write ? "write" : "read", signal);
     signal?.throwIfAborted();
-    return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", timeout: 180000, maxBuffer: 8_000_000,
-      env: gitEnvironment(this.env, repository, token), stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return new Promise<string>((resolve, reject) => {
+      const child = spawn("git", ["-C", directory, ...args], { detached: process.platform !== "win32",
+        env: gitEnvironment(this.env, repository, token), stdio: ["ignore", "pipe", "pipe"] });
+      let failure: unknown, failed = false, killTimer: ReturnType<typeof setTimeout> | undefined;
+      const fail = (reason: unknown) => { if (!failed) { failure = reason; failed = true; } };
+      const chunks: Buffer[] = [], sizes = [0, 0];
+      const kill = (kind: NodeJS.Signals) => { try { if (child.pid) process.platform === "win32" ? child.kill(kind) : process.kill(-child.pid, kind); } catch {} };
+      const stop = (reason: unknown) => {
+        fail(reason); kill("SIGTERM");
+        if (child.pid && !killTimer) { killTimer = setTimeout(() => kill("SIGKILL"), 5000); killTimer.unref(); }
+      };
+      const abort = () => stop(signal!.reason);
+      const timer = setTimeout(() => stop(new Error("Git transport deadline exceeded (180000 ms)")), 180000); timer.unref();
+      for (const [index, stream] of [child.stdout, child.stderr].entries()) stream.on("data", (chunk: Buffer) => {
+        sizes[index] += chunk.length;
+        if (sizes[index] > 8_000_000) stop(new Error("Git transport output exceeded bound"));
+        else if (index === 0) chunks.push(chunk);
+      });
+      child.once("error", fail);
+      child.once("close", (code, termination) => {
+        clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener("abort", abort);
+        if (failed) reject(failure);
+        else if (code !== 0) reject(Object.assign(new Error("Git transport failed"), { status: code, signal: termination }));
+        else resolve(Buffer.concat(chunks).toString("utf8").trim());
+      });
+      signal?.addEventListener("abort", abort, { once: true }); if (signal?.aborted) abort();
+    });
   }
 }
