@@ -21,6 +21,7 @@ import { prefetchDevelopmentCache } from "./nix-cache-runtime.ts";
 import type { DevelopmentDelivery } from "./development-delivery.ts";
 import { authorDevelopmentReview, developmentReviewRequest } from "./development-review.ts";
 import { developmentStatus } from "./development-status.ts";
+import { indexDevelopment, updateRunIndex } from "./run-index.ts";
 
 async function main() {
   const env = process.env;
@@ -43,6 +44,7 @@ async function main() {
   mkdirSync(home, { recursive: true, mode: 0o700 });
   assert(await store.admit(`${key}/admission.json`, { binding, executionId, requestHash: digest(request), outcome: "admitted-uncertain" }), "Development process already exists; inspect instead of replay");
   await store.put(`${key}/identity.json`, { binding, executionId, request, seed, engineSha: env.GITHUB_SHA }, { create: true });
+  const indexKey = await indexDevelopment(store, { binding, executionId, request, engineSha: env.GITHUB_SHA }, env.GITHUB_REPOSITORY!, new Date().toISOString()).catch(() => { console.warn("Run inventory projection unavailable; retained execution remains authoritative."); });
   output("result_reference", key); // Small durable locator, including failed development attempts.
   const read = async (suffix: string) => (await store.read(`${key}/${suffix}`))?.value;
   const rawSave = (suffix: string, value: any) => suffix === "engine.json" || value?.backend === "spec-kit" && value?.session
@@ -52,6 +54,7 @@ async function main() {
   let deliveryState = "pending", reviewUrl: string | undefined;
   const save = async (suffix: string, value: any) => {
     const result = await rawSave(suffix, value);
+    if (indexKey) await updateRunIndex(store, indexKey, suffix, value).catch(() => { console.warn("Run inventory update unavailable; rebuild from retained execution records."); });
     if (suffix === "progress.json") await project(value, { delivery: deliveryState, analysis: "pending", reviewUrl });
     return result;
   };

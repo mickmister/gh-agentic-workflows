@@ -1,5 +1,6 @@
 import { deliverDevelopment } from "./development-delivery.ts";
 import { randomUUID } from "node:crypto";
+import { sourceChanges } from "./run-changes.ts";
 import { mkdir, mkdtemp, rm, copyFile, readFile, writeFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -317,6 +318,8 @@ export class Development {
       localGit(cwd, ["merge-base", "--is-ancestor", this.state.integration.destination, candidate]);
       await this.save(`integration/${this.state.integration.round}/candidates/${this.state.cycle}.json`, { ...this.state.integration, integratedCandidate: candidate });
     }
+    const member = this.sources.members.find(member => member.path === agent.task.member)!;
+    await this.save(`cycles/${this.state.cycle}/changes.json`, sourceChanges(cwd, member.repository, this.request.baseCommit, candidate));
     const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
     this.state.candidate = candidate; this.candidateTask = agent.task;
     if (candidate !== this.request.baseCommit) {
