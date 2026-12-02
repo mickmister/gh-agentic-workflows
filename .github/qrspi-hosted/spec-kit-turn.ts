@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { assert } from "./core.ts";
-import { configurePi, nativeFiles, observeNative } from "./pi.ts";
+import { configurePi, nativeFiles, observeNative, finalResponseInstructions } from "./pi.ts";
 import { serveTools } from "./tools.ts";
 import { WorkspaceTools, type ToolDependencies } from "./workspace-tools.ts";
 import { sessionSpan, type ExecutionEvidence } from "./execution.ts";
@@ -29,6 +29,8 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   if (options.definition) await mkdir(join(dir, ".specify"), { mode: 0o700 });
   await copyFile(join(home, "pi", "models.json"), join(dir, "models.json"));
   const canonical = options.definition === "workspace" || options.definition === "worker", name = options.definition ?? "goals-intake";
+  // Canonical workers return methodology-owned report text, not host JSON.
+  if (options.definition !== "worker") prompt += `\n${finalResponseInstructions}\n`;
   const definition = fileURLToPath(new URL(`../qrspi-spec-kit/${name}.yml`, import.meta.url));
   const yaml = await readFile(definition, "utf8"); await writeFile(join(dir, "goals-intake.yml"), yaml, { mode: 0o600 });
   await writeFile(join(dir, "prompt.txt"), (canonical || options.definition === "setup" || review ? "" : "This is the bounded Goals/intake slice. No worker delegation or downstream phase/source work is available in this slice.\n") + prompt, { mode: 0o600 });

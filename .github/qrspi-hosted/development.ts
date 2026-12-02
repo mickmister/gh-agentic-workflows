@@ -257,7 +257,7 @@ export class Development {
     verifyNative(native);
     const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
     const last = agent.stopNative.capture.lastAssistant;
-    const result = jsonOutput(last.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join(""));
+    const result = jsonOutput(last.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join(""), true);
     const cwd = this.sources.directory(agent.task);
     assert(localGit(cwd, ["rev-parse", "HEAD"]) === agent.task.base, "Worker changed its assigned commit");
     if (role !== "implementer") {

@@ -108,7 +108,23 @@ export function verifyNative(lines: string[]) {
   // Pi may retry inference within a turn. Preserve errors even after final success.
   return { recoveredAssistantErrors: messages.filter(m => m.stopReason === "error").length };
 }
-export function jsonOutput(text: string): any {
+export const finalResponseInstructions = 'Put the final result JSON inside exactly one <final-response>...</final-response> tag pair. Do not put Markdown fences inside the tags. Explanatory prose may appear outside the tags. Inside JSON strings encode literal < as \\u003c so tag-like content cannot be confused with framing. This is a JSON transport envelope, not XML entity encoding.';
+
+/** Legacy readers retain their whole-response JSON contract. New development
+ * roles require tagged framing; neither mode searches prose for arbitrary JSON. */
+export function jsonOutput(text: string, requireTag = false): any {
   boundedText(text, limits.text, "JSON output");
-  return JSON.parse(text.trim().replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
+  const trimmed = text.trim();
+  const opening = "<final-response>", closing = "</final-response>";
+  if (!requireTag) try {
+    return JSON.parse(trimmed.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
+  } catch (error) { if (!text.includes(opening) && !text.includes(closing)) throw error; }
+  assert(text.split(opening).length === 2 && text.split(closing).length === 2 &&
+    text.match(/<\/?final-response\b/g)?.length === 2,
+    "Final result requires exactly one <final-response> tag pair");
+  const start = text.indexOf(opening) + opening.length, end = text.indexOf(closing);
+  assert(end >= start, "Final response tags are out of order");
+  const payload = text.slice(start, end).trim();
+  assert(!payload.includes("<"), "Encode literal < inside final response JSON as \\u003c");
+  return JSON.parse(payload);
 }

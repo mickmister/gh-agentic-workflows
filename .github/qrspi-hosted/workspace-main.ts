@@ -186,7 +186,7 @@ async function work() {
     assert(name === prior.awaiting.artifactName, "Approval names another artifact");
     assert(state.artifacts[name] === prior.artifacts[name], "Cannot approve changed bytes");
     state.artifacts[name] = approve(state.artifacts[name]);
-    state.pins[name] = docs.save(prefix + name, state.artifacts[name], state.pins[name]);
+    state.pins[name] = await docs.save(prefix + name, state.artifacts[name], state.pins[name]);
     await store.put(`${state.admission}-approved.json`, { artifact: state.pins[name], receipt: state.receipt }, { create: true });
     return { approved: state.pins[name] };
   };
@@ -208,8 +208,8 @@ async function work() {
       { id: "notes", type: "textarea", title: "Feedback and conditions", required: false }] : dialogueQuestions(result.question, result.questions) };
   const p = await protocol(env.GITHUB_ULTIMATE_ROOT!); p.parseRecord(JSON.stringify(form));
   await step("artifact-publication");
-  for (const [name, text] of Object.entries(artifacts)) if (text !== prior?.artifacts[name] || !pins[name]) pins[name] = docs.save(prefix + name, text, pins[name]);
-  const formPin = docs.save(`review-requests/${requestId}/forms/${formId}.json`, JSON.stringify(form));
+  for (const [name, text] of Object.entries(artifacts)) if (text !== prior?.artifacts[name] || !pins[name]) pins[name] = await docs.save(prefix + name, text, pins[name]);
+  const formPin = await docs.save(`review-requests/${requestId}/forms/${formId}.json`, JSON.stringify(form));
   const request = { kind: "review-request", schema_version: 1, request_id: requestId, revision_id: randomUUID(), workspace: binding.workspace,
     bead_id: binding.bead, thread: `threads/${binding.bead}`, title: result.title, purpose: "Workspace methodology checkpoint; inspect artifact evidence for phase state",
     question: result.question, status: "published", change_kind: "proposal", ...(prior ? { previous_request: prior.awaiting.requestId } : {}),
@@ -218,7 +218,7 @@ async function work() {
       { kind: "form", id: "decision", label: "Workflow content decision", bead_id: binding.bead, form_id: formId, dsl: formPin } as any]) };
   p.parseReviewRequest(JSON.stringify(request));
   await step("request-publication");
-  const publication = publish(env.GITHUB_ULTIMATE_ROOT!, docs, request);
+  const publication = await publish(env.GITHUB_ULTIMATE_ROOT!, docs, request);
     const cp: State = { schemaVersion: 2, executionBackend: "spec-kit", ...(result.miniWorkflow ? { miniWorkflow: result.miniWorkflow } : {}), binding, artifacts, pins, members: sources.members, tasks: sources.tasks, manifest: state.manifest,
     sourceAuthority: state.sourceAuthority, setup: { ...state.setup, outcome: env.SETUP_OUTCOME },
     awaiting: { request: publication.pin, config: pins["config.md"], artifact: pins[result.reviewArtifact], form: formPin,
@@ -227,7 +227,7 @@ async function work() {
   await store.put(checkpointKey, cp, state.etag ? { etag: state.etag } : { create: true });
   await store.put(state.admission, { binding, outcome: "settled", request: publication.pin, run: env.GITHUB_RUN_ID });
   await store.put(`${key}/active-invocation.json`, { binding, admission: state.admission, outcome: "settled", run: env.GITHUB_RUN_ID });
-  docs.save(`${prefix}run-refs/${executionId}.md`, `# Workspace execution\n\nWorkflow: https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}\n\nSource vector: ${JSON.stringify(sources.members)}\n\nSetup: ${JSON.stringify(cp.setup)}\n\nCheckpoint: ${publication.link}\n\nAgent settlement is not methodology completion.\n`);
+  await docs.save(`${prefix}run-refs/${executionId}.md`, `# Workspace execution\n\nWorkflow: https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}\n\nSource vector: ${JSON.stringify(sources.members)}\n\nSetup: ${JSON.stringify(cp.setup)}\n\nCheckpoint: ${publication.link}\n\nAgent settlement is not methodology completion.\n`);
   appendFileSync(env.GITHUB_STEP_SUMMARY!, `Workspace ${binding.workspace}; thread ${binding.bead}; process ${binding.process}\n\nSource: ${JSON.stringify(sources.members)}\n\nSetup: success\n\n[Next review](${publication.link})\n`);
   output("checkpoint_url", publication.link); output("request_version", publication.pin.version); output("request_snapshot", publication.pin.snapshot);
 }

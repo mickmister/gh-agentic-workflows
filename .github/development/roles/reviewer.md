@@ -16,5 +16,11 @@ treat your read-only role alone as evidence that the candidate failed its checks
 
 Explicitly approve only if your review supports this candidate. Otherwise reject
 and record actionable findings. Missing evidence must be disclosed.
-Return {"candidate":"exact supplied commit","approval":"approve or reject",
-"summary":"actual review and limitations","findings":["concrete findings"]}.
+Return exactly one `<final-response>` tag pair containing this JSON, without
+Markdown fences inside. Prose outside the tags is allowed. In JSON strings,
+encode literal `<` as `\u003c`; do not XML-escape the JSON.
+
+<final-response>
+{"candidate":"exact supplied commit","approval":"approve or reject",
+"summary":"actual review and limitations","findings":["concrete findings"]}
+</final-response>

@@ -140,6 +140,10 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const approve = (mode.startsWith("standalone") || mode === "failed-tests" || mode === "retry" && (cycle > 1 || role !== "reviewer-1")) && !(mode === "standalone-three-rejected" && role === "reviewer-3") && !(mode.endsWith("reject-repair") && cycle === 2 && role === "reviewer-1");
       delta = { role: "assistant", content: JSON.stringify({ candidate, approval: approve ? "approve" : "reject", summary: `Independent ${role}`, findings: approve ? [] : ["Fixture requires another pass"] }) };
     }
+    if (finish === "stop") {
+      assert(text.includes("<final-response>"), "Production role prompt requires tagged JSON");
+      delta.content = `The fixture completed its work.\n<final-response>${delta.content}</final-response>\nSee retained command evidence.`;
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }])
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "test-model", ...chunk })}\n\n`);

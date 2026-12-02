@@ -11,9 +11,11 @@ import { authorDevelopmentReview, developmentReviewRequest } from "./development
 import { developmentStatus } from "./development-status.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
 import { updateRunIndex } from "./run-index.ts";
+import { executionTimeoutMs } from "./execution-policy.ts";
 
 async function main() {
   const env = process.env;
+  const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Trusted analysis operator required");
   const request = developmentRequest(JSON.parse(env.DEVELOPMENT_REQUEST!)), supplied = JSON.parse(env.NUGS_WORKSPACE_SEED!);
   const configuredSeed = developmentContext(request.schemaVersion === 2 && env.DEVELOPMENT_DEFAULT_CONTEXT === "true"
@@ -40,7 +42,9 @@ async function main() {
   const evidence = new ExecutionEvidence(binding, executionId, (suffix, value) => save(`analysis/evidence/${suffix}`, value));
   try {
     await status("running");
-    const docs = new Documents(home, binding.workspace); docs.ready(seed);
+    let publicationDiagnostic = 0;
+    const docs = new Documents(home, binding.workspace, { deadline: publicationDeadline,
+      diagnostic: value => save(`analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value) }); docs.ready(seed);
     const p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
     const initial = await read("result.json"), retained = await read("progress.json");
     const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 4,
@@ -65,12 +69,12 @@ async function main() {
       evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })), delivery }),
       status: state.status, currentStep: "analysis-complete", nextStep: "human-review", analysis: "complete", reviewRequestId: requestId };
     await save("analysis/publication-intent.json", { requestId, previous: initial?.review?.pin, name, draftHash: digest(draft), resultContract });
-    const pin = docs.save(name, `${draft.body}\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`, initial?.report);
+    const pin = await docs.save(name, `${draft.body}\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`, initial?.report);
     const review = developmentReviewRequest(state, draft, pin, successor);
     if (priorRequest && !successor) { Object.assign(review, { created_at: priorRequest.created_at }); }
     p.parseReviewRequest(JSON.stringify(review));
     await save("analysis/request-intent.json", { review, previous: priorRequest && !successor ? initial.review.pin : undefined });
-    const publication = publish(env.GITHUB_ULTIMATE_ROOT!, docs, review, priorRequest && !successor ? initial.review.pin : undefined);
+    const publication = await publish(env.GITHUB_ULTIMATE_ROOT!, docs, review, priorRequest && !successor ? initial.review.pin : undefined);
     await save("analysis/result.json", { report: pin, review: publication, resultContract });
     await status("complete");
     await project({ ...state, currentStep: "analysis-complete", nextStep: "human-review" }, { delivery: delivery.status, analysis: "complete", reviewUrl: publication.link }, true);

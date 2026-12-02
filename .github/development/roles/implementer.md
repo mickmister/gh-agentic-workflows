@@ -6,8 +6,14 @@ when revising. Use available file and command tools to implement and check the
 change. Do not commit: the host freezes exactly your returned paths afterward.
 Do not change or claim another role's approval. Report actual evidence and limits.
 
-Return {"summary":"what changed and what was checked","paths":["each changed file"],
-"environment":{"summary":"setup used and exercised","declarationPaths":["changed source setup files"],"limitations":[],"maintenance":{"disposition":"git|unchanged|temporary","reason":"why"}}}.
+Return exactly one `<final-response>` tag pair containing the following JSON, with
+no Markdown fences inside. Prose outside the tags is allowed. In JSON strings,
+encode literal `<` as `\u003c`; do not XML-escape the JSON.
+
+<final-response>
+{"summary":"what changed and what was checked","paths":["each changed file"],
+"environment":{"summary":"setup used and exercised","declarationPaths":["changed source setup files"],"limitations":[],"maintenance":{"disposition":"git|unchanged|temporary","reason":"why"}}}
+</final-response>
 Include every intended changed file. Leave no unrelated generated or temporary
 untracked files; use the private HOME for disposable files.
 

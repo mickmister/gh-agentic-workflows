@@ -4,12 +4,15 @@ import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { assert, type Pin } from "./core.ts";
 import { boundedText, limits } from "./bounds.ts";
+import { publicationCommand, publicationScope, publicationBackoff, PublicationCommandError, privateCommandDiagnostic, type PublicationOptions } from "./publication-command.ts";
 export class Documents {
   root: string;
   workspace: string;
-  constructor(root: string, workspace: string) {
+  readonly options: PublicationOptions;
+  constructor(root: string, workspace: string, options: PublicationOptions = {}) {
     this.root = root;
     this.workspace = workspace;
+    this.options = options;
   }
   call(args: string[], input?: string): any {
     return JSON.parse(
@@ -67,38 +70,42 @@ export class Documents {
     );
     return doc.text as string;
   }
-  save(resource: string, text: string, previous?: Pin): Pin {
+  async save(resource: string, text: string, previous?: Pick<Pin, "resource" | "version">): Promise<Pin> {
     boundedText(text, limits.document, "publication document");
-    const receipt = this.call(
-      [
-        "documents",
-        "upsert",
-        "--workspace",
-        this.workspace,
-        "--name",
-        resource,
-        "--file",
-        "-",
-        ...(previous ? ["--expected", previous.version] : []),
-      ],
-      text,
-    ).receipt;
-    assert(
-      receipt?.version && receipt.commit,
-      "Missing native publication receipt",
-    );
-    const pin: Pin = {
-      resource,
-      version_kind: "git-blob",
-      version: receipt.version,
-      snapshot: receipt.commit,
-    };
-    const doc = this.read(resource, pin.snapshot);
-    assert(
-      doc.version === pin.version && doc.text === text,
-      "Native publication readback mismatch",
-    );
-    return pin;
+    assert(!previous || previous.resource === resource, "Publication expected pin resource mismatch");
+    return publicationScope(this.options, async (signal, deadline) => {
+      const call = (args: string[], input?: string) => publicationCommand("nugs", [...args, "--remote", process.env.NUGS_STORAGE_URL!], this.root, signal, deadline, input);
+      const read = async (snapshot?: string) => {
+        try {
+          const doc = (await call(["documents", "read", "--workspace", this.workspace, "--name", resource, ...(snapshot ? ["--snapshot", snapshot] : [])])).document;
+          assert(typeof doc?.text === "string" && doc.version && doc.commit, "Document read failed"); return doc;
+        } catch (error) { if (error instanceof PublicationCommandError && error.operationCode === "not_found" && !snapshot) return undefined; throw error; }
+      };
+      const pin = (doc: any): Pin => ({ resource, version_kind: "git-blob", version: doc.version, snapshot: doc.commit });
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        signal.throwIfAborted();
+        try {
+          const receipt = (await call(["documents", "upsert", "--workspace", this.workspace, "--name", resource, "--file", "-",
+            ...(previous ? ["--expected", previous.version] : [])], text)).receipt;
+          assert(receipt?.version && receipt.commit, "Missing native publication receipt");
+          const doc = await read(receipt.commit);
+          assert(doc.version === receipt.version && doc.text === text, "Native publication readback mismatch");
+          return pin(doc);
+        } catch (error) {
+          try { await this.options.diagnostic?.({ resource, attempt, failure: privateCommandDiagnostic(error) }); }
+          catch { throw error; } // No further effects after evidence failure; preserve the primary error.
+          signal.throwIfAborted();
+          // Even unknown failures can be lost acknowledgements. Read first;
+          // unavailable observation never authorizes another mutation.
+          const observed = await read();
+          if (observed?.text === text) return pin(observed);
+          assert((observed?.version ?? "") === (previous?.version ?? ""), "Publication conflict; retained remote content differs");
+          if (!(error instanceof PublicationCommandError && error.transient) || attempt === 3) throw error;
+          await publicationBackoff(attempt, signal);
+        }
+      }
+      throw new Error("Publication retry budget exhausted");
+    });
   }
 }
 export async function protocol(root: string) {
@@ -109,15 +116,15 @@ export async function protocol(root: string) {
     ...(await load("protocol.ts")),
   };
 }
-export function publish(root: string, docs: Documents, request: any, previous?: Pin) {
+export async function publish(root: string, docs: Documents, request: any, previous?: Pin) {
   const file = join(docs.root, "request-to-publish.json");
   writeFileSync(file, JSON.stringify(request));
   const transport = fileURLToPath(
     new URL("nugs-transport.ts", import.meta.url),
   );
   chmodSync(transport, 0o700);
-  const result = JSON.parse(
-    execFileSync(
+  const result = await publicationScope(docs.options, async (signal, deadline) => {
+    try { return await publicationCommand(
       process.execPath,
       [
         "--experimental-strip-types",
@@ -135,15 +142,10 @@ export function publish(root: string, docs: Documents, request: any, previous?: 
         process.env.REVIEW_APP_URL!,
         ...(previous ? ["--expected", previous.version] : []),
       ],
-      {
-        encoding: "utf8",
-        stdio: ["pipe", "pipe", "pipe"],
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 180000,
-        env: { ...process.env, NUGS_BIN: transport },
-      },
-    ),
-  );
+      docs.root, signal, deadline, undefined, { NUGS_BIN: transport, PUBLICATION_OWNED_GROUP: "true" },
+      async stderr => { await docs.options.diagnostic?.({ operation: "review-transport", stderr }); });
+    } catch (error) { await docs.options.diagnostic?.({ operation: "review-publish", failure: privateCommandDiagnostic(error) }); throw error; }
+  });
   assert(result.receipt?.version && result.link, "Review CLI did not publish");
   const pin: Pin = {
     resource: result.receipt.name,

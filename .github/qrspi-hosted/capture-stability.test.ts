@@ -95,7 +95,7 @@ test("validated worker rejection survives stdout failure without becoming an acc
     const result = { candidate: base, approval: "reject", summary: "Concrete defect", findings: ["Fix boundary"] };
     await writeFile(join(launch.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-session" },
-      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify(result) }] } },
+      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },
     ].map(v => JSON.stringify(v)).join("\n") + "\n");
     await writeFile(join(launch.dir, "pi-events.log"), JSON.stringify({ type: "agent_end", messages: ["x".repeat(3_100_000)] }) + "\n");
     await assert.rejects(dev.complete("reviewer-1"), /oversized rows/);
@@ -108,7 +108,7 @@ test("validated worker rejection survives stdout failure without becoming an acc
     const invalid = await dev.allocate("reviewer-2");
     await writeFile(join(invalid.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-invalid" },
-      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify({ ...result, candidate: "f".repeat(40) }) }] } },
+      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify({ ...result, candidate: "f".repeat(40) })}</final-response>` }] } },
     ].map(v => JSON.stringify(v)).join("\n") + "\n");
     await assert.rejects(dev.complete("reviewer-2"));
     assert.equal(saved.has("cycles/1/results/reviewer-2.json"), false, "Wrong-candidate answers are not retained as validated results");
@@ -160,7 +160,7 @@ test("late session-span failure cannot retain an eligible approval or be masked 
       const result = { candidate: base, approval: "approve", summary: "Candidate reviewed", findings: [] };
       await writeFile(join(launch.dir, "sessions/session.jsonl"), [
         { type: "session", id: "native-" + role },
-        { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify(result) }] } },
+        { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },
       ].map(v => JSON.stringify(v)).join("\n") + "\n");
       const agent = (dev as any).agents.get(role);
       if (role === "reviewer-1") {
@@ -208,7 +208,7 @@ for (const timing of ["before-complete", "concurrent"] as const) test(`shared st
     const result = { candidate: base, approval: "approve", summary: "Reviewed candidate", findings: [] };
     await writeFile(join(launch.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-shared" },
-      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: JSON.stringify(result) }] } },
+      { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },
     ].map(v => JSON.stringify(v)).join("\n") + "\n");
     await writeFile(join(launch.dir, "pi-events.log"), JSON.stringify({ type: "agent_end" }) + "\n");
     rejectUpload = true;

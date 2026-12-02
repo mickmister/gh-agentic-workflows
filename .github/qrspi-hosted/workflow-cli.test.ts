@@ -166,7 +166,9 @@ test('foreground CLI interruption settles owned quiet checks and persists eviden
       // settled (cannot execute), not evidence of a running owned descendant.
       const settled=async()=>{
         try { return /\) Z /.test(await readFile('/proc/'+pid+'/stat','utf8')); }
-        catch(e:any) { if(e.code==='ENOENT') return true; throw e; }
+         // procfs can report ESRCH if the process exits during the read, as
+         // well as ENOENT when its directory has already disappeared.
+         catch(e:any) { if(e.code==='ENOENT'||e.code==='ESRCH') return true; throw e; }
       };
       for(let i=0;i<100 && !await settled();i++) await new Promise(ok=>setTimeout(ok,20));
       assert(await settled(),'owned check must be absent or exited');

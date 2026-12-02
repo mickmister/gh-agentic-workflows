@@ -42,7 +42,8 @@ test("local pinned Spec Kit/Pi reviews use YAML-selected models, overlap, preser
         delta = tool("verification", "run", { commands: [[process.execPath, "--test", mode === "failed-checks" ? "fail.test.cjs" : "pass.test.cjs"]] });
       } else {
         if (role === "tester" && mode !== "no-checks") assert(text.includes('exitCode'), "Tester sees real command observations");
-        delta = { role: "assistant", content: JSON.stringify({ candidate, approval: "approve", summary: `Independent ${role} fixture review`, findings: [] }) };
+        assert(text.includes("<final-response>"));
+        delta = { role: "assistant", content: `<final-response>${JSON.stringify({ candidate, approval: "approve", summary: `Independent ${role} fixture review`, findings: [] })}</final-response>` };
       }
       res.writeHead(200, { "content-type": "text/event-stream" });
       for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }])

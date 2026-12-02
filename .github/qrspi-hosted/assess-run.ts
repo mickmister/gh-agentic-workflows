@@ -89,7 +89,7 @@ export async function main(env = process.env) {
     const run = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT ?? "1"}`;
     await store.put(`processes/${digest(binding)}/assessments/${run}.json`, { binding, run, engineSha: env.GITHUB_SHA, ...result }, { create: true });
     const markdown = assessmentMarkdown(result, `https://github.com/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}`, env.CHECKPOINT_URL);
-    const saved = docs.save(`threads/${binding.bead}/processes/${binding.process}/assessments/${run}.md`, markdown);
+    const saved = await docs.save(`threads/${binding.bead}/processes/${binding.process}/assessments/${run}.md`, markdown);
     const url = `${env.REVIEW_APP_URL}#/documents/${encodeURIComponent(saved.version + ":documents/" + saved.resource)}?repository=${encodeURIComponent(env.REVIEW_REPOSITORY!)}&workspace=${encodeURIComponent(binding.workspace)}`;
     appendFileSync(env.GITHUB_STEP_SUMMARY!, markdown + `\n[Verified assessment](${url})\n`);
     appendFileSync(env.GITHUB_OUTPUT!, `assessment_url=${url}\n`);

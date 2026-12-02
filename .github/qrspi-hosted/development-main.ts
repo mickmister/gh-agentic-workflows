@@ -22,9 +22,11 @@ import type { DevelopmentDelivery } from "./development-delivery.ts";
 import { authorDevelopmentReview, developmentReviewRequest } from "./development-review.ts";
 import { developmentStatus } from "./development-status.ts";
 import { indexDevelopment, updateRunIndex } from "./run-index.ts";
+import { executionTimeoutMs } from "./execution-policy.ts";
 
 async function main() {
   const env = process.env;
+  const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Development execution requires a trusted operator");
   const request = developmentRequest(JSON.parse(env.DEVELOPMENT_REQUEST!));
   const suppliedContext = JSON.parse(env.NUGS_WORKSPACE_SEED!);
@@ -61,7 +63,9 @@ async function main() {
   const evidence = new ExecutionEvidence(binding, executionId, (suffix, value) => save(`evidence/${suffix}`, value));
   await finalizeDevelopmentInvocation(async () => {
     const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
-    const docs = new Documents(docsRoot, binding.workspace), github = new GitHub(); docs.ready(seed);
+    let publicationDiagnostic = 0;
+    const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
+      diagnostic: value => save(`publication/diagnostics/${++publicationDiagnostic}.json`, value) }), github = new GitHub(); docs.ready(seed);
     const p = await protocol(protocolRoot);
     const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
     if (request.schemaVersion === 1) {
@@ -106,10 +110,10 @@ async function main() {
       testsPassed: state.history.at(-1)?.testsPassed === true, environmentCache: cacheReceipt, delivery, analysis: "pending", reviewRequestId: requestId,
       evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })) };
     await save("review-author/publication-intent.json", { requestId, name, draftHash: digest(draft), resultContract });
-    const pin = docs.save(name, `${draft.body}\n\n## Analysis status\n\nDeeper native/OTLP analysis and the semantic exit interview are pending.\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`);
+    const pin = await docs.save(name, `${draft.body}\n\n## Analysis status\n\nDeeper native/OTLP analysis and the semantic exit interview are pending.\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`);
     const review = p.parseReviewRequest(JSON.stringify(developmentReviewRequest(state, draft, pin)));
     await save("review-author/request-intent.json", review);
-    const publication = publish(protocolRoot, docs, review);
+    const publication = await publish(protocolRoot, docs, review);
     reviewUrl = publication.link;
     await save("result.json", { ...state, delivery, report: pin, reportUrl: publication.link, review: publication, requestId, resultContract });
     state.currentStep = delivery.status === "delivered" ? "delivered-review-ready" : "blocked-review-ready";
