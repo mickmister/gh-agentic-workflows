@@ -62,6 +62,26 @@ with an explicit warning and `compatibility-default-unverified` provenance. Each
 Pi launch retains its selected definition and provenance in `model-policy.json`.
 This policy does not establish provider limits or increase them by guesswork.
 
+## Pre-review Git retention
+
+Set `publishCandidate: true` for new workspace-bound source assignments, including
+schema-v2 auto delivery. Freeze commits the candidate, stores a candidate-bound
+publication intent, pushes its run-owned branch without force, and verifies the
+exact remote SHA before reviewers can be allocated. The configured repository URL
+is authoritative; a worker-changed `origin` cannot redirect the push. The owning
+cancellation signal reaches authentication and Git publication. Intent persistence,
+push, readback or receipt failure stops freeze and review; the same failed freeze
+cannot publish again. Inspect the retained intent and remote branch read-only.
+
+Verified Git retention replaces the mandatory S3 source bundle on this explicit
+path. Existing requests that omit or disable publication retain the historical
+bundle path. `candidate-publication-intent.json` and `candidate-publication.json`
+under the candidate cycle retain branch identity and readback proof and are
+available to review authors. This is source retention, not candidate acceptance
+or destination delivery. Rejected, exhausted or uncertain candidates remain in
+Git; automatic task-branch deletion is not implemented here. Raw execution/native
+evidence remains private S3. Historical admitted requests must not be replayed.
+
 ## Contract
 
 `development-process.yml` supports `workflow_dispatch` and `workflow_call`.

@@ -128,7 +128,7 @@ export class Development {
       this.pendingIntegration = false;
       await this.save(`integration/${integration.round}/handoff.json`, structuredClone(integration));
     }
-    this.state.candidate = undefined;
+    this.state.candidate = undefined; this.candidateTask = undefined;
     await this.progress("implement", "freeze-candidate");
     return { cycle: this.state.cycle };
   }
@@ -143,7 +143,7 @@ export class Development {
   async allocate(role: DevelopmentRole, model?: string) {
     this.signal.throwIfAborted();
     assert(["implementer", ...developmentEvaluators(this.request)].includes(role) && !this.agents.has(role) && this.state.status === "running", "Role already allocated or unavailable");
-    assert((this.reviewBase ? role !== "implementer" && this.candidateTask : this.implementation) && (role === "implementer" ? !this.state.candidate : this.state.candidate), "Role order/candidate mismatch");
+    assert((this.reviewBase ? role !== "implementer" && this.candidateTask : this.implementation) && (role === "implementer" ? !this.state.candidate : this.state.candidate && this.candidateTask), "Role order/candidate mismatch");
     const task = role === "implementer" ? this.implementation! : await this.sources.create(`c${this.state.cycle}-${role}`, this.request.member, this.state.candidate);
     const dir = join(this.home, "agents", `c${this.state.cycle}-${role}`);
     await mkdir(join(dir, "sessions"), { recursive: true, mode: 0o700 });
@@ -321,20 +321,28 @@ export class Development {
     const member = this.sources.members.find(member => member.path === agent.task.member)!;
     await this.save(`cycles/${this.state.cycle}/changes.json`, sourceChanges(cwd, member.repository, this.request.baseCommit, candidate));
     const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
-    this.state.candidate = candidate; this.candidateTask = agent.task;
-    if (candidate !== this.request.baseCommit) {
+    this.state.candidate = candidate; // A failed freeze must not replay publication.
+    const publish = this.request.publishCandidate === true;
+    if (publish) {
+      const intent = { binding: this.state.binding, executionId: this.executionId, candidate, base: this.request.baseCommit,
+        repository: member.repository, branch: agent.task.branch, task: agent.task.id };
+      await this.save(`cycles/${this.state.cycle}/candidate-publication-intent.json`, intent);
+      this.signal.throwIfAborted();
+      await this.sources.call({ operation: "publish", task: agent.task.id, expectedCommit: candidate }, this.signal);
+      await this.save(`cycles/${this.state.cycle}/candidate-publication.json`, { ...intent, verified: true });
+      this.signal.throwIfAborted();
+    } else if (candidate !== this.request.baseCommit) {
       const bundle = join(agent.dir, "candidate.bundle");
       localGit(cwd, ["bundle", "create", bundle, agent.task.branch, `^${this.request.baseCommit}`]);
       assert((await stat(bundle)).size <= 8_000_000, "Candidate bundle exceeds bound");
       await this.save(`cycles/${this.state.cycle}/candidate-bundle.json`, { base: this.request.baseCommit, candidate, bundleBase64: (await readFile(bundle)).toString("base64") });
     }
-    const publish = this.request.schemaVersion === 1 && this.request.publishCandidate;
-    if (publish) await this.sources.call({ operation: "publish", task: agent.task.id, expectedCommit: candidate });
     await this.save(`cycles/${this.state.cycle}/candidate.json`, { candidate, base: this.request.baseCommit, branch: publish ? agent.task.branch : null, summary: agent.result.summary });
     await this.save(`cycles/${this.state.cycle}/environment.json`, { candidate, selectedMember: agent.task.member,
       sources: environmentSources(this.sources, { ...agent.task, base: candidate }),
       report: agent.result.environment, gitEnvironment, commandIds: agent.commands.map(command => command.result.commandId),
       qualification: "implementation-observations-only", cleanRunnerValidated: false, cachePublished: false });
+    this.candidateTask = agent.task;
     await this.progress("evaluate", "collect-evaluations");
     return { candidate };
   }

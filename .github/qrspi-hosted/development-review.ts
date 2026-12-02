@@ -16,10 +16,11 @@ import { nativeSummary } from "./analyze-native.ts";
 /** Compact source/check/environment evidence, not duplicated raw session archives. */
 export async function initialReviewEvidence(read: (name: string) => Promise<any>, cycle: number) {
   assert(Number.isSafeInteger(cycle) && cycle >= 1 && cycle <= 12, "Invalid review cycle");
-  const [source, verification, environment, outcomes, finalization, invocation] = await Promise.all([
+  const [source, verification, environment, outcomes, finalization, invocation, retentionIntent, retention] = await Promise.all([
     read("source-vector.json"), read(`cycles/${cycle}/verification.json`), read(`cycles/${cycle}/environment.json`),
     read(`cycles/${cycle}/verification-outcomes.json`), read("finalization-failure.json"),
     read("invocation-finalization-failure.json"),
+    read(`cycles/${cycle}/candidate-publication-intent.json`), read(`cycles/${cycle}/candidate-publication.json`),
   ]);
   return Object.fromEntries([
     ["source-vector.json", source && { members: source.members }],
@@ -29,6 +30,8 @@ export async function initialReviewEvidence(read: (name: string) => Promise<any>
       results: outcomes.results?.map(({ commandId, exitCode, outcome }: any) => ({ commandId, exitCode, outcome })) }],
     ["finalization-failure.json", finalization],
     ["invocation-finalization-failure.json", invocation],
+    [`cycles/${cycle}/candidate-publication-intent.json`, retentionIntent],
+    [`cycles/${cycle}/candidate-publication.json`, retention],
   ].filter(([, value]) => value !== undefined));
 }
 
@@ -55,7 +58,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     }
     assert(area === "evidence" && operation === "read", "Review author has only assignment and read-only evidence capabilities");
     const name = args.name, offset = args.offset ?? 0;
-    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result|(?:invocation-)?finalization-failure)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:environment|verification-outcomes|pre-publication)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:effects\/[a-f0-9]{40}\/r[0-2]\/)?(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
+    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result|(?:invocation-)?finalization-failure)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:environment|verification-outcomes|pre-publication|candidate-publication(?:-intent)?)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:effects\/[a-f0-9]{40}\/r[0-2]\/)?(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
       deep && typeof name === "string" && /^(?:evidence\/(?:chunks\/\d{6}|spans\/[a-f0-9]{16})|review-author\/(?:native|draft)|errors\/[1-9]\d*-[1-9]\d*|engine)\.json$/.test(name), "Evidence reference outside assigned development execution");
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     let value = await read(name);

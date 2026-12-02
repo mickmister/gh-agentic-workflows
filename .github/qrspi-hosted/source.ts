@@ -147,7 +147,7 @@ export class Sources {
       localGit(directory, ["worktree", "add", "--quiet", "-b", task.branch, this.directory(task), task.commit ?? task.base]);
     }
   }
-  async call(args: any) {
+  async call(args: any, signal?: AbortSignal) {
     if (args.operation === "members") return this.members;
     if (args.operation === "tasks") return this.tasks;
     if (args.operation === "create") return this.create(args.id, args.member, args.base);
@@ -174,8 +174,9 @@ export class Sources {
         !localGit(directory, ["status", "--porcelain"]), "Publish requires an exact clean verified candidate");
       const commit = localGit(directory, ["rev-parse", "HEAD"]);
       localGit(directory, ["merge-base", "--is-ancestor", task.base, commit]);
-      await this.github.git(directory, ["push", "origin", `HEAD:refs/heads/${task.branch}`], member.repository, true);
-      const remote = await this.github.git(directory, ["ls-remote", "origin", `refs/heads/${task.branch}`], member.repository);
+      const remoteUrl = `https://github.com/${member.repository}.git`;
+      await this.github.git(directory, ["push", remoteUrl, `${commit}:refs/heads/${task.branch}`], member.repository, true, signal);
+      const remote = await this.github.git(directory, ["ls-remote", remoteUrl, `refs/heads/${task.branch}`], member.repository, false, signal);
       assert(remote.split(/\s/)[0] === commit, "Candidate publication readback mismatch");
       task.commit = commit; return { task, published: true };
     }
