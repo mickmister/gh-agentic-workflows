@@ -1,0 +1,66 @@
+schema_version: '1.0'
+workflow:
+  id: sdd-review-continue
+  name: Reconcile submitted human feedback and propose a plan
+  version: 0.1.0
+x-host:
+  module: .github/agent-workflows/sdd/host.ts
+  capabilities: [pi-text]
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [operation, checkpoint, response]
+    properties:
+      operation: {const: continue}
+      checkpoint: {type: string, pattern: '^[a-f0-9]{64}$'}
+      response: {type: object}
+inputs:
+  context: {type: string, default: ''}
+  instructions: {type: string, default: ''}
+  specify_instructions: {type: string, default: ''}
+  clarify_instructions: {type: string, default: ''}
+  plan_instructions: {type: string, default: ''}
+steps:
+  - id: reconcile
+    type: prompt
+    integration: pi
+    capture: true
+    capture_max_bytes: 16384
+    timeout: 900
+    prompt: |-
+      reconcile
+      {{ inputs.instructions }}
+      Core clarification instructions:
+      {{ inputs.clarify_instructions }}
+      Exact specification and complete validated feedback:
+      {{ inputs.context }}
+      Apply the hosted adaptation. Return the reconcile JSON contract.
+  - id: retain-reconciliation
+    type: shell
+    strict: true
+    timeout: 240
+    output_format: json
+    run: node --experimental-strip-types "$SDD_STEP" reconcile
+  - id: plan-if-clear
+    type: if
+    condition: '{{ steps.retain-reconciliation.output.data.readyForPlan }}'
+    then:
+      - id: plan
+        type: prompt
+        integration: pi
+        capture: true
+        capture_max_bytes: 16384
+        timeout: 900
+        prompt: |-
+          plan
+          {{ inputs.instructions }}
+          Core planning instructions:
+          {{ inputs.plan_instructions }}
+          {{ inputs.context }}
+          Use the authoritative reconciled specification appended by the adapter. Return the plan JSON contract.
+      - id: retain-plan
+        type: shell
+        strict: true
+        timeout: 240
+        output_format: json
+        run: node --experimental-strip-types "$SDD_STEP" plan

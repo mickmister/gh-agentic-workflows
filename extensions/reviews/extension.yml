@@ -1,0 +1,22 @@
+schema_version: '1.0'
+extension:
+  id: reviews
+  name: Hosted Review Requests
+  version: 0.1.0
+  description: Exact-artifact human clarification and review for spec-driven workflows
+  author: mickmister
+  repository: https://github.com/mickmister/gh-agentic-workflows
+  license: MIT
+requires:
+  speckit_version: '>=1.4.3'
+provides:
+  commands:
+    - name: speckit.reviews.request
+      file: commands/request.md
+      description: Publish a specification and hosted clarification checkpoint
+    - name: speckit.reviews.inspect
+      file: commands/inspect.md
+      description: Inspect a pinned human checkpoint and submitted feedback
+    - name: speckit.reviews.reconcile
+      file: commands/reconcile.md
+      description: Continue from validated human feedback without replaying specification

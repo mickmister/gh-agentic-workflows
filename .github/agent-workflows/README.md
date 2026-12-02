@@ -1,5 +1,13 @@
 # Local agent workflows
 
+## Hosted SDD human checkpoints
+
+`sdd-start.yml` and `sdd-continue.yml` run through the shared
+`workflow-process.yml` Actions entry. The first-party `extensions/reviews`
+extension supplies request, inspect and reconcile commands. See
+[hosted SDD reviews](../../docs/sdd-hosted-reviews.md) for inputs, feedback
+validation, retention and current qualification limits.
+
 ## Pinned bundle review
 
 `bundle-review.yml` runs three independent document reviewers. Its authored role

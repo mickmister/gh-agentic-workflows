@@ -70,6 +70,9 @@ by the workflow binding. The graph's six-hour job deadline includes finalization
 
 ## Review publication without a publisher script
 
+The first-party reviews extension and native SDD human-checkpoint graphs use
+this same Actions entry and publisher. See [hosted SDD reviews](sdd-hosted-reviews.md).
+
 `review-publication-cli.ts TRUSTED_CONFIG.json < PACKET.json` and the MCP tool
 `publish_review_request` compose the existing production Documents/review publisher.
 The trusted configuration has `root`, `protocolRoot`, `workspace`, and `seed`.
