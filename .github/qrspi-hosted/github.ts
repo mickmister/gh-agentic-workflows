@@ -80,6 +80,9 @@ export class GitHub {
       });
       child.once("error", fail);
       child.once("close", (code, termination) => {
+        // A direct Git exit can close every pipe while a TERM-resistant helper
+        // with redirected stdio still owns the group. Do not abandon escalation.
+        if (failed) kill("SIGKILL");
         clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener("abort", abort);
         if (failed) reject(failure);
         else if (code !== 0) reject(Object.assign(new Error("Git transport failed"), { status: code, signal: termination }));

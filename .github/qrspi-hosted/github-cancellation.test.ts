@@ -27,7 +27,7 @@ test("production Git authentication propagates owning cancellation through insta
   }
 });
 
-test("production Git cancellation terminates an actual in-flight push and its receive hook without replay", { timeout: 30000 }, async t => {
+test("production Git cancellation terminates an actual push and TERM-resistant redirected descendant without replay", { timeout: 30000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), "github-cancel-")); t.after(() => rm(root, { recursive: true, force: true }));
   const repo = join(root, "repo"), remote = join(root, "remote.git"); await mkdir(repo); await mkdir(remote);
   localGit(repo, ["init", "--quiet", "-b", "main"]); localGit(remote, ["init", "--bare", "--quiet"]);
@@ -35,17 +35,27 @@ test("production Git cancellation terminates an actual in-flight push and its re
   localGit(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "candidate"]);
   const cancellation = new AbortController(), reason = Error("Cancel pending receive hook");
   let hooks = 0, closed = false;
-  const server = createServer((_req, res) => {
-    hooks++; res.once("close", () => { closed = true; }); cancellation.abort(reason);
+  let helperPid: number | undefined;
+  let connectionClosed!: () => void;
+  const closure = new Promise<void>(ok => { connectionClosed = ok; });
+  const server = createServer((req, res) => {
+    helperPid = Number(req.headers["x-test-pid"]); assert(Number.isSafeInteger(helperPid) && helperPid > 1);
+    hooks++; res.once("close", () => { closed = true; connectionClosed(); }); cancellation.abort(reason);
   });
   await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
-  t.after(async () => { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); });
-  await writeFile(join(remote, "hooks/pre-receive"), `#!${process.execPath}\nrequire('node:http').get('http://127.0.0.1:${(server.address() as any).port}/pending');\n`, { mode: 0o700 });
+  t.after(async () => { if (helperPid) try { process.kill(helperPid, "SIGKILL"); } catch {} server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); });
+  const descendant = `process.on('SIGTERM',()=>{});require('node:http').get('http://127.0.0.1:${(server.address() as any).port}/pending',{headers:{'x-test-pid':String(process.pid)}});setInterval(()=>{},1000);`;
+  await writeFile(join(remote, "hooks/pre-receive"), `#!${process.execPath}\nrequire('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)}],{stdio:'ignore'});setInterval(()=>{},1000);\n`, { mode: 0o700 });
   const github = new GitHub(); let tokens = 0; github.token = async () => { tokens++; return "fixture-token"; };
   assert.equal(await github.git(repo, ["rev-parse", "HEAD"], "owner/repo"), localGit(repo, ["rev-parse", "HEAD"]));
   const started = Date.now();
   await assert.rejects(github.git(repo, ["push", remote, "HEAD:refs/heads/main"], "owner/repo", true, cancellation.signal), error => error === reason);
+  // Server observation of TCP closure is asynchronous relative to child close;
+  // wait for that actual event, not a synchronous boolean or an arbitrary sleep.
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  try { await Promise.race([closure, new Promise<never>((_ok, fail) => { watchdog = setTimeout(() => fail(Error("Owned descendant survived Git settlement")), 5000); })]); }
+  finally { clearTimeout(watchdog); }
   assert(Date.now() - started < 10000, "Owning abort must not wait for the180s transport ceiling");
-  assert.equal(hooks, 1); assert(closed, "The owned receive-hook connection closes before Git settles");
+  assert.equal(hooks, 1); assert(closed, "The TERM-resistant descendant connection must close after owning cancellation");
   assert.equal(tokens, 2); assert.equal(localGit(remote, ["ls-remote", remote, "refs/heads/main"]), "", "Interrupted publication is not retried");
 });
