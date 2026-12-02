@@ -7,6 +7,7 @@ import { PrivateStore, digest } from "./storage.ts";
 import { Documents, protocol } from "./documents.ts";
 import { assert, type Pin } from "./core.ts";
 import { classify } from "./diagnostics.ts";
+import { privateCommandDiagnostic } from "./publication-command.ts";
 
 type Inputs = {
   outcome: string;
@@ -64,7 +65,9 @@ export function assessmentMarkdown(result: Awaited<ReturnType<typeof assessRun>>
 export async function main(env = process.env) {
   const inspectEnv = { ...env, TARGET_RUN_ID: env.GITHUB_RUN_ID, TARGET_RUN_ATTEMPT: env.GITHUB_RUN_ATTEMPT ?? "1" };
   const { binding } = target(inspectEnv), store = new PrivateStore(env);
-  const docs = new Documents(env.QRSPI_HOME!, binding.workspace), p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
+  let publicationDiagnostic = 0;
+  const docs = new Documents(env.QRSPI_HOME!, binding.workspace, {
+    diagnostic: (value, signal) => store.put(`processes/${digest(binding)}/private/assessment-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT ?? "1"}/publication-${++publicationDiagnostic}.json`, value, { create: true }, signal) }), p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
   try {
     const result = await assessRun({
       outcome: env.PROCESS_OUTCOME ?? "failure",
@@ -94,6 +97,11 @@ export async function main(env = process.env) {
     appendFileSync(env.GITHUB_STEP_SUMMARY!, markdown + `\n[Verified assessment](${url})\n`);
     appendFileSync(env.GITHUB_OUTPUT!, `assessment_url=${url}\n`);
     console.log(JSON.stringify({ status: result.status, warnings: result.warnings, evidence: result.evidence, assessment: saved }));
+  } catch (error) {
+    try { await store.put(`processes/${digest(binding)}/private/assessment-error-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT ?? "1"}.json`,
+      { publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)); }
+    catch { /* Cleanup diagnostics do not replace the primary assessment failure. */ }
+    throw error;
   } finally { store.client.destroy(); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

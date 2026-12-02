@@ -12,6 +12,7 @@ import { developmentStatus } from "./development-status.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
 import { updateRunIndex } from "./run-index.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
+import { privateCommandDiagnostic } from "./publication-command.ts";
 
 async function main() {
   const env = process.env;
@@ -44,7 +45,7 @@ async function main() {
     await status("running");
     let publicationDiagnostic = 0;
     const docs = new Documents(home, binding.workspace, { deadline: publicationDeadline,
-      diagnostic: value => save(`analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value) }); docs.ready(seed);
+      diagnostic: (value, signal) => store.put(`${key}/analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }); docs.ready(seed);
     const p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
     const initial = await read("result.json"), retained = await read("progress.json");
     const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 4,
@@ -84,7 +85,8 @@ async function main() {
     const state = await read("progress.json"), initial = await read("result.json");
     await project(state ?? { currentStep: "analysis-failed", nextStep: "inspect-retained-evidence", cycle: 0 },
       { delivery: initial?.delivery?.status ?? "uncertain", analysis: "failed", reviewUrl: initial?.reportUrl }, true);
-    await save("analysis/error.json", { message: error instanceof Error ? error.message : "Analysis unavailable" });
+    try { await store.put(`${key}/analysis/error.json`, { message: error instanceof Error ? error.message : "Analysis unavailable", publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)); }
+    catch { /* Preserve the original failure when diagnostic storage is unavailable. */ }
     throw error;
   } finally { await evidence.close(); }
 }

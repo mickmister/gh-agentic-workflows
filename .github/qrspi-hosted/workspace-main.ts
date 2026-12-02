@@ -22,6 +22,8 @@ import { reviewDocuments } from "./workspace-publication.ts";
 import { announceLive } from "./live-session.ts";
 import { reconcileFailedResume } from "./resume-recovery.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
+import { executionTimeoutMs } from "./execution-policy.ts";
+import { privateCommandDiagnostic } from "./publication-command.ts";
 
 type State = Checkpoint & { schemaVersion: 2; executionBackend?: string; miniWorkflow?: string; members: Member[]; tasks: Task[]; manifest: { text: string; version: string; snapshot: string }; sourceAuthority: boolean };
 const env = process.env, home = env.QRSPI_HOME!;
@@ -48,7 +50,9 @@ const evidence = new ExecutionEvidence(binding, executionId, (suffix, value) => 
 let stage: Stage = "initialization";
 const step = async (value: Stage) => { stage = value; evidence.event("stage", {}, { stage: value }); await evidence.flush(); };
 const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
-const docs = new Documents(docsRoot, binding.workspace);
+let publicationDiagnostic = 0;
+const docs = new Documents(docsRoot, binding.workspace, { deadline: Date.now() + executionTimeoutMs(),
+  diagnostic: (value, signal) => store.put(`${key}/private/${executionId}/${env.WORKSPACE_COMMAND}/publication-${++publicationDiagnostic}.json`, value, { create: true }, signal) });
 const prefix = `threads/${binding.bead}/processes/${binding.process}/`;
 const record = (value: SessionRecord) => store.put(`${key}/sessions/${executionId}/${value.id}.json`, value);
 const archive = (id: string, value: unknown) => saveTerminalEvidence(store, `${key}/private/${executionId}-session-${id}.json`, value, "session");
@@ -239,7 +243,7 @@ try {
   else throw new Error("Unknown workspace command");
 } catch (error) {
   console.error(JSON.stringify(await reportFailure(stage, error, () => store.put(`${key}/private/error-${executionId}-${env.WORKSPACE_COMMAND}.json`,
-    { message: error instanceof Error ? error.message : "Workspace failure" }, { create: true }))));
+    { message: error instanceof Error ? error.message : "Workspace failure", publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)))));
   process.exitCode = 1;
 } finally {
   if (settleLive) await settleLive(process.exitCode ? "failed" : "completed");

@@ -53,6 +53,14 @@ go to private publication diagnostics. Actions gets a compact failure notice.
 Private diagnostics are retained for recovered transport failures too. They are
 not authored Documents or Actions workflow artifacts.
 
+Diagnostic callbacks share the owning signal/deadline and cannot hold publication
+open indefinitely. Their S3 preflight, upload and streamed readback receive that
+signal. Workspace and assessment callers also have execution-scoped private sinks.
+After cancellation, captured subprocess observations remain attached privately to
+the original reason for the caller's failure record. Final error archival has an
+explicit five-second cleanup budget; archival failure never replaces the primary
+error and does not grant authority to repeat a document or source write.
+
 Native-capabilities run `46797420215` delivered source before its initial nugs
 upsert exited 1. Its original underlying cause was not retained and is still
 unknown. Deferred analysis later published the review. The retries do not establish

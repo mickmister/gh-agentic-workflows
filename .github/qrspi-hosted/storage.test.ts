@@ -82,6 +82,30 @@ test("private S3 streaming read and publication reject oversized objects", async
   })() })) as any;
   await assert.rejects(store.read("large"), /Bound exceeded/);
 });
+
+test("publication diagnostic storage cancels real S3 requests and streamed read bodies", { timeout: 10000 }, async () => {
+  for (const stage of ["put", "read-body"] as const) {
+    const controller = new AbortController(), reason = new Error(`cancel ${stage}`), requests: string[] = [];
+    let closed!: () => void;
+    const connectionClosed = new Promise<void>(ok => { closed = ok; });
+    const server = createServer((req, res) => {
+      requests.push(req.method!);
+      if (stage === "put" && req.method === "GET") { res.writeHead(404, { "content-type": "application/xml" }).end("<Error><Code>NoSuchKey</Code></Error>"); return; }
+      res.once("close", closed);
+      if (stage === "read-body") { res.writeHead(200, { etag: "fixture", "content-type": "application/json" }); res.write('{"partial":'); }
+      setTimeout(() => controller.abort(reason), 25);
+    });
+    await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
+    const store = new PrivateStore({ S3_CACHE_BUCKET: "private", S3_CACHE_PREFIX: "fixture", S3_CACHE_PATH_STYLE: "true",
+      S3_CACHE_URL: `http://127.0.0.1:${(server.address() as any).port}`, S3_CACHE_ACCESS_KEY_ID: "fixture", S3_CACHE_SECRET_ACCESS_KEY: "fixture" });
+    try {
+      await assert.rejects(stage === "put" ? store.put("diagnostic", { fixture: true }, { create: true }, controller.signal)
+        : store.read("diagnostic", controller.signal), error => error === reason);
+      await connectionClosed;
+      assert.deepEqual(requests, stage === "put" ? ["GET", "PUT"] : ["GET"]);
+    } finally { store.client.destroy(); server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); }
+  }
+});
 test("S3 wire uses ordinary PUT with preflight conflicts and exact readback; no optional checksums", { timeout: 15_000 }, async () => {
   const rows = new Map<string, { body: string; etag: string }>();
   const requests: { method: string; path: string; headers: IncomingHttpHeaders; body: string }[] = [];

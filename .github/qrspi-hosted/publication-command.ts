@@ -2,9 +2,30 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { assert } from "./core.ts";
 
-export type PublicationOptions = { signal?: AbortSignal; deadline?: number; diagnostic?: (value: unknown) => Promise<unknown> };
+export type PublicationOptions = { signal?: AbortSignal; deadline?: number; diagnostic?: (value: unknown, signal: AbortSignal) => Promise<unknown> };
+const cancellationDiagnostics = new WeakMap<object, unknown>();
 export function privateCommandDiagnostic(error: unknown) {
+  if (error && typeof error === "object" && cancellationDiagnostics.has(error)) return cancellationDiagnostics.get(error);
   return error instanceof PublicationCommandError ? error.diagnostic : { category: "publication", message: "Publication validation failed" };
+}
+/** Observational callbacks cannot hold the owning operation open indefinitely.
+ * Production sinks also receive the signal to stop their actual S3 requests. */
+export async function publicationObservation<T>(signal: AbortSignal, observe: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    Promise.resolve().then(() => { signal.throwIfAborted(); return observe(); }).then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+export async function publicationDiagnostic(options: PublicationOptions, value: unknown, signal: AbortSignal) {
+  if (options.diagnostic) try { await publicationObservation(signal, () => options.diagnostic!(value, signal)); }
+  catch (error) {
+    if (signal.aborted && error && typeof error === "object" && !cancellationDiagnostics.has(error)) cancellationDiagnostics.set(error, value);
+    throw error;
+  }
 }
 function redact(text: string) {
   for (const [name, value] of Object.entries(process.env))
@@ -76,12 +97,19 @@ export function publicationCommand(bin: string, args: string[], cwd: string, sig
     child.once("exit", () => kill("SIGKILL"));
     child.once("close", (status, termination) => {
       kill("SIGKILL"); clearTimeout(killTimer); signal.removeEventListener("abort", stop);
-      if (signal.aborted) { reject(signal.reason); return; }
       const stdout = Buffer.concat(chunks.stdout).toString("utf8"), stderr = Buffer.concat(chunks.stderr).toString("utf8");
+      if (signal.aborted) {
+        const reason = signal.reason;
+        if (reason && typeof reason === "object") cancellationDiagnostics.set(reason, new PublicationCommandError(status, termination, stdout, stderr, launchCode).diagnostic);
+        reject(reason); return;
+      }
       if (status !== 0 || stopped || launchCode) { reject(new PublicationCommandError(status, termination, stdout, stderr, launchCode)); return; }
       try {
         const value = JSON.parse(stdout);
-        if (stderr && observeStderr) void observeStderr(redact(stderr)).then(() => resolve(value), reject);
+        if (stderr && observeStderr) void publicationObservation(signal, () => observeStderr(redact(stderr))).then(() => resolve(value), error => {
+          if (signal.aborted && error && typeof error === "object") cancellationDiagnostics.set(error, new PublicationCommandError(status, termination, stdout, stderr, launchCode).diagnostic);
+          reject(error);
+        });
         else resolve(value);
       }
       catch { reject(new PublicationCommandError(status, termination, stdout, stderr, "invalid-json")); }

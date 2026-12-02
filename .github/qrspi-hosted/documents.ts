@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { assert, type Pin } from "./core.ts";
 import { boundedText, limits } from "./bounds.ts";
-import { publicationCommand, publicationScope, publicationBackoff, PublicationCommandError, privateCommandDiagnostic, type PublicationOptions } from "./publication-command.ts";
+import { publicationCommand, publicationScope, publicationBackoff, publicationDiagnostic, PublicationCommandError, privateCommandDiagnostic, type PublicationOptions } from "./publication-command.ts";
 export class Documents {
   root: string;
   workspace: string;
@@ -92,8 +92,8 @@ export class Documents {
           assert(doc.version === receipt.version && doc.text === text, "Native publication readback mismatch");
           return pin(doc);
         } catch (error) {
-          try { await this.options.diagnostic?.({ resource, attempt, failure: privateCommandDiagnostic(error) }); }
-          catch { throw error; } // No further effects after evidence failure; preserve the primary error.
+          try { await publicationDiagnostic(this.options, { resource, attempt, failure: privateCommandDiagnostic(error) }, signal); }
+          catch { signal.throwIfAborted(); throw error; } // No further effects after evidence failure.
           signal.throwIfAborted();
           // Even unknown failures can be lost acknowledgements. Read first;
           // unavailable observation never authorizes another mutation.
@@ -143,8 +143,12 @@ export async function publish(root: string, docs: Documents, request: any, previ
         ...(previous ? ["--expected", previous.version] : []),
       ],
       docs.root, signal, deadline, undefined, { NUGS_BIN: transport, PUBLICATION_OWNED_GROUP: "true" },
-      async stderr => { await docs.options.diagnostic?.({ operation: "review-transport", stderr }); });
-    } catch (error) { await docs.options.diagnostic?.({ operation: "review-publish", failure: privateCommandDiagnostic(error) }); throw error; }
+      async stderr => { await publicationDiagnostic(docs.options, { operation: "review-transport", stderr }, signal); });
+    } catch (error) {
+      try { await publicationDiagnostic(docs.options, { operation: "review-publish", failure: privateCommandDiagnostic(error) }, signal); }
+      catch { signal.throwIfAborted(); }
+      throw error;
+    }
   });
   assert(result.receipt?.version && result.link, "Review CLI did not publish");
   const pin: Pin = {

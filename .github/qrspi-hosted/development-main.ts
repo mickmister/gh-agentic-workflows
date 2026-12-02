@@ -23,6 +23,7 @@ import { authorDevelopmentReview, developmentReviewRequest } from "./development
 import { developmentStatus } from "./development-status.ts";
 import { indexDevelopment, updateRunIndex } from "./run-index.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
+import { privateCommandDiagnostic } from "./publication-command.ts";
 
 async function main() {
   const env = process.env;
@@ -65,7 +66,7 @@ async function main() {
     const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
     let publicationDiagnostic = 0;
     const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
-      diagnostic: value => save(`publication/diagnostics/${++publicationDiagnostic}.json`, value) }), github = new GitHub(); docs.ready(seed);
+      diagnostic: (value, signal) => store.put(`${key}/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }), github = new GitHub(); docs.ready(seed);
     const p = await protocol(protocolRoot);
     const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
     if (request.schemaVersion === 1) {
@@ -126,7 +127,7 @@ async function main() {
     await retainDevelopmentInvocationFailure(binding, executionId, read, save);
     // Expensive native/OTLP decoding belongs to the dependent analysis job.
     console.error(JSON.stringify(await reportFailure("orchestrator", error, () => store.put(`${key}/errors/${executionId}.json`,
-      { message: error instanceof Error ? error.message : "Development failure" }, { create: true }))));
+      { message: error instanceof Error ? error.message : "Development failure", publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)))));
   });
 }
 await main().catch(() => { console.error("Development invocation failed; inspect retained evidence without replay."); process.exitCode = 1; });
