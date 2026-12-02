@@ -39,6 +39,12 @@ finishes after publication. If that later finalization fails, the execution is
 uncertain; `finalization-failure.json` retains any known delivery and points to
 the effect journals. It does not claim that a verified push was prevented or
 authorize replay. A completed source write cannot be undone by a later error.
+The production invocation keeps this failure boundary through review publication,
+result/admission persistence and final evidence closure. Its distinct
+`invocation-finalization-failure.json` supersedes provisional result/admission
+completion, preserves known delivery and marks current progress uncertain.
+Deferred analysis uses that current status rather than an older successful
+result contract. Cleanup errors do not replace the original failure.
 
 The native integration loop permits two destination-integration rounds, with up
 to four repair cycles per round (twelve candidate cycles including the initial

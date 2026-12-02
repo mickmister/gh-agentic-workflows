@@ -8,6 +8,7 @@ import { Sources } from "./source.ts";
 import { GitHub } from "./github.ts";
 import { developmentEvaluators, type DevelopmentProgress, type DevelopmentRequest } from "./development.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
+import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure } from "./development-invocation.ts";
 
 test("cancellation during Git authentication prevents launching the source write", async () => {
   const controller = new AbortController(), reason = Error("Cancelled during token preparation");
@@ -97,6 +98,34 @@ test("approved candidate fast-forwards only the configured branch and retains a 
   assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.candidate);
   assert.equal(f.posts.length, 0); assert.equal(f.pushes.length, 1);
   assert.deepEqual(await f.deliver(), result); assert.equal(f.pushes.length, 1);
+});
+
+test("production invocation boundary retains delivered effects when review, result persistence or final evidence closure fails", async t => {
+  for (const stage of ["review-publication", "result-persistence", "evidence-close"] as const) {
+    const f = await fixture(t), primary = Error(`Failure at ${stage}`), cleanup = Error("Later evidence cleanup error");
+    let executions = 0, closes = 0;
+    await assert.rejects(finalizeDevelopmentInvocation(async () => {
+      executions++;
+      const delivery = await f.deliver();
+      assert.equal(delivery.status, "delivered");
+      f.objects.set("delivery.json", delivery); f.objects.set("progress.json", structuredClone(f.state));
+      if (stage !== "evidence-close") throw primary;
+      f.objects.set("result.json", { status: "accepted", delivery });
+    }, async () => { closes++; throw stage === "evidence-close" ? primary : cleanup; },
+    error => {
+      assert.equal(error, primary);
+      return retainDevelopmentInvocationFailure(f.state.binding, f.state.executionId, async key => f.objects.get(key), async (key, value) => { f.objects.set(key, structuredClone(value)); });
+    }), error => error === primary);
+    assert.equal(executions, 1); assert.equal(closes, 1); assert.equal(f.pushes.length, 1);
+    assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.candidate);
+    assert.equal((f.objects.get("progress.json") as any).status, "uncertain");
+    const failure: any = f.objects.get("invocation-finalization-failure.json");
+    assert.equal(failure.retainedDelivery.candidate, f.candidate);
+    assert.equal(failure.retainedDelivery.status, "delivered");
+    assert.equal(failure.supersedesProvisionalResult, "result.json");
+    assert.equal(failure.admissionNotCompletionProof, true);
+    assert(f.objects.has(failure.retainedDelivery.receipts[0]));
+  }
 });
 
 test("three reviewers and tester deliver the exact accepted candidate through PR delivery", async t => {

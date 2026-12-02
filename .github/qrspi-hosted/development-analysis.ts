@@ -56,7 +56,7 @@ async function main() {
     const resultContract = { ...(initial?.resultContract ?? { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
       status: state.status, cycle: state.cycle, candidate: state.candidate, testsPassed: state.history.at(-1)?.testsPassed === true,
       evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })), delivery }),
-      currentStep: "analysis-complete", nextStep: "human-review", analysis: "complete", reviewRequestId: requestId };
+      status: state.status, currentStep: "analysis-complete", nextStep: "human-review", analysis: "complete", reviewRequestId: requestId };
     await save("analysis/publication-intent.json", { requestId, previous: initial?.review?.pin, name, draftHash: digest(draft), resultContract });
     const pin = docs.save(name, `${draft.body}\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`, initial?.report);
     const review = developmentReviewRequest(state, draft, pin, successor);

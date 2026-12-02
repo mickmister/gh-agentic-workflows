@@ -5,6 +5,7 @@ import { developmentContext, developmentBinding, developmentThread } from "./dev
 import { developmentRequest, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
+import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure } from "./development-invocation.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { PrivateStore, digest } from "./storage.ts";
 import { GitHub } from "./github.ts";
@@ -38,7 +39,7 @@ async function main() {
   assert(request.schemaVersion !== 2 || request.baseCommit === undefined, "New standalone work resolves configured branches; remove the obsolete baseCommit argument");
   assert(env.ALLOW_SOURCE_EFFECTS === "true", "Explicit bound source authority required");
   assert(env.DEVELOPMENT_OPERATION === "run" && env.QRSPI_HOME && env.GITHUB_ULTIMATE_ROOT, "Unknown development operation or missing bootstrap/protocol checkout");
-  const home = join(env.QRSPI_HOME, "development"), executionId = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+  const home = join(env.QRSPI_HOME, "development"), executionId = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`, protocolRoot = env.GITHUB_ULTIMATE_ROOT;
   mkdirSync(home, { recursive: true, mode: 0o700 });
   assert(await store.admit(`${key}/admission.json`, { binding, executionId, requestHash: digest(request), outcome: "admitted-uncertain" }), "Development process already exists; inspect instead of replay");
   await store.put(`${key}/identity.json`, { binding, executionId, request, seed, engineSha: env.GITHUB_SHA }, { create: true });
@@ -55,10 +56,10 @@ async function main() {
     return result;
   };
   const evidence = new ExecutionEvidence(binding, executionId, (suffix, value) => save(`evidence/${suffix}`, value));
-  try {
+  await finalizeDevelopmentInvocation(async () => {
     const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
     const docs = new Documents(docsRoot, binding.workspace), github = new GitHub(); docs.ready(seed);
-    const p = await protocol(env.GITHUB_ULTIMATE_ROOT);
+    const p = await protocol(protocolRoot);
     const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
     if (request.schemaVersion === 1) {
       installNativeTools(home, env.NUGS_STORAGE_URL!);
@@ -105,7 +106,7 @@ async function main() {
     const pin = docs.save(name, `${draft.body}\n\n## Analysis status\n\nDeeper native/OTLP analysis and the semantic exit interview are pending.\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`);
     const review = p.parseReviewRequest(JSON.stringify(developmentReviewRequest(state, draft, pin)));
     await save("review-author/request-intent.json", review);
-    const publication = publish(env.GITHUB_ULTIMATE_ROOT, docs, review);
+    const publication = publish(protocolRoot, docs, review);
     reviewUrl = publication.link;
     await save("result.json", { ...state, delivery, report: pin, reportUrl: publication.link, review: publication, requestId, resultContract });
     state.currentStep = delivery.status === "delivered" ? "delivered-review-ready" : "blocked-review-ready";
@@ -114,12 +115,11 @@ async function main() {
     output("status", delivery.status); output("candidate", state.candidate!); output("result_reference", key); output("report_url", publication.link);
     console.log(JSON.stringify({ delivery: delivery.status, candidate: state.candidate, reviewUrl: publication.link, analysis: "pending" }));
     assert(delivery.status === "delivered", "Development did not deliver source; blocked review and evidence retained");
-  } catch (error) {
-    await evidence.flush();
+  }, () => evidence.close(), async error => {
+    await retainDevelopmentInvocationFailure(binding, executionId, read, save);
     // Expensive native/OTLP decoding belongs to the dependent analysis job.
     console.error(JSON.stringify(await reportFailure("orchestrator", error, () => store.put(`${key}/errors/${executionId}.json`,
       { message: error instanceof Error ? error.message : "Development failure" }, { create: true }))));
-    throw error;
-  } finally { await evidence.close(); }
+  });
 }
 await main().catch(() => { console.error("Development invocation failed; inspect retained evidence without replay."); process.exitCode = 1; });
