@@ -150,7 +150,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-delivery", "standalone-integration", "standalone-integration-conflict", "standalone-integration-unavailable", "standalone-integration-reject-repair", "standalone-integration-check-repair", "standalone-integration-cancel", "standalone-integration-finalize", "standalone-integration-late", "standalone-integration-exhausted", "standalone-finalization-cancel", "standalone-finalization-deadline", "upload-failure"]) {
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-delivery", "standalone-delivery-fetch-cancel", "standalone-delivery-intent-cancel", "standalone-delivery-barrier-failed", "standalone-integration", "standalone-integration-conflict", "standalone-integration-unavailable", "standalone-integration-reject-repair", "standalone-integration-check-repair", "standalone-integration-cancel", "standalone-integration-finalize", "standalone-integration-late", "standalone-integration-exhausted", "standalone-finalization-cancel", "standalone-finalization-deadline", "upload-failure"]) {
       cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
@@ -163,11 +163,15 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const libraryCommit = localGit(library, ["rev-parse", "HEAD"]); await writeFile(join(library, "setup.txt"), "mutable sibling setup\n");
       const sources = new Sources(root, directory, [{ path: "app", repository: "owner/app", branch: "refs/heads/feature", commit: baseCommit },
         { path: "library", repository: "other-owner/library", branch: "refs/heads/main", commit: libraryCommit }], {} as any, true, mode);
-      let observations = 0;
-      if (mode.includes("integration") || mode === "standalone-delivery") {
+      let observations = 0, deliveryFetches = 0, pushes = 0;
+      if (mode.includes("integration") || mode.includes("delivery") || mode.includes("finalization")) {
         const remote = join(directory, "remote.git"); await mkdir(remote); localGit(remote, ["init", "--bare", "--quiet"]);
         localGit(app, ["push", "--quiet", remote, "HEAD:refs/heads/feature"]);
         sources.github.git = async (cwd, args) => {
+          if (args[0] === "fetch" && ++deliveryFetches === 2 && mode.endsWith("fetch-cancel")) {
+            cancellation.abort(Error("Cancelled while delivery fetch was pending")); await new Promise(ok => setTimeout(ok, 20));
+          }
+          if (args[0] === "push") pushes++;
           if (mode.includes("integration") && args[0] === "fetch" && (observations++ === 0 || mode.endsWith("exhausted") || mode.endsWith("late") && observations === 3)) {
             await writeFile(join(app, "destination.txt"), `destination ${observations}\n`);
             if (mode.endsWith("conflict")) await writeFile(join(app, "answer.txt"), "destination conflict\n");
@@ -192,13 +196,31 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const cancellation = new AbortController();
       const finalizationError = Error("injected integrated reviewer late finalization failure");
       const save = async (key: string, value: unknown) => {
+        if (mode.endsWith("barrier-failed") && key.endsWith("/pre-publication.json")) throw Error("Approval publication barrier persistence failed");
         if (mode.endsWith("finalize") && key === "cycles/2/capture/reviewer-1.json") throw finalizationError;
         saved.set(key, structuredClone(value));
+        if (mode.endsWith("intent-cancel") && key.startsWith("delivery/") && key.endsWith("/intent.json")) {
+          cancellation.abort(Error("Cancelled while durable delivery intent was pending")); await new Promise(ok => setTimeout(ok, 20));
+        }
         if (mode.endsWith("cancel") && key === "cycles/2/candidate.json") cancellation.abort(Error("integration cancelled"));
         if (mode.endsWith("unavailable") && key === "cycles/2/sessions/implementer.json")
           await rm(join(directory, "agents/c1-implementer"), { recursive: true, force: true });
       };
       try {
+        if (mode.startsWith("standalone-delivery-")) {
+          await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence, save, cancellation.signal,
+            { delivery: { read: async key => saved.get(key) } }));
+          assert.equal(pushes, 0, "Cancellation/approval finalization failure must prevent external source writes");
+          assert.equal(localGit(join(directory, "remote.git"), ["rev-parse", "refs/heads/feature"]), baseCommit);
+          assert(saved.has("cycles/1/candidate-bundle.json"));
+          assert.equal(saved.get("progress.json").status, "uncertain");
+          assert(!saved.has("delivery.json"));
+          if (mode.endsWith("intent-cancel")) {
+            assert([...saved.keys()].some(key => key.startsWith("delivery/") && key.endsWith("/intent.json")));
+            assert(![...saved.keys()].some(key => key.startsWith("delivery/") && key.endsWith("/receipt.json")));
+          }
+          continue;
+        }
         if (mode.includes("integration") && (mode.endsWith("cancel") || mode.endsWith("finalize"))) {
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence, save, cancellation.signal,
             { delivery: { read: async key => saved.get(key) } }));
@@ -223,12 +245,17 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
                 if (mode.endsWith("cancel")) { cancellation.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
                 else await new Promise(ok => setTimeout(ok, 21000));
               }
-            }, cancellation.signal, { timeoutMs: mode.endsWith("deadline") ? 20000 : undefined }),
+            }, cancellation.signal, { timeoutMs: mode.endsWith("deadline") ? 20000 : undefined,
+              delivery: { read: async key => saved.get(key) } }),
           mode.endsWith("deadline") ? /Development outer execution deadline exceeded \(20000 ms\)/ : error => error === reason);
           assert(finalized, "Fault must occur after real native roles accept the candidate");
           assert.equal(saved.get("engine.json").state.status, "uncertain");
           assert.equal(saved.get("progress.json").status, "uncertain");
           assert(saved.get("engine.json").failure);
+          assert.equal(pushes, 1, "A post-publication failure cannot undo the observed non-force landing");
+          assert.equal(localGit(join(directory, "remote.git"), ["rev-parse", "refs/heads/feature"]), saved.get("engine.json").state.candidate);
+          assert.equal(saved.get("finalization-failure.json").retainedDelivery.status, "delivered");
+          assert.equal(saved.get("finalization-failure.json").retainedDelivery.candidate, saved.get("engine.json").state.candidate);
           continue;
         }
         if (mode === "upload-failure") {

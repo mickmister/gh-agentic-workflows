@@ -386,10 +386,18 @@ export class Development {
       return { retry: true };
     };
     if (!containsCommit(cwd, destination, this.state.candidate)) return integrate(destination);
+    // Finalize every approval-bearing role before publishing. The enclosing
+    // engine and delivery control's own receipt necessarily settle afterward;
+    // a later failure must retain known effects, not claim they were prevented.
+    await this.closeAgents();
     await this.evidence.flush();
     assert((controlCallId ? this.evidence.settledExceptControl(controlCallId) : this.evidence.activeOperations() === 0), "Unresolved execution evidence prevents delivery");
+    await this.save(`cycles/${this.state.cycle}/pre-publication.json`, { candidate: this.state.candidate,
+      executionId: this.executionId, status: "approval-evidence-finalized", evaluations: structuredClone(this.state.evaluations),
+      verification: this.state.history.at(-1)?.verification });
+    this.signal.throwIfAborted();
     const delivery = await deliverDevelopment(this.sources, this.candidateTask, this.state, this.delivery.read, this.save,
-      this.request.schemaVersion === 2 ? this.request.delivery : "auto", developmentEvaluators(this.request));
+      this.request.schemaVersion === 2 ? this.request.delivery : "auto", developmentEvaluators(this.request), this.signal);
     if (delivery.status === "blocked" && delivery.reason === "destination-moved-integration-required" && delivery.destination)
       return integrate(delivery.destination);
     await this.save("delivery.json", delivery);

@@ -37,7 +37,7 @@ export async function inspectDevelopment(store: PrivateStore, key: string, bindi
   const identity = (await store.read(`${key}/identity.json`))?.value;
   assert(identity && digest(identity.binding) === digest(binding) && /^\d+-\d+$/.test(identity.executionId), "Development execution identity missing");
   const state = (await store.read(`${key}/progress.json`))?.value;
-  assert(state && digest(state.binding) === digest(binding) && state.executionId === identity.executionId && state.cycle <= 4, "Development progress binding mismatch");
+  assert(state && digest(state.binding) === digest(binding) && state.executionId === identity.executionId && Number.isSafeInteger(state.cycle) && state.cycle >= 0 && state.cycle <= 12, "Development progress binding mismatch");
   const agents: unknown[] = [];
   const roles = identity.request ? developmentEvaluators(identity.request) : evaluators;
   for (let cycle = 1; cycle <= state.cycle; cycle++) for (const role of ["implementer", ...roles]) {

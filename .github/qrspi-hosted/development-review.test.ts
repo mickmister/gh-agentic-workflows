@@ -20,7 +20,27 @@ test("deferred evidence reader has bounded native/chunk/span reads and explicitl
   const present: any = await tools.call({ args: { area: "evidence", operation: "read", args: { name: "evidence/chunks/000001.json" } } });
   assert.equal(present.available, true);
   assert.deepEqual(await tools.call({ args: { area: "evidence", operation: "read", args: { name: "evidence/spans/0123456789abcdef.json" } } }), { name: "evidence/spans/0123456789abcdef.json", available: false });
-  await assert.rejects(tools.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/5/native/implementer.json" } } }));
+  await assert.rejects(tools.call({ args: { area: "evidence", operation: "read", args: { name: "cycles/13/native/implementer.json" } } }));
+});
+
+test("integration evidence after cycle four and scoped receipts remain readable without escaping the execution", async () => {
+  const candidate = "b".repeat(40), receipt = `delivery/effects/${candidate}/r2/branch/receipt.json`;
+  const records: Record<string, any> = {
+    "cycles/5/verification-outcomes.json": { candidate, commands: [["npm", "test"]], results: [{ commandId: "check", exitCode: 0, outcome: "completed", stdout: "private logs not embedded" }] },
+    "cycles/12/native/implementer.json": { session: { status: "completed" }, native: [] },
+    [receipt]: { status: "verified", observation: { commit: candidate } },
+    "finalization-failure.json": { status: "uncertain", retainedDelivery: { status: "delivered", candidate } },
+  };
+  const embedded = await initialReviewEvidence(async name => records[name], 5);
+  assert.equal((embedded["cycles/5/verification-outcomes.json"] as any).results[0].outcome, "completed");
+  assert(!JSON.stringify(embedded).includes("private logs not embedded"));
+  const tools = reviewEvidenceTools({}, async name => records[name], true);
+  for (const name of ["cycles/12/native/implementer.json", receipt, "finalization-failure.json"]) {
+    const page: any = await tools.call({ args: { area: "evidence", operation: "read", args: { name } } });
+    assert.equal(page.available, true);
+  }
+  await assert.rejects(initialReviewEvidence(async () => undefined, 13));
+  await assert.rejects(tools.call({ args: { area: "evidence", operation: "read", args: { name: receipt.replace("/r2/", "/r3/") } } }));
 });
 
 test("large Unicode assignments stay readable in bounded windows instead of failing the tool-result limit", async () => {

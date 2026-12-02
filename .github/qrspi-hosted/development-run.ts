@@ -83,6 +83,12 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
       const status = development.state.status, retained = await attempt(saveEngine);
       if (failure) {
         development.state.status = "uncertain";
+        if (options.delivery) await attempt(async () => save("finalization-failure.json", {
+          status: "uncertain", candidate: development.state.candidate, executionId,
+          retainedDelivery: await options.delivery!.read("delivery.json") ?? null,
+          effectsReference: "delivery/", publicationMayHaveOccurred: true,
+          reason: "Execution finalization failure does not undo or authorize replay of retained source effects",
+        }));
         await attempt(() => development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"));
         if (retained && status !== "uncertain") await attempt(saveEngine);
         throw failure;

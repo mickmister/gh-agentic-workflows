@@ -26,9 +26,11 @@ export class GitHub {
     const input = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iat: now - 60, exp: now + 540, iss: this.env.AGENT_APP_ID })}`;
     return `${input}.${createSign("RSA-SHA256").update(input).sign(this.env.AGENT_APP_PRIVATE_KEY, "base64url")}`;
   }
-  async api(path: string, token: string, method = "GET", body?: unknown) {
+  async api(path: string, token: string, method = "GET", body?: unknown, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     assert(path.startsWith("/repos/") || path.startsWith("/app/") || path.startsWith("/repositories/"), "Invalid GitHub API path");
-    const response = await this.transport(`https://api.github.com${path}`, { method, signal: AbortSignal.timeout(30000),
+    const timeout = AbortSignal.timeout(30000);
+    const response = await this.transport(`https://api.github.com${path}`, { method, signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     if (!response.ok) {
@@ -52,8 +54,10 @@ export class GitHub {
     this.tokens.set(key, { token: result.token, expires: Date.parse(result.expires_at) });
     return result.token as string;
   }
-  async git(directory: string, args: string[], repository: string, write = false) {
+  async git(directory: string, args: string[], repository: string, write = false, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const token = await this.token(repository, write ? "write" : "read");
+    signal?.throwIfAborted();
     return execFileSync("git", ["-C", directory, ...args], { encoding: "utf8", timeout: 180000, maxBuffer: 8_000_000,
       env: gitEnvironment(this.env, repository, token), stdio: ["ignore", "pipe", "pipe"] }).trim();
   }

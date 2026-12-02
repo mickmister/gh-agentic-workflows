@@ -5,9 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localGit } from "./workspace.ts";
 import { Sources } from "./source.ts";
-import type { GitHub } from "./github.ts";
+import { GitHub } from "./github.ts";
 import { developmentEvaluators, type DevelopmentProgress, type DevelopmentRequest } from "./development.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
+
+test("cancellation during Git authentication prevents launching the source write", async () => {
+  const controller = new AbortController(), reason = Error("Cancelled during token preparation");
+  const github = new GitHub();
+  github.token = async () => { controller.abort(reason); return "fixture-token"; };
+  await assert.rejects(github.git("/must-not-launch", ["push"], "owner/repo", true, controller.signal), error => error === reason);
+});
 
 async function fixture(t: any, reviewers: 2 | 3 = 2) {
   const root = await mkdtemp(join(tmpdir(), "development-delivery-"));

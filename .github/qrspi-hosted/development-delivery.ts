@@ -19,7 +19,7 @@ export type DevelopmentDelivery = {
  * The caller owns admission; this journal does not claim distributed exactly-once.
  */
 async function effect(key: string, intent: Intent, read: Read, save: Save,
-  perform: () => Promise<unknown>, observe: () => Promise<any | undefined>): Promise<Receipt | undefined> {
+  perform: () => Promise<unknown>, observe: () => Promise<any | undefined>, signal?: AbortSignal): Promise<Receipt | undefined> {
   const prior = await read(`${key}/intent.json`);
   if (prior !== undefined) assert(digest(prior) === digest(intent), "Delivery intent binding changed; inspect without replay");
   const receipt: any = await read(`${key}/receipt.json`);
@@ -29,7 +29,9 @@ async function effect(key: string, intent: Intent, read: Read, save: Save,
   }
   let failed = false;
   if (prior === undefined) {
+    signal?.throwIfAborted();
     await save(`${key}/intent.json`, intent); // PrivateStore does exact readback before resolving.
+    signal?.throwIfAborted(); // An acknowledged intent does not authorize a write after cancellation.
     try { await perform(); } catch { failed = true; }
   }
   let observation: any;
@@ -46,7 +48,8 @@ async function effect(key: string, intent: Intent, read: Read, save: Save,
  */
 export async function deliverDevelopment(sources: Sources, task: Task, state: DevelopmentProgress,
   read: Read, save: Save, mode: "auto" | "pull-request" = "auto",
-  required: readonly Evaluation["role"][] = evaluators): Promise<DevelopmentDelivery> {
+  required: readonly Evaluation["role"][] = evaluators, signal?: AbortSignal): Promise<DevelopmentDelivery> {
+  signal?.throwIfAborted();
   const blocked = (reason: string, receipts: string[] = []): Extract<DevelopmentDelivery, { status: "blocked" }> => ({ status: "blocked", reason, candidate: state.candidate, receipts });
   const latest = state.history.at(-1);
   if (state.status !== "accepted" || !state.candidate || !latest?.testsPassed || latest.cycle !== state.cycle || latest.candidate !== state.candidate ||
@@ -88,6 +91,7 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   let integrate = priorBranch !== undefined;
   if (priorBranch === undefined && priorCandidate === undefined) {
     await github.git(directory, ["fetch", "--quiet", remoteUrl, branch], repository);
+    signal?.throwIfAborted();
     const head = localGit(directory, ["rev-parse", "FETCH_HEAD"]);
     // Both routes require integration acceptance; explicit PR is never an escape
     // hatch from semantic integration or from an uncertain direct write.
@@ -99,8 +103,8 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   if (integrate) {
     assert(priorCandidate === undefined, "Conflicting delivery routes; inspect without replay");
     const receipt = await effect(branchKey, branchIntent, read, save,
-      () => github.git(directory, ["push", remoteUrl, `${candidate}:${branch}`], repository, true),
-      async () => await remote(branch) === candidate ? { commit: candidate, ref: branch } : undefined);
+      () => github.git(directory, ["push", remoteUrl, `${candidate}:${branch}`], repository, true, signal),
+      async () => await remote(branch) === candidate ? { commit: candidate, ref: branch } : undefined, signal);
     if (!receipt) return blocked("integration-unconfirmed", [`${branchKey}/intent.json`]);
     return { status: "delivered", kind: "branch", repository, branch, candidate, ...source,
       url: `https://github.com/${repository}/commit/${candidate}`, receipts: [`${branchKey}/receipt.json`] };
@@ -116,8 +120,8 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   }
   const candidateIntent: Intent = { ...base, operation: "publish-candidate", args: { ref } };
   const published = await effect(candidateKey, candidateIntent, read, save,
-    () => github.git(directory, ["push", remoteUrl, `${candidate}:${ref}`], repository, true),
-    async () => await remote(ref) === candidate ? { commit: candidate, ref } : undefined);
+    () => github.git(directory, ["push", remoteUrl, `${candidate}:${ref}`], repository, true, signal),
+    async () => await remote(ref) === candidate ? { commit: candidate, ref } : undefined, signal);
   if (!published) return blocked("candidate-publication-unconfirmed", [`${candidateKey}/intent.json`]);
   const target = branch.slice("refs/heads/".length), owner = repository.split("/")[0];
   const args = { head: task.branch, base: target,
@@ -126,6 +130,7 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   const intent: Intent = { ...base, operation: "create-pull-request", args };
   // The PR-only token is separate from contents-write authority and never reaches
   // a worker, its command environment, or authored output.
+  signal?.throwIfAborted();
   const token = await github.token(repository, "pull-request");
   const query = new URLSearchParams({ state: "all", head: `${owner}:${task.branch}`, base: target, per_page: "100" });
   const observe = async () => {
@@ -140,8 +145,9 @@ export async function deliverDevelopment(sources: Sources, task: Task, state: De
   const created = await effect(prKey, intent, read, save, async () => {
     if (await observe()) return; // An exact existing PR does not need another POST.
     assert(await remote(ref) === candidate, "Published candidate branch changed before PR creation");
-    await github.api(`/repos/${repository}/pulls`, token, "POST", args);
-  }, observe);
+    signal?.throwIfAborted();
+    await github.api(`/repos/${repository}/pulls`, token, "POST", args, signal);
+  }, observe, signal);
   if (!created) return blocked("pull-request-unconfirmed", [`${candidateKey}/receipt.json`, `${prKey}/intent.json`]);
   return { status: "delivered", kind: "pull-request", repository, branch, candidate, ...source, url: created.observation.url,
     receipts: [`${candidateKey}/receipt.json`, `${prKey}/receipt.json`] };

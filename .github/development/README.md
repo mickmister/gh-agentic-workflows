@@ -30,6 +30,21 @@ correction, with the prior record's digest retained. The storage write uses the
 existing best-effort expected-version check and readback; it is not atomic CAS.
 Uncertain failed archive writes are not retried.
 
+Before publication, development finalizes approval-bearing role evidence and
+persists a candidate-bound publication barrier. The owning cancellation signal
+is checked after asynchronous preparation and durable intent storage, and again
+before Git/API writes. Cancellation before a write leaves its retained intent
+without permission to retry it. The enclosing engine/control receipt necessarily
+finishes after publication. If that later finalization fails, the execution is
+uncertain; `finalization-failure.json` retains any known delivery and points to
+the effect journals. It does not claim that a verified push was prevented or
+authorize replay. A completed source write cannot be undone by a later error.
+
+The native integration loop permits two destination-integration rounds, with up
+to four repair cycles per round (twelve candidate cycles including the initial
+round). Review/inspection evidence and status projections support that total;
+the per-round repair ceiling remains four.
+
 Returned command tails (32 KB per stream) are a view of full private logs. The
 tail's `truncated` flag does not terminate a command. Evidence/output retention
 bounds can terminate execution and remain enforced. Model context/output metadata
@@ -215,10 +230,11 @@ with synthetic inference through the production control path, including fresh
 handoff/new-SHA gates and two-round exhaustion. Set
 `DEVELOPMENT_TEST_EVIDENCE_HOME` to a private absolute path to retain full per-mode
 engine, session, command and evaluation JSON evidence (never an Actions artifact).
-A later exact-pin hosted conflict-repair run is still required. Integration-specific
-cancellation, failed late-finalization and unavailable-original-session fault
-injection are not yet covered by the synthetic regression; fresh mode does not
-attempt original-session continuation.
+A later exact-pin hosted conflict-repair run is still required. Synthetic
+regressions cover integration cancellation, failed late finalization, removal of
+the original session directory, cancellation during delivery preparation and
+post-publication uncertainty. Fresh mode does not attempt original-session
+continuation. These local faults do not establish hosted qualification.
 
 ## Prompt delivery and deferred analysis
 
