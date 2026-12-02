@@ -41,7 +41,7 @@ export class Runs {
   async refresh(id: string, provider: Provider, cancel = false, observationSignal?: AbortSignal) {
     return this.locked(id, async () => {
       const r = await this.read(id); assert(r.runtime === provider.runtime, 'Transport mismatch');
-      if(terminal(r.state)) return r;
+      if(terminal(r.state) && provider.runtime !== 'github-actions') return r;
       if(cancel) { r.cancellationRequested = true; await this.save(r); await provider.cancel(r); }
       // A crash after intent is also uncertain. status must reconcile by runId, never launch.
       observationSignal?.throwIfAborted();

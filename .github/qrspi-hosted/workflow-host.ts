@@ -33,9 +33,18 @@ export function describeHosted(prepared: HostedWorkflow) {
     runtime:'github-actions',engine:'spec-kit',acceptance:'workflow-owned'};
 }
 export async function executeHosted(prepared: HostedWorkflow) {
-  const module=await import(pathToFileURL(resolve(prepared.root,prepared.descriptor.module)).href);
-  assert(typeof module.run==='function','Workflow binding must export run');
-  return module.run({request:prepared.request,definition:prepared.definition});
+  // One request-wide absolute budget, inherited by execution, authorship,
+  // publication and analysis. No stage receives a fresh six-hour allowance.
+  const prior=process.env.WORKFLOW_EXECUTION_DEADLINE;
+  process.env.WORKFLOW_EXECUTION_DEADLINE=String(Math.min(Date.now()+prepared.request.policy.timeoutSeconds*1000,prior===undefined?Infinity:Number(prior)));
+  try {
+    const module=await import(pathToFileURL(resolve(prepared.root,prepared.descriptor.module)).href);
+    assert(typeof module.run==='function','Workflow binding must export run');
+    return await module.run({request:prepared.request,definition:prepared.definition});
+  } finally {
+    if(prior===undefined)delete process.env.WORKFLOW_EXECUTION_DEADLINE;
+    else process.env.WORKFLOW_EXECUTION_DEADLINE=prior;
+  }
 }
 export async function readCatalog(root: string, repository: string, commit: string) {
   const catalog=JSON.parse(await readFile(join(root,'.github/agent-workflows/catalog.json'),'utf8'));

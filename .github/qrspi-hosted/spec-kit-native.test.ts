@@ -198,11 +198,13 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
           records.push(value);
           if (stage === "record" && value.status === "completed") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
         }, evidence, { definition: "development-review", scopedTools: capabilities, signal: late.signal,
-          timeoutMs: stage === "deadline" ? 5000 : undefined,
+          // Allow real native startup under the full concurrent suite; this
+          // case tests cancellation during persistence, not startup latency.
+          timeoutMs: stage === "deadline" ? 30000 : undefined,
           persistResult: async () => {
             persisted = true;
             if (stage === "persist") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
-            if (stage === "deadline") await new Promise(ok => setTimeout(ok, 6000));
+            if (stage === "deadline") await new Promise(ok => setTimeout(ok, 31000));
           } }), stage === "deadline" ? /Spec Kit outer execution deadline exceeded/ : error => error === reason);
       assert(persisted, `${stage} failure must occur after actual native inference and local result settlement`);
       assert.equal(archives.at(-1).session.status, "failed", `${stage} must supersede provisional native success`);

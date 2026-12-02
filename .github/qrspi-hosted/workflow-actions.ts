@@ -4,7 +4,7 @@ import {assert} from './core.ts';
 import {object,path,validateRequest,digest,type Request} from './workflow-contract.ts';
 import {Runs,type Provider,type Record as RunRecord} from './workflow-run.ts';
 import type {Host} from './workflow-operation.ts';
-export type ActionsConfig={repository:string;ref:string;workspace:{handle:string;ref:string};context:unknown;allowSourceEffects:boolean};
+export type ActionsConfig={repository:string;ref:string;workspace:{handle:string;ref:string};context:unknown;allowSourceEffects:boolean;actorId?:number};
 export type ActionsAPI=(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<any>;
 export function githubAPI(token=process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? execFileSync('gh',['auth','token'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()):ActionsAPI {
   return async(path,method='GET',body,signal)=>{
@@ -43,26 +43,31 @@ export function actionsHost(runs:Runs,config:ActionsConfig,api:ActionsAPI=github
       const result=await api(`/repos/${config.repository}/actions/workflows/${actionsWorkflow}/runs?branch=${encodeURIComponent(config.ref)}&event=workflow_dispatch&per_page=100&page=${page}`,'GET',undefined,signal);
       matches.push(...result.workflow_runs); if(result.workflow_runs.length<100)break;
     }
-    const matched=matches.filter(run=>run.display_title===workflowRunName(record.requestId) && run.head_sha===record.request.workflow.commit && run.head_branch===config.ref && run.event==='workflow_dispatch' && Date.parse(run.created_at)>=Date.parse(record.createdAt)-60000);
+    const matched=matches.filter(run=>run.display_title===workflowRunName(record.requestId) && run.head_sha===record.request.workflow.commit && run.head_branch===config.ref && (!config.actorId || run.actor?.id===config.actorId) && run.event==='workflow_dispatch' && Date.parse(run.created_at)>=Date.parse(record.createdAt)-60000);
     if(matched.length!==1)return {state:'uncertain',provider:record.provider,evidence:{correlation:matched.length?'ambiguous':'not-yet-visible',noReplay:true}};
     const run=matched[0],state=run.status!=='completed'?(run.status==='queued'?'queued':'running'):run.conclusion==='cancelled'?'canceled':run.conclusion==='success'?'completed':'failed';
-    const checks=await api(`/repos/${config.repository}/commits/${run.head_sha}/check-runs?per_page=100`,'GET',undefined,signal);
-    const observations=checks.check_runs.filter((check:any)=>check.external_id===`workflow:${record.runId}:${run.id}` && check.name==='Workflow observation');
+    const observations:any[]=[];
+    for(let page=1;page<=10;page++) {
+      const checks=await api(`/repos/${config.repository}/commits/${run.head_sha}/check-runs?filter=all&per_page=100&page=${page}`,'GET',undefined,signal);
+      observations.push(...checks.check_runs.filter((check:any)=>check.external_id===`workflow:${record.runId}:${run.id}` && check.name==='Workflow observation' && check.app?.slug==='github-actions'));
+      if(checks.check_runs.length<100)break;
+    }
     let evidence:any={correlation:'verified',runId:run.id,attempt:run.run_attempt};
     if(observations.length===1 && observations[0].output?.summary) {
       const value=JSON.parse(observations[0].output.summary);
       assert(value.runId===record.runId && value.requestDigest===digest(record.request) && value.executionId===`${run.id}-${run.run_attempt}`,'Workflow observation binding mismatch');
       evidence={...evidence,...value};
     }
-    return {state,provider:{id:String(run.id),url:`https://github.com/${config.repository}/actions/runs/${run.id}`,status:run.status,conclusion:run.conclusion},evidence};
+    const settled=run.status!=='completed' || observations.length===1 && observations[0].status==='completed' && ['completed','uncertain'].includes(evidence.status);
+    return {state:settled?state:'uncertain',provider:{id:String(run.id),url:`https://github.com/${config.repository}/actions/runs/${run.id}`,status:run.status,conclusion:run.conclusion},evidence:{...evidence,...(!settled?{observation:'pending',noReplay:true}:{})}};
   },async cancel(record) {
     const current=await provider.status(record);
     assert(current.provider?.url,'Cannot cancel an uncorrelated run');
-    if(['completed','failed','canceled'].includes(current.state))return;
+    if(current.provider?.status==='completed')return;
     await api(`/repos/${config.repository}/actions/runs/${current.provider!.id}/cancel`,'POST');
   }};
   return {runs,catalog:()=>workflowCatalog(api,config),describe:async(workflow)=>{
-    const catalog=await workflowCatalog(api,config,workflow.commit); const selected=catalog.find(entry=>entry.workflow.path===workflow.path);assert(selected,'Workflow not configured');return selected;
+    assert(workflow.repository===config.repository,'Foreign workflow repository');const catalog=await workflowCatalog(api,config,workflow.commit); const selected=catalog.find(entry=>entry.workflow.path===workflow.path);assert(selected,'Workflow not configured');return selected;
   },execution:{provider,cancel:true,capabilities:['pi-native','pi-text','execute-tests'],async validate(input) {
     const request=validateRequest(input);
     assert(request.workflow.repository===config.repository && request.workspace.handle===config.workspace.handle && request.workspace.ref===config.workspace.ref,'Host workspace/repository authority mismatch');
@@ -70,6 +75,7 @@ export function actionsHost(runs:Runs,config:ActionsConfig,api:ActionsAPI=github
     const current=(await api(`/repos/${config.repository}/commits/${encodeURIComponent(config.ref)}`)).sha;
     assert(current===request.workflow.commit,'Dispatch ref moved; validate a fresh pinned request before admission');
     const catalog=await workflowCatalog(api,config,current); const selected=catalog.find(entry=>entry.workflow.path===request.workflow.path);assert(selected,'Workflow not configured');
+    assert(selected.capabilities.every((capability:string)=>request.policy.capabilities.includes(capability as any)),'Missing workflow capability');
     const {Ajv}=await import('ajv');assert(new Ajv({strict:true}).compile(selected.inputSchema)(request.inputs),'Invalid workflow inputs');
     return {valid:true,...selected};
   }}};

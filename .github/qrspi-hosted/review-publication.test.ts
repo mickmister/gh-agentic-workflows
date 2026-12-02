@@ -18,6 +18,11 @@ test('data-only publication uses published nugs and production protocol with exa
     const result=await publishReviewPacket({request,members},config);
     const docs=new Documents(root,'fixture'),record=JSON.parse(await docs.pin(result.pin));
     assert.equal(await docs.pin(record.members[0].target),members[0].text);assert(result.link.includes('version='+result.pin.version));
+    const before=docs.call(['documents','list','--workspace','fixture','--all']);
+    for(const resource of [result.pin.resource,'review-requests/packet-test/responses/answer.json','review-requests/other/request.json','review-requests/other/responses/answer.bead.json']) {
+      await assert.rejects(publishReviewPacket({request:{...request,revision_id:'unsafe'},previous:result.pin,members:[{...members[0],resource:'threads/task-fixture/must-not-exist.md'}, {...members[0],id:'unsafe',resource,previous:result.pin}]},config),/control records/);
+      assert.deepEqual(docs.call(['documents','list','--workspace','fixture','--all']),before,'Reject the entire packet before writing any member');
+    }
     await assert.rejects(publishReviewPacket({request,members},config),/Review changed/);
     const amended=await publishReviewPacket({request:{...request,revision_id:'second'},members,previous:result.pin},config);
     assert.notEqual(amended.pin.version,result.pin.version);assert.equal(JSON.parse(await docs.pin(result.pin)).revision_id,'first');
