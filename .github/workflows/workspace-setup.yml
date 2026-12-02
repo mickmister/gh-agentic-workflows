@@ -10,7 +10,7 @@ permissions:
 jobs:
   setup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 360
     concurrency:
       group: workspace-setup-${{ inputs.launch-id }}
       cancel-in-progress: false
@@ -51,6 +51,7 @@ jobs:
           NUGS_STORAGE_URL: ${{ secrets.NUGS_STORAGE_URL }}
           NUGS_STORAGE_TOKEN: ${{ steps.storage-auth.outputs.token }}
           QRSPI_MODEL: ${{ vars.QRSPI_MODEL || 'gpt-6.1-sol' }}
+          WORKFLOW_MODEL_METADATA: ${{ vars.WORKFLOW_MODEL_METADATA }}
           INFERENCE_BASE_URL: ${{ secrets.INFERENCE_BASE_URL }}
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

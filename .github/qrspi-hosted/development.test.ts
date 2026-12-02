@@ -150,7 +150,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-delivery", "standalone-integration", "standalone-integration-conflict", "standalone-integration-unavailable", "standalone-integration-reject-repair", "standalone-integration-check-repair", "standalone-integration-cancel", "standalone-integration-finalize", "standalone-integration-late", "standalone-integration-exhausted", "upload-failure"]) {
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-delivery", "standalone-integration", "standalone-integration-conflict", "standalone-integration-unavailable", "standalone-integration-reject-repair", "standalone-integration-check-repair", "standalone-integration-cancel", "standalone-integration-finalize", "standalone-integration-late", "standalone-integration-exhausted", "standalone-finalization-cancel", "standalone-finalization-deadline", "upload-failure"]) {
       cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
@@ -199,7 +199,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           await rm(join(directory, "agents/c1-implementer"), { recursive: true, force: true });
       };
       try {
-        if (mode.endsWith("cancel") || mode.endsWith("finalize")) {
+        if (mode.includes("integration") && (mode.endsWith("cancel") || mode.endsWith("finalize"))) {
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence, save, cancellation.signal,
             { delivery: { read: async key => saved.get(key) } }));
           assert.equal(saved.get("progress.json").status, "uncertain");
@@ -210,6 +210,25 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
             assert(saved.has("cycles/2/results/reviewer-1.json"), "Answer precedes failed finalization");
             assert(!saved.has("cycles/2/evaluations/reviewer-1.json"), "Incomplete finalization cannot approve");
           }
+          continue;
+        }
+        if (mode.includes("finalization")) {
+          const cancellation = new AbortController(), reason = Error("Development cancelled during engine persistence");
+          let finalized = false;
+          await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
+            async (key, value: any) => {
+              saved.set(key, structuredClone(value));
+              if (key === "engine.json" && value.state.status === "accepted") {
+                finalized = true;
+                if (mode.endsWith("cancel")) { cancellation.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
+                else await new Promise(ok => setTimeout(ok, 21000));
+              }
+            }, cancellation.signal, { timeoutMs: mode.endsWith("deadline") ? 20000 : undefined }),
+          mode.endsWith("deadline") ? /Development outer execution deadline exceeded \(20000 ms\)/ : error => error === reason);
+          assert(finalized, "Fault must occur after real native roles accept the candidate");
+          assert.equal(saved.get("engine.json").state.status, "uncertain");
+          assert.equal(saved.get("progress.json").status, "uncertain");
+          assert(saved.get("engine.json").failure);
           continue;
         }
         if (mode === "upload-failure") {

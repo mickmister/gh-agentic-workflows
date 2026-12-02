@@ -22,6 +22,9 @@ test("production native prompt deadlines cannot silently restore Spec Kit's five
   assert(prompts.every(step => step.timeout === executionBudgetSeconds));
   const actions = parse(await readFile(new URL("../workflows/development-process.yml", import.meta.url), "utf8"));
   for (const job of Object.values(actions.jobs) as any[]) assert.equal(job["timeout-minutes"] * 60, executionBudgetSeconds);
+  const setup = parse(await readFile(new URL("../workflows/workspace-setup.yml", import.meta.url), "utf8"));
+  assert.equal(setup.jobs.setup["timeout-minutes"] * 60, executionBudgetSeconds);
+  assert.equal(setup.jobs.setup.steps.find((step: any) => step.id === "author").env.WORKFLOW_MODEL_METADATA, "${{ vars.WORKFLOW_MODEL_METADATA }}");
   assert.equal(executionTimeoutMs(), executionBudgetSeconds * 1000);
   assert.equal(executionTimeoutMs(1000), 1000);
   for (const value of [0, -1, Infinity, NaN, 1.5, executionTimeoutMs() + 1]) assert.throws(() => executionTimeoutMs(value));
