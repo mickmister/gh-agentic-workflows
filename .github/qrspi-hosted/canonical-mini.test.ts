@@ -44,10 +44,12 @@ test("canonical prompt references load verbatim shared skills and includes; reje
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("real engine file-referenced Goals Questions Research mini-workflows complete; fresh invocations apply feedback and isolate native workers", { timeout: 240000 }, async () => {
+test("real engine file-referenced Goals Questions Research mini-workflows complete; fresh invocations apply feedback and isolate native workers", { timeout: 240000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "canonical-mini-")), previous = { ...process.env };
   const artifacts: Record<string, string> = {}, archives: any[] = [], records: any[] = [], rounds = new Map<string, number>();
   let mode = "goals", approves = 0, quietWorkerStarted = false, quietWorkerClosed = false;
+  let expireParentDeadline: (() => void) | undefined;
+  let deadlineWatchdog: ReturnType<typeof setInterval> | undefined;
   const neutral = "1. [codebase] How is the example module organized?";
   const context = "PRIVATE_GOALS_INTENT: synthetic transport fixture, not a real user approval";
   const server = createServer(async (req, res) => {
@@ -62,7 +64,10 @@ test("real engine file-referenced Goals Questions Research mini-workflows comple
       if (["questions", "research"].includes(mode)) calls.push({ area: "artifact", operation: "approve", args: { name: mode === "questions" ? "goals.md" : "questions.md" } });
       result = { workflow: `qrspi-${mode === "illegal" ? "questions" : mode === "nested-timeout" ? "research" : mode}`, reason: "Explicit synthetic fixture feedback and canonical state" };
     } else if (worker) {
-      if (mode === "nested-timeout") { quietWorkerStarted = true; res.once("close", () => { quietWorkerClosed = true; }); return; }
+      if (mode === "nested-timeout") {
+        quietWorkerStarted = true; res.once("close", () => { quietWorkerClosed = true; });
+        expireParentDeadline!(); return;
+      }
       assert(!text.includes(context), "Research worker must not inherit parent dialogue/goals");
       assert(text.includes("Pre-Flight Isolation Check"));
       calls.push({ area: "artifact", operation: "write", args: { name: "research/q01-codebase.md", content: "# Q1\n\n## Summary\n\nSynthetic transport-only finding.\n" } });
@@ -115,17 +120,30 @@ test("real engine file-referenced Goals Questions Research mini-workflows comple
     assert(archives.filter(a => a.session.parentId === null && a.session.status === "completed").every(a => a.promptSources.length === 2));
     assert.equal(records.filter(r => r.status === "completed").length, 4);
     mode = "nested-timeout";
-    const started = Date.now();
+    // Advance only the JS deadline clock after the actual nested Pi request has
+    // arrived. Native startup under full-suite contention is not the behavior
+    // under test; real subprocesses, inference sockets and cleanup remain real.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let cancellationStarted = 0;
+    expireParentDeadline = () => {
+      cancellationStarted = Date.now(); t.mock.timers.tick(15000);
+      // Permit cleanup even if ownership regresses and the child waits for its
+      // own ceiling. That outcome must fail the latency and failure-reason checks.
+      deadlineWatchdog = setInterval(() => t.mock.timers.tick(120000), 45000); deadlineWatchdog.unref();
+    };
     await assert.rejects(invoke(), /Spec Kit outer execution deadline exceeded \(15000 ms\)/);
     assert(quietWorkerStarted, "Parent deadline must expire while actual nested worker inference is pending");
-    assert(Date.now() - started < 45000, "Owned child must be cancelled without waiting for its independent120s ceiling");
+    assert(Date.now() - cancellationStarted < 45000, "Owned child must be cancelled without waiting for its independent120s ceiling");
     assert(quietWorkerClosed, "Cancelled nested Pi inference connection must be closed before parent settlement");
     const interruptedChild = archives.find(a => a.session.parentId === "parent-nested-timeout");
     assert(interruptedChild); assert.equal(interruptedChild.session.status, "failed");
+    assert.match(interruptedChild.failure, /Spec Kit outer execution deadline exceeded \(15000 ms\)/);
     assert.equal(archives.find(a => a.session.id === "parent-nested-timeout").session.status, "failed");
     assert(records.some(r => r.id === interruptedChild.session.id && r.status === "failed"));
     assert(records.some(r => r.id === "parent-nested-timeout" && r.status === "failed"));
   } finally {
+    clearInterval(deadlineWatchdog);
+    t.mock.timers.reset();
     server.closeAllConnections(); await evidence.close(); await new Promise<void>(ok => server.close(() => ok()));
     for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key]; Object.assign(process.env, previous);
     await rm(home, { recursive: true, force: true });
