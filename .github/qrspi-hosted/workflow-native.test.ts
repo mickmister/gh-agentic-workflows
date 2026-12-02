@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { parse } from 'yaml';
+import { authorizeNativeGraph } from './workflow-native-graph.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, copyFile, writeFile, readFile, readdir, rm } from 'node:fs/promises';
@@ -66,7 +68,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
     for(const f of ['settings.json','SKILL.md','prompt.md','workflow.yml','mcp.json']) {
       const content=(await readFile(join(checkout,'agents','alpha',f),'utf8'))
         .replaceAll('agents/alpha/','').replaceAll('alpha','root')
-        .replace('id: team','id: team.v1').replace('id: inspect','id: inspect.v1');
+        .replace('id: team','id: team.v1').replaceAll('inspect','inspect.v1');
       await writeFile(join(checkout,f),content);
     }
     await git(['init','-q']);await git(['add','.']);await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture']);
@@ -80,7 +82,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       if(name==='root') {
         assert.equal(prepared.graph.steps[0].id,'team.v1');
         assert.equal(prepared.graph.steps[0].step.id,'inspect.v1');
-        assert.deepEqual(nativeConfiguration(prepared.graph.steps[0].step,prepared.files,binding.native).skills,['SKILL.md']);
+        assert.deepEqual(nativeConfiguration(prepared.graph['x-portable'].native['inspect.v1'],prepared.files,binding.native).skills,['SKILL.md']);
       }
       await writeFile(name==='root'?join(checkout,'prompt.md'):join(checkout,'agents',name,'prompt.md'),'DIRTY');
       const before=calls.length;
@@ -95,7 +97,11 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       const result=launched.evidence;
       const execution=result.evidence.directory;
       assert.equal(result.state,'completed',await readFile(join(execution,'engine-output.json'),'utf8'));
+      const executed=parse(await readFile(join(execution,'workflow.yml'),'utf8'));
+      assert.deepEqual(executed.steps,prepared.graph.steps,'native control flow, prompts and models must not be compiled or rewritten');
       const sessions=await readdir(join(execution,'pi-sessions'));assert.equal(sessions.length,2);
+      const roles=await Promise.all(sessions.map(async id=>JSON.parse(await readFile(join(execution,'pi-sessions',id,'identity.json'),'utf8')).role));
+      assert.deepEqual(roles.sort(),name==='beta'?['author','investigator']:[name+'-reader',name+'-skeptic']);
       for(const id of sessions) {
         const dir=join(execution,'pi-sessions',id);
         const loaded=JSON.parse(await readFile(join(dir,'native-resources.json'),'utf8'));
@@ -162,7 +168,7 @@ test('common CLI rejects native resource collisions and directory prefixes befor
   try {
     const checkout=join(root,'checkout'); await mkdir(checkout);
     const git=async(args:string[])=>(await exec('git',args,{cwd:checkout})).stdout.trim();
-    const reserved=['native-config.json','workflow.yml','inputs.json','engine-output.json','pi-entry','.specify','pi','pi-sessions'];
+    const reserved=['capability-entry','native-config.json','workflow.yml','inputs.json','engine-output.json','pi-entry','.specify','pi','pi-sessions'];
     // Each scenario has its own subtree in Git so exact files and descendant
     // files can coexist as test cases without conflicting in the fixture tree.
     const cases=reserved.flatMap((name,i)=>[name,name+'/settings.json'].map((resource,j)=>({resource,source:`cases/${i}-${j}`})));
@@ -203,4 +209,41 @@ steps:
       }
     }
   } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+
+test('native authorization rejects arbitrary executable steps and undeclared selection without scheduling expressions',()=>{
+  const graph=(step:any)=>({'x-portable':{native:{}},steps:[step]});
+  for(const step of [
+    {id:'escape',type:'shell',run:'env',strict:true,timeout:10},
+    {id:'delegate',type:'workflow'},
+    {id:'unbound',type:'prompt',integration:'pi',prompt:'@native:missing:reader\nInspect',capture:true,capture_max_bytes:16384,timeout:10},
+    {id:'unbounded',type:'while',condition:true,max_iterations:100,steps:[]}
+  ]) assert.throws(()=>authorizeNativeGraph(graph(step),[],['pi-native','execute-tests']));
+  assert.doesNotThrow(()=>authorizeNativeGraph(graph({id:'author-loop',type:'do-while',condition:'{{ inputs.more }}',max_iterations:2,steps:[]}),[],[]));
+});
+
+test('native test helper and loop acceptance execute in Spec Kit without inference credentials',async()=>{
+  const root=await mkdtemp(join(homedir(),'native-helper-'));
+  try {
+    const graph={schema_version:'1.0',workflow:{id:'local-acceptance',name:'Local acceptance',version:'0.1.0'},inputs:{},'x-portable':{inputs:[],files:['check.mjs'],native:{}},steps:[{
+      id:'retry',type:'do-while',condition:'{{ steps.check.output.data.retry }}',max_iterations:3,steps:[{
+        id:'check',type:'shell',strict:true,output_format:'json',timeout:10,run:'"$WORKFLOW_CAPABILITY" test check.mjs'
+      }]
+    }]};
+    // Node's test output is TAP, not JSON: helpers own acceptance and a malformed
+    // declared output format must fail, rather than becoming host approval.
+    const files=[{path:'check.mjs',content:"import {writeFileSync} from 'node:fs'; if(process.env.INFERENCE_API_KEY) throw Error('credential leak'); writeFileSync('helper-executed','clean'); throw Error('workflow-owned rejection');"}];
+    authorizeNativeGraph(graph,files,['execute-tests']);
+    const request=validateRequest({schemaVersion:1,requestId:'helper',mode:'workflow',workflow:{repository:'owner/repo',commit:'a'.repeat(40),path:'workflow.yml'},inputs:{},sources:[],workspace:{handle:'local',ref:'one'},policy:{capabilities:['execute-tests'],timeoutSeconds:20}});
+    const result=await executePrepared({graph,files,request,definitionDigest:digest(graph),engine:(await import('./workflow-contract.ts')).engine},join(root,'execution'));
+    assert.equal(result.state,'failed');assert.equal(result.methodologyAcceptance,null);
+    assert.equal(await readFile(join(root,'execution','helper-executed'),'utf8'),'clean');
+    graph.steps[0].condition=false as any;
+    delete (graph.steps[0].steps[0] as any).output_format;
+    files[0].content="import {writeFileSync} from 'node:fs'; if(process.env.INFERENCE_API_KEY) throw Error('credential leak'); writeFileSync('helper-executed','accepted');";
+    const accepted=await executePrepared({graph,files,request,definitionDigest:digest(graph),engine:result.engine},join(root,'accepted'));
+    assert.equal(accepted.state,'completed');assert.equal(accepted.methodologyAcceptance,null);
+    assert.equal(await readFile(join(root,'accepted','helper-executed'),'utf8'),'accepted');
+  } finally {await rm(root,{recursive:true,force:true});}
 });

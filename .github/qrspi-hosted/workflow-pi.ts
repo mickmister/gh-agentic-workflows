@@ -8,6 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { assert } from './core.ts';
 import { verifyNative } from './pi.ts';
 const args = process.argv.slice(2);
+const modelIndex=args.indexOf('--model');
+const model=modelIndex>=0 ? args[modelIndex+1] : undefined;
+if(modelIndex>=0) { assert(typeof model==='string' && model.length>0,'Invalid native model'); args.splice(modelIndex,2); }
 assert(args[0] === '-p' && typeof args[1] === 'string' && (args.length === 2 || args.slice(2).join(' ') === '--mode json'), 'Unexpected Pi invocation');
 const [header,...body] = args[1].split('\n');
 const selection = /^@native:([^:]+):([\w-]+)$/.exec(header);
@@ -44,7 +47,7 @@ if(configuration) {
   env.WORKFLOW_NATIVE_POLICY=join(dir,'native-policy.json');
 }
 const native = join(dir,'session.jsonl');
-const child = spawn(process.execPath,[fileURLToPath(new URL('pi-launch.ts',import.meta.url)),'--mode','json','--print','--session',native],{cwd,env,stdio:['pipe','pipe','pipe']});
+const child = spawn(process.execPath,[fileURLToPath(new URL('pi-launch.ts',import.meta.url)),'--mode','json','--print','--session',native,...(model ? ['--model',model] : [])],{cwd,env,stdio:['pipe','pipe','pipe']});
 let stdout='',stderr='',bytes=0;
 for(const [stream,name] of [[child.stdout,'out'],[child.stderr,'err']] as const) stream.on('data',chunk=>{
   bytes+=chunk.length;

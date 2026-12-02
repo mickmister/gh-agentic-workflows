@@ -8,6 +8,7 @@ import { configurePi } from './pi.ts';
 import { assert } from './core.ts';
 import { object, path, text, validateRequest, engine, digest, type Request } from './workflow-contract.ts';
 import { nativeConfiguration, type NativeAuthority } from './workflow-native.ts';
+import { authorizeNativeGraph } from './workflow-native-graph.ts';
 const exec = promisify(execFile);
 export type Binding = { repository: string; checkout: string; workspace: { handle: string; ref: string }; capabilities: string[]; native?: NativeAuthority };
 // Configuration is trusted operator authority, never supplied by graph inputs.
@@ -25,17 +26,17 @@ export async function prepare(request: Request, binding: Binding) {
     return (await exec('git',['show',spec],{cwd:binding.checkout,maxBuffer:1_000_000})).stdout;
   };
   const definition = await gitFile(request.workflow.path), graph = parse(definition, { maxAliasCount: 0 });
-  object(graph,['schema_version','workflow','steps','x-portable']);
+  object(graph,['schema_version','workflow','steps','x-portable','inputs'],['schema_version','workflow','steps','x-portable']);
   assert(graph.schema_version === '1.0', 'Unsupported Spec Kit schema');
-  object(graph.workflow,['id','name','version']); Object.values(graph.workflow).forEach(text);
-  object(graph['x-portable'],['inputs','files']);
+  object(graph.workflow,['id','name','version','model'],['id','name','version']); Object.values(graph.workflow).forEach(text);
+  object(graph['x-portable'],['inputs','files','native'],['inputs','files']);
   assert(Array.isArray(graph['x-portable'].inputs) && graph['x-portable'].inputs.every((s: unknown) => typeof s === 'string'), 'Invalid declared inputs');
   assert(Object.keys(request.inputs).every(k => graph['x-portable'].inputs.includes(k)) && graph['x-portable'].inputs.every((k: string) => typeof request.inputs[k] === 'string'), 'Unknown or missing graph input');
   assert(Array.isArray(graph['x-portable'].files) && graph['x-portable'].files.length <= 16, 'Invalid graph files');
   const files: { path: string; content: string }[] = [];
   // Resources share the execution root with host artifacts. Reserve whole
   // top-level namespaces, including directory prefixes, before any writes.
-  const reserved = new Set(['.specify','inputs.json','native-config.json','workflow.yml','pi','pi-entry','pi-sessions','engine-output.json']);
+  const reserved = new Set(['.specify','inputs.json','native-config.json','workflow.yml','pi','pi-entry','pi-sessions','engine-output.json','capability-entry']);
   for(const name of graph['x-portable'].files) {
     path(name);
     assert(!reserved.has(name.split('/')[0]), 'Graph resource conflicts with reserved execution path: '+name);
@@ -43,6 +44,17 @@ export async function prepare(request: Request, binding: Binding) {
   }
   assert(new Set(files.map(f => f.path)).size === files.length, 'Duplicate graph resource');
   assert(Array.isArray(graph.steps) && graph.steps.length > 0 && graph.steps.length <= 32, 'Invalid steps');
+  if(graph['x-portable'].native) {
+    authorizeNativeGraph(graph,files,request.policy.capabilities,binding.native);
+    assert(graph.inputs && typeof graph.inputs==='object' && !Array.isArray(graph.inputs), 'Native graph inputs must be declared');
+    assert(Object.keys(graph.inputs).length === graph['x-portable'].inputs.length && Object.keys(graph.inputs).every(k=>graph['x-portable'].inputs.includes(k)), 'Native input declaration mismatch');
+    for(const [name,input] of Object.entries(graph.inputs)) {
+      assert(/^[A-Za-z_][\w-]*$/.test(name),'Invalid native input name');
+      object(input,['type','default','description'],['type']);
+      assert((input as any).type==='string','Only string native inputs supported');
+    }
+    return {request,graph,files,definitionDigest:digest(definition),engine,nativeAuthority:binding.native};
+  }
   const ids = new Set<string>();
   // Capability registry, not graph or role IDs. Each adapter validates its own
   // resources/permission; scheduling and fanout remain in Spec Kit.
@@ -94,12 +106,17 @@ export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof p
   for(const file of files) { await mkdir(dirname(join(root,file.path)),{recursive:true,mode:0o700}); await writeFile(join(root,file.path),file.content,{mode:0o600,flag:'wx'}); }
   await writeFile(join(root,'inputs.json'),JSON.stringify(request.inputs),{mode:0o600,flag:'wx'});
   const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
-  const hasPi = /"pi-(text|native)"/.test(JSON.stringify(graph.steps));
+  const isNative = Boolean(graph['x-portable']?.native);
+  const hasPi = isNative ? Object.keys(graph['x-portable'].native).length > 0 : /"pi-(text|native)"/.test(JSON.stringify(graph.steps));
   const native: Record<string,unknown> = Object.create(null);
   const collect=(s:any):void=>{ if(s.type==='fan-out') collect(s.step); else if(s.adapter==='pi-native') native[s.id]={...nativeConfiguration(s,files,prepared.nativeAuthority),source:request.workflow}; };
-  graph.steps.forEach(collect);
+  if(isNative) Object.assign(native, Object.fromEntries(Object.entries(authorizeNativeGraph(graph,files,request.policy.capabilities,prepared.nativeAuthority)).map(([id,config])=>[id,{...(config as object),source:request.workflow}])));
+  else graph.steps.forEach(collect);
   await writeFile(join(root,'native-config.json'),JSON.stringify(native),{mode:0o600,flag:'wx'});
   const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'};
+  const capability = join(root,'capability-entry');
+  await writeFile(capability, '#!/bin/sh\n[ \"$1\" = test ] || exit 1\nshift\nexec env -i PATH='+quote(process.env.PATH ?? '')+' HOME='+quote(root)+' LANG=C.UTF-8 '+quote(process.execPath)+' --test \"$@\"\n',{mode:0o700,flag:'wx'});
+  env.WORKFLOW_CAPABILITY=capability;
   if(hasPi) {
     await configurePi(root,{setEnvironment:false});
     env.PI_CODING_AGENT_DIR = join(root,'pi');
@@ -118,11 +135,11 @@ export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof p
     return {id:s.id,type:'shell',strict:true,timeout:request.policy.timeoutSeconds,
       run:'env -i PATH='+quote(process.env.PATH ?? '')+' HOME='+quote(root)+' LANG=C.UTF-8 '+quote(process.execPath)+' --test '+quote(s.file)};
   };
-  const yaml = stringify({schema_version:graph.schema_version,workflow:graph.workflow,
+  const yaml = isNative ? stringify(graph) : stringify({schema_version:graph.schema_version,workflow:graph.workflow,
     inputs:Object.fromEntries(Object.entries(request.inputs).map(([k,v])=>[k,{type:'string',default:v}])),steps:graph.steps.map(compile)});
   await writeFile(join(root,'workflow.yml'),yaml,{mode:0o600,flag:'wx'});
   const specify = resolve(fileURLToPath(new URL('../qrspi-spec-kit/.venv/bin/specify',import.meta.url)));
-  const child = spawn(specify,['workflow','run',join(root,'workflow.yml'),'--json'],{cwd:root,env,detached:true,stdio:['ignore','pipe','pipe']});
+  const child = spawn(specify,['workflow','run',join(root,'workflow.yml'),'--json',...(isNative ? Object.entries(request.inputs).flatMap(([key,value])=>['--input',key+'='+value]) : [])],{cwd:root,env,detached:true,stdio:['ignore','pipe','pipe']});
   let stdout = '', stderr = '', exceeded = false, stopped = false;
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const kill = (sig: NodeJS.Signals) => { if(child.pid) try { process.kill(-child.pid,sig); } catch {} };
