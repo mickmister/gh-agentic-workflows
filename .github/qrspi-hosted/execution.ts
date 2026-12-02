@@ -79,6 +79,13 @@ export class ExecutionEvidence {
   /** Trusted lifecycle code can preserve the original private upload failure. */
   failureReason() { return this.failure; }
   activeOperations() { return this.active.size; }
+  /** Only the calling control request may still be open at a delivery boundary.
+   * Require exactly one match; duplicate identities cannot hide unresolved work.
+   */
+  settledExceptControl(toolCallId: string) {
+    return this.active.size === 1 && [...this.active.values()].every(value =>
+      value.operation === "development_control" && value.scope.toolCallId === toolCallId && !value.scope.sessionId);
+  }
   async begin(operation: Operation, scope: Scope = {}, id = randomBytes(8).toString("hex")) {
     const started = performance.now(), startTimeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;
     this.active.set(id, { operation, scope, started });

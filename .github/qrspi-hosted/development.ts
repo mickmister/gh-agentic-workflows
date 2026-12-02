@@ -72,7 +72,7 @@ export type DevelopmentProgress = {
   updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" | "result-recorded" | "failed" }[];
   integration?: { round: number; maxRounds: number; originalCandidate: string; candidate: string; destination: string; sessionMode: "fresh"; priorSessionId?: string; sessionId?: string; conflicts: string[] };
   destination?: string; repairCycle?: number;
-  evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean }[];
+  evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean; verification?: { commands: string[][]; outcomes: { commandId: string; exitCode: number | null; outcome: string }[]; reference: string } }[];
 };
 type Agent = { role: DevelopmentRole; task: Task; dir: string; socketDir: string; session: SessionIdentity;
   bridge: Awaited<ReturnType<typeof serveTools>>; stopNative: ReturnType<typeof observeNative>; stopPi: ReturnType<typeof observePi>;
@@ -345,8 +345,13 @@ export class Development {
     const tester = this.agents.get("tester")!;
     const requiredCount = this.request.schemaVersion === 1 ? this.request.testCommands.length : tester.requiredChecks?.length ?? 0;
     const testsPassed = requiredCount > 0 && tester.tests.length === requiredCount && tester.tests.every(t => t.outcome === "completed" && t.exitCode === 0);
+    await this.save(`cycles/${this.state.cycle}/verification-outcomes.json`, { candidate: this.state.candidate,
+      commands: this.request.schemaVersion === 1 ? this.request.testCommands : tester.requiredChecks ?? [], results: tester.tests });
     const accepted = testsPassed && this.state.evaluations.every(e => e.candidate === this.state.candidate && e.approval === "approve");
-    this.state.history.push({ cycle: this.state.cycle, candidate: this.state.candidate, evaluations: [...this.state.evaluations], testsPassed });
+    this.state.history.push({ cycle: this.state.cycle, candidate: this.state.candidate, evaluations: [...this.state.evaluations], testsPassed,
+      verification: { commands: structuredClone(this.request.schemaVersion === 1 ? this.request.testCommands : tester.requiredChecks ?? []),
+        outcomes: tester.tests.map(({ commandId, exitCode, outcome }) => ({ commandId, exitCode, outcome })),
+        reference: `cycles/${this.state.cycle}/verification-outcomes.json` } });
     if (accepted) this.state.status = "accepted";
     else if (this.reviewBase || this.repairCycle === this.state.maxCycles) this.state.status = "exhausted";
     await this.progress(accepted ? "candidate-accepted" : this.reviewBase ? "findings-recorded" : this.state.status === "exhausted" ? "retry-limit-reached" : "findings-recorded",
@@ -354,7 +359,7 @@ export class Development {
     return { accepted, retry: this.state.status === "running", cycle: this.state.cycle };
   }
   /** Methodology operation called by the pinned YAML, never a TS retry scheduler. */
-  async destination() {
+  async destination(controlCallId?: string) {
     this.signal.throwIfAborted();
     if (!this.delivery || this.state.status !== "accepted") return { retry: false };
     assert(this.candidateTask && this.state.candidate, "Accepted source task required");
@@ -382,7 +387,7 @@ export class Development {
     };
     if (!containsCommit(cwd, destination, this.state.candidate)) return integrate(destination);
     await this.evidence.flush();
-    assert(this.evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
+    assert((controlCallId ? this.evidence.settledExceptControl(controlCallId) : this.evidence.activeOperations() === 0), "Unresolved execution evidence prevents delivery");
     const delivery = await deliverDevelopment(this.sources, this.candidateTask, this.state, this.delivery.read, this.save,
       this.request.schemaVersion === 2 ? this.request.delivery : "auto", developmentEvaluators(this.request));
     if (delivery.status === "blocked" && delivery.reason === "destination-moved-integration-required" && delivery.destination)

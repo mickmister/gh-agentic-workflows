@@ -24,8 +24,8 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   const yaml = await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
   await writeFile(join(dir, "development.yml"), yaml, { mode: 0o600 });
   const socketDir = await mkdtemp(join(tmpdir(), "dev-control-"));
-  const bridge = await serveTools(join(socketDir, "socket"), { call: async ({ args }: any) => {
-    if (args.operation === "destination") return development.destination();
+  const bridge = await serveTools(join(socketDir, "socket"), { call: async ({ args, callId }: any) => {
+    if (args.operation === "destination") return development.destination(callId);
     if (args.operation === "begin") return development.begin();
     if (args.operation === "review") return development.beginReview();
     if (args.operation === "allocate") return development.allocate(args.role as DevelopmentRole, args.model);

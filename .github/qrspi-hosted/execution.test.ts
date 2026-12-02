@@ -81,3 +81,20 @@ setInterval(()=>{},1000);`);
     assert.equal(events.at(-1).operation, "qrspi_context");
   } finally { child.kill("SIGKILL"); await rm(dir, { recursive: true, force: true }); }
 });
+test("delivery settlement excludes exactly its own control span, never unresolved workers or other controls", async () => {
+  const evidence = new ExecutionEvidence(binding, "settlement", async () => {});
+  try {
+    const finish = await evidence.begin("development_control", { toolCallId: "destination" });
+    assert.equal(evidence.settledExceptControl("destination"), true);
+    assert.equal(evidence.settledExceptControl("another-call"), false);
+    for (const operation of ["session", "worker", "command", "development_control"] as const) {
+      const other = await evidence.begin(operation, { toolCallId: "destination" });
+      assert.equal(evidence.settledExceptControl("destination"), false);
+      await other();
+    }
+    assert.equal(evidence.settledExceptControl("destination"), true);
+    await finish();
+    assert.equal(evidence.settledExceptControl("destination"), false);
+    assert.equal(evidence.activeOperations(), 0);
+  } finally { await evidence.close(); }
+});
