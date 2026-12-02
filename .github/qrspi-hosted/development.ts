@@ -68,7 +68,7 @@ export function evaluation(value: any, role: Evaluation["role"], sessionId: stri
 }
 export type DevelopmentProgress = {
   schemaVersion: 1; methodology: "implement-review-test" | "review-test"; binding: Binding; executionId: string;
-  status: "running" | "accepted" | "exhausted" | "uncertain"; cycle: number; maxCycles: 1 | 4;
+  status: "running" | "accepted" | "exhausted" | "uncertain"; cycle: number; maxCycles: 1 | 4 | 6;
   currentStep: string; nextStep: string; candidate?: string;
   updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" | "result-recorded" | "failed" }[];
   integration?: { round: number; maxRounds: number; originalCandidate: string; candidate: string; destination: string; sessionMode: "fresh"; priorSessionId?: string; sessionId?: string; conflicts: string[] };
@@ -103,7 +103,7 @@ export class Development {
     developmentRequest(request);
     assert((reviewBase || sources.writable) && sources.members.some(m => m.path === request.member && m.commit === this.request.baseCommit), "Source authority and exact restored base required");
     if (reviewBase) assert(/^[a-f0-9]{40}$/.test(reviewBase) && request.schemaVersion === 2, "Review requires an exact base and standalone request");
-    this.state = { schemaVersion: 1, methodology: reviewBase ? "review-test" : "implement-review-test", binding, executionId, status: "running", cycle: 0, maxCycles: reviewBase ? 1 : 4,
+    this.state = { schemaVersion: 1, methodology: reviewBase ? "review-test" : "implement-review-test", binding, executionId, status: "running", cycle: 0, maxCycles: reviewBase ? 1 : 6,
       currentStep: "ready", nextStep: reviewBase ? "evaluate" : "implement", evaluations: [], history: [] };
   }
   async progress(currentStep: string, nextStep: string) {
@@ -117,7 +117,7 @@ export class Development {
   }
   async begin() {
     assert(!this.reviewBase, "Review-only workflow cannot allocate implementation");
-    assert(this.state.status === "running" && this.repairCycle < 4 && (this.state.cycle === 0 || this.state.history.length === this.state.cycle), "Cycle not ready or exhausted");
+    assert(this.state.status === "running" && this.repairCycle < this.state.maxCycles && (this.state.cycle === 0 || this.state.history.length === this.state.cycle), "Cycle not ready or exhausted");
     await this.closeAgents(); this.agents.clear();
     this.state.cycle++; this.repairCycle++; this.state.repairCycle = this.repairCycle; this.state.evaluations = [];
     this.implementation = await this.sources.create(`c${this.state.cycle}-implementer`, this.request.member, this.state.candidate ?? this.request.baseCommit);

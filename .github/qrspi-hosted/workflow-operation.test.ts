@@ -99,7 +99,7 @@ test('MCP negotiation, strict framing fields, notifications and discovery are bo
   assert.equal(initialized.result.protocolVersion,protocolVersion);
   assert.deepEqual(initialized.result.capabilities,{tools:{listChanged:false}});
   const listed:any=await mcp({jsonrpc:'2.0',id:1,method:'tools/list'},host); assert.equal(listed.result.tools.length,1);
-  assert.equal(listed.result.tools[0].inputSchema.oneOf.length,9);
+  assert.equal(listed.result.tools[0].inputSchema.oneOf.length,11);
   assert.equal(await mcp({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:17}},host),undefined);
   for(const input of [{jsonrpc:'1.0',id:1,method:'ping'},{jsonrpc:'2.0',id:[],method:'ping'},{jsonrpc:'2.0',id:1,method:'ping',extra:true},{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'other',arguments:{}}},{jsonrpc:'2.0',id:1,method:'resources/list'}]) assert((await mcp(input,host) as any).error);
 }));

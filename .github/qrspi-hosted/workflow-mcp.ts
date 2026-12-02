@@ -3,18 +3,19 @@ import { object } from './workflow-contract.ts';
 import { assert } from './core.ts';
 import { dispatch, operations, type Host } from './workflow-operation.ts';
 import { configuredHost } from './workflow-operation-cli.ts';
+import {reviewPublicationTool} from './review-publication.ts';
 
 // Deliberately bounded MCP stdio server. No HTTP, auth broker, sessions store,
 // background execution or MCP cancellation-to-provider translation.
 export const protocolVersion = '2024-11-05';
-const fields = {schemaVersion:{const:1},operationId:{type:'string',minLength:1,maxLength:4096},operation:{enum:operations},name:{enum:operations},request:{type:'object'},runtime:{type:'string',minLength:1},task:{type:'string',minLength:1},runId:{type:'string',pattern:'^[a-f0-9]{64}$'},timeoutSeconds:{type:'number',minimum:0,maximum:86400}};
-const extras = {list:[],describe:['name'],validate:['request'],run:['runtime','request'],task:['task'],status:['runId'],inspect:['runId'],cancel:['runId'],wait:['runId','timeoutSeconds']};
+const fields = {schemaVersion:{const:1},operationId:{type:'string',minLength:1,maxLength:4096},operation:{enum:operations},name:{enum:operations},workflow:{type:'object'},request:{type:'object'},runtime:{type:'string',minLength:1},task:{type:'string',minLength:1},runId:{type:'string',pattern:'^[a-f0-9]{64}$'},timeoutSeconds:{type:'number',minimum:0,maximum:86400}};
+const extras = {list:[],describe:['name'],validate:['request'],run:['runtime','request'],task:['task'],status:['runId'],inspect:['runId'],evidence:['runId'],cancel:['runId'],wait:['runId','timeoutSeconds']};
 export const tool = {
   name:'workflow_operation', description:'Private host workflow operations v1. Exact pinned explicit requests only. list reports configured support; no chooser/browser/Docker/Actions. run is foreground; wait only observes; cancel requests provider cancellation, not confirmation. inspect may contain private evidence. No methodology approval.',
-  inputSchema:{type:'object',oneOf:operations.map(name=>{
+   inputSchema:{type:'object',oneOf:[...operations.map(name=>{
     const keys = ['schemaVersion','operationId','operation',...extras[name]];
     return {type:'object',additionalProperties:false,required:keys,properties:{...Object.fromEntries(keys.map(k=>[k,fields[k as keyof typeof fields]])),operation:{const:name}}};
-  })}
+  }),{type:'object',additionalProperties:false,required:['schemaVersion','operationId','operation','workflow'],properties:{schemaVersion:fields.schemaVersion,operationId:fields.operationId,operation:{const:'describe'},workflow:fields.workflow}}]}
 };
 export async function mcp(message: any, host: Host): Promise<unknown> {
   const id = typeof message?.id === 'string' || (typeof message?.id === 'number' && Number.isSafeInteger(message.id)) ? message.id : null;
@@ -34,9 +35,14 @@ export async function mcp(message: any, host: Host): Promise<unknown> {
         assert(message.params.protocolVersion === protocolVersion,'Unsupported MCP protocol version');
         result={protocolVersion,capabilities:{tools:{listChanged:false}},serverInfo:{name:'pinned-workflow-operations',version:'1.0.0'}}; break;
       case 'ping': object(message.params ?? {},[]); result={}; break;
-      case 'tools/list': object(message.params ?? {},[]); result={tools:[tool]}; break;
+      case 'tools/list': object(message.params ?? {},[]); result={tools:[tool,...(host.publishReview?[reviewPublicationTool]:[])]}; break;
       case 'tools/call': {
         object(message.params,['name','arguments']);
+        if(message.params.name===reviewPublicationTool.name && host.publishReview){
+          try {const outcome=await host.publishReview(message.params.arguments);result={content:[{type:'text',text:JSON.stringify(outcome)}],isError:false};}
+          catch {result={content:[{type:'text',text:'Publication failed or uncertain. Inspect the retained request before retry; do not allocate replacement identity.'}],isError:true};}
+          break;
+        }
         if(message.params.name !== tool.name) return error(-32602,'Unknown tool');
         const outcome = await dispatch(message.params.arguments,host);
         result={content:[{type:'text',text:JSON.stringify(outcome)}],isError:!outcome.ok}; break;

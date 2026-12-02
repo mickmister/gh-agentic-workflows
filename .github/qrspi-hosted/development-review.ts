@@ -15,7 +15,7 @@ import { nativeSummary } from "./analyze-native.ts";
 
 /** Compact source/check/environment evidence, not duplicated raw session archives. */
 export async function initialReviewEvidence(read: (name: string) => Promise<any>, cycle: number) {
-  assert(Number.isSafeInteger(cycle) && cycle >= 1 && cycle <= 12, "Invalid review cycle");
+  assert(Number.isSafeInteger(cycle) && cycle >= 1 && cycle <= 18, "Invalid review cycle");
   const [source, verification, environment, outcomes, finalization, invocation, retentionIntent, retention] = await Promise.all([
     read("source-vector.json"), read(`cycles/${cycle}/verification.json`), read(`cycles/${cycle}/environment.json`),
     read(`cycles/${cycle}/verification-outcomes.json`), read("finalization-failure.json"),
@@ -58,13 +58,13 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     }
     assert(area === "evidence" && operation === "read", "Review author has only assignment and read-only evidence capabilities");
     const name = args.name, offset = args.offset ?? 0;
-    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result|(?:invocation-)?finalization-failure)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:environment|verification-outcomes|pre-publication|candidate-publication(?:-intent)?)\.json$|^cycles\/(?:[1-9]|1[0-2])\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:effects\/[a-f0-9]{40}\/r[0-2]\/)?(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
+    assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result|(?:invocation-)?finalization-failure)\.json$|^cycles\/(?:[1-9]|1[0-8])\/(?:environment|verification-outcomes|pre-publication|candidate-publication(?:-intent)?)\.json$|^cycles\/(?:[1-9]|1[0-8])\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:effects\/[a-f0-9]{40}\/r[0-2]\/)?(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
       deep && typeof name === "string" && /^(?:evidence\/(?:chunks\/\d{6}|spans\/[a-f0-9]{16})|review-author\/(?:native|draft)|errors\/[1-9]\d*-[1-9]\d*|engine)\.json$/.test(name), "Evidence reference outside assigned development execution");
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     let value = await read(name);
     let resolvedName = name;
     let failureName: string | undefined;
-    if (deep && /^cycles\/(?:[1-9]|1[0-2])\/native\//.test(name)) {
+    if (deep && /^cycles\/(?:[1-9]|1[0-8])\/native\//.test(name)) {
       const interruptedName = name.replace("/native/", "/interrupted/");
       const interrupted = await read(interruptedName);
       if (interrupted !== undefined) { resolvedName = interruptedName; value = interrupted; }
@@ -82,7 +82,7 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
     if (value === undefined) return { name, available: false };
     assert(args.view === undefined || args.view === "summary", "Unknown evidence view");
     if (args.view === "summary") {
-      assert(/^cycles\/(?:[1-9]|1[0-2])\/(?:native|interrupted)\//.test(name), "Summary view requires a role archive");
+      assert(/^cycles\/(?:[1-9]|1[0-8])\/(?:native|interrupted)\//.test(name), "Summary view requires a role archive");
       const archive = value as any;
       const rows = (archive.native ?? []).map((row: any) => typeof row === "string" ? JSON.parse(row) : row);
       value = { summary: nativeSummary(archive), sampled: true, retainedRows: rows.length,

@@ -1,7 +1,7 @@
 # Callable bounded development
 
 Methodology ID: `implement-review-test`. Owner: `task-cx3`; delivery/review: `task-16a.7`.
-Spec Kit owns the four-cycle repair loop, the bounded destination-integration
+Spec Kit owns the six-cycle-per-round repair loop, the bounded destination-integration
 loop, and the configured reviewer/tester parallel fan-out.
 The thin TypeScript integration supplies shared source/session/evidence mechanics;
 there is no alternate execution backend or custom scheduling loop.
@@ -47,9 +47,10 @@ Deferred analysis uses that current status rather than an older successful
 result contract. Cleanup errors do not replace the original failure.
 
 The native integration loop permits two destination-integration rounds, with up
-to four repair cycles per round (twelve candidate cycles including the initial
+to six repair cycles per round (eighteen candidate cycles including the initial
 round). Review/inspection evidence and status projections support that total;
-the per-round repair ceiling remains four.
+the per-round repair ceiling is six. Historical four-cycle records remain readable
+with their original twelve-cycle total. Review-only evaluates one exact candidate.
 
 Returned command tails (32 KB per stream) are a view of full private logs. The
 tail's `truncated` flag does not terminate a command. Evidence/output retention

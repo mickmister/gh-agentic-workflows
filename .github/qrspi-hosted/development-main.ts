@@ -24,12 +24,13 @@ import { developmentStatus } from "./development-status.ts";
 import { indexDevelopment, updateRunIndex } from "./run-index.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 import { privateCommandDiagnostic } from "./publication-command.ts";
+import { fileURLToPath } from "node:url";
 
-async function main() {
+export async function main(options: { definition?: string; reviewBase?: string; candidate?: string; sourceRepository?: string; request?: unknown } = {}) {
   const env = process.env;
   const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Development execution requires a trusted operator");
-  const request = developmentRequest(JSON.parse(env.DEVELOPMENT_REQUEST!));
+  const request = developmentRequest(options.request ?? JSON.parse(env.DEVELOPMENT_REQUEST!));
   const suppliedContext = JSON.parse(env.NUGS_WORKSPACE_SEED!);
   const seed = developmentContext(request.schemaVersion === 2 && env.DEVELOPMENT_DEFAULT_CONTEXT === "true"
     ? { schema_version: 2, workspace: suppliedContext.workspace, workspace_ref: suppliedContext.workspace_ref, engagement: suppliedContext.engagement }
@@ -41,7 +42,8 @@ async function main() {
   const key = `development/${digest(binding)}`, store = new PrivateStore();
   if (env.DEVELOPMENT_OPERATION === "inspect") { console.log(JSON.stringify(await inspectDevelopment(store, key, binding))); return; }
   assert(request.schemaVersion !== 2 || request.baseCommit === undefined, "New standalone work resolves configured branches; remove the obsolete baseCommit argument");
-  assert(env.ALLOW_SOURCE_EFFECTS === "true", "Explicit bound source authority required");
+  assert(options.reviewBase || env.ALLOW_SOURCE_EFFECTS === "true", "Explicit bound source authority required");
+  if (options.reviewBase) assert(request.schemaVersion===2 && request.publishCandidate !== true && request.delivery === undefined && /^[a-f0-9]{40}$/.test(options.reviewBase) && /^[a-f0-9]{40}$/.test(options.candidate ?? ""), "Review-only cannot publish or deliver source");
   assert(env.DEVELOPMENT_OPERATION === "run" && env.QRSPI_HOME && env.GITHUB_ULTIMATE_ROOT, "Unknown development operation or missing bootstrap/protocol checkout");
   const home = join(env.QRSPI_HOME, "development"), executionId = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`, protocolRoot = env.GITHUB_ULTIMATE_ROOT;
   mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -62,7 +64,7 @@ async function main() {
     return result;
   };
   const evidence = new ExecutionEvidence(binding, executionId, (suffix, value) => save(`evidence/${suffix}`, value));
-  await finalizeDevelopmentInvocation(async () => {
+  return await finalizeDevelopmentInvocation(async () => {
     const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
     let publicationDiagnostic = 0;
     const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
@@ -75,10 +77,17 @@ async function main() {
       await save("bead.json", readBeads(workspace.root, "show", request.bead));
     }
     const member = workspace.members.find(m => m.path === request.member); assert(member, "Requested source member not declared");
+    assert(!options.sourceRepository || member.repository===options.sourceRepository, "Review source repository does not match workspace membership");
     const directory = sourceDirectory(workspace.root, workspace.members, member.path);
     if (request.baseCommit) {
       await github.git(directory, ["fetch", "--quiet", "origin", request.baseCommit], member.repository);
       localGit(directory, ["merge-base", "--is-ancestor", request.baseCommit, member.commit]); member.commit = request.baseCommit;
+    }
+    if (options.candidate) {
+      await github.git(directory, ["fetch", "--quiet", "origin", options.candidate], member.repository);
+      await github.git(directory, ["fetch", "--quiet", "origin", options.reviewBase!], member.repository);
+      localGit(directory, ["merge-base", "--is-ancestor", options.reviewBase!, options.candidate]);
+      member.commit = options.candidate;
     }
     const resolvedRequest = resolveDevelopmentRequest(request, workspace.members);
     let cacheReceipt: Awaited<ReturnType<typeof prefetchDevelopmentCache>> = { status: "disabled" };
@@ -89,14 +98,14 @@ async function main() {
       finally { localGit(directory, ["worktree", "remove", "--force", cacheTask]); }
     }
     await save("nix-cache.json", cacheReceipt);
-    const sources = new Sources(workspace.root, home, workspace.members, github, true, request.process);
+    const sources = new Sources(workspace.root, home, workspace.members, github, !options.reviewBase, request.process);
     await save("source-vector.json", { members: workspace.members, manifest: workspace.manifest, request: resolvedRequest });
-    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { delivery: { read } });
+    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { definition: options.definition, reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
     await evidence.flush();
     assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();
     await save("progress.json", state);
-    const delivery = (await read("delivery.json") ?? { status: "blocked", reason: state.status === "exhausted" ? "budget-exhausted" : "candidate-not-accepted", candidate: state.candidate, receipts: [] }) as DevelopmentDelivery;
+    const delivery = (await read("delivery.json") ?? { status: "blocked", reason: options.reviewBase ? "review-only-no-source-delivery" : state.status === "exhausted" ? "budget-exhausted" : "candidate-not-accepted", candidate: state.candidate, receipts: [] }) as DevelopmentDelivery;
     if (!await read("delivery.json")) await save("delivery.json", delivery);
     deliveryState = delivery.status;
     state.currentStep = "prepare-initial-review"; state.nextStep = "deferred-evidence-analysis";
@@ -122,7 +131,8 @@ async function main() {
     await store.put(`${key}/admission.json`, { binding, executionId, requestHash: digest(request), outcome: "settled", status: state.status, delivery: delivery.status });
     output("status", delivery.status); output("candidate", state.candidate!); output("result_reference", key); output("report_url", publication.link);
     console.log(JSON.stringify({ delivery: delivery.status, candidate: state.candidate, reviewUrl: publication.link, analysis: "pending" }));
-    assert(delivery.status === "delivered", "Development did not deliver source; blocked review and evidence retained");
+    assert(options.reviewBase || delivery.status === "delivered", "Development did not deliver source; blocked review and evidence retained");
+    return { status: "completed", acceptance: state.status, candidate: state.candidate, reportUrl: publication.link, reference: key, resultContract };
   }, () => evidence.close(), async error => {
     await retainDevelopmentInvocationFailure(binding, executionId, read, save);
     // Expensive native/OTLP decoding belongs to the dependent analysis job.
@@ -130,4 +140,4 @@ async function main() {
       { message: error instanceof Error ? error.message : "Development failure", publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)))));
   });
 }
-await main().catch(() => { console.error("Development invocation failed; inspect retained evidence without replay."); process.exitCode = 1; });
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main().catch(() => { console.error("Development invocation failed; inspect retained evidence without replay."); process.exitCode = 1; });

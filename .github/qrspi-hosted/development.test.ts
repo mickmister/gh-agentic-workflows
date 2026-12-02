@@ -297,7 +297,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         const accepted = mode === "retry" || mode === "standalone" || mode === "standalone-three";
         assert.equal(result.status, accepted ? "accepted" : "exhausted");
         const count = developmentEvaluators(request).length;
-        assert.equal(result.cycle, mode === "standalone" || mode === "standalone-three" ? 1 : mode === "retry" ? 2 : 4); assert.equal(maximum, count);
+        assert.equal(result.cycle, mode === "standalone" || mode === "standalone-three" ? 1 : mode === "retry" ? 2 : 6); assert.equal(maximum, count);
         assert.equal(result.evaluations.length, count); assert.equal(new Set(result.evaluations.map(e => e.sessionId)).size, count);
         assert(result.history.every(h => h.evaluations.every(e => e.candidate === h.candidate) && h.testsPassed === (!["failed-tests", "standalone-no-checks", "standalone-failed-checks"].includes(mode))));
         if (mode.startsWith("standalone")) {

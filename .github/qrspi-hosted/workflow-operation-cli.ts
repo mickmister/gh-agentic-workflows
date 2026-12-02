@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { dispatch, type Host, type Result } from './workflow-operation.ts';
 import { localHost } from './workflow-operation-local.ts';
 import { assert } from './core.ts';
+import {actionsHost,type ActionsConfig} from './workflow-actions.ts';
+import {Runs} from './workflow-run.ts';
+import {publishReviewPacket} from './review-publication.ts';
 export async function cli(input: string, host: Host): Promise<Result> {
   let value: unknown; try { value = JSON.parse(input); } catch { value = null; }
   return dispatch(value,host);
@@ -14,7 +17,10 @@ export async function configuredHost(args: string[], signal?: AbortSignal) {
     flags[args[i]]=args[i+1];
   }
   assert(flags['--state-dir'],'Explicit private state directory required');
-  return localHost(flags['--state-dir'],flags['--config'] ? JSON.parse(await readFile(flags['--config'],'utf8')) : undefined,signal);
+  const config=flags['--config'] ? JSON.parse(await readFile(flags['--config'],'utf8')) : undefined;
+  const host=config?.runtime==='github-actions' ? actionsHost(new Runs(flags['--state-dir']),config as ActionsConfig) : localHost(flags['--state-dir'],config,signal);
+  if(config?.review) host.publishReview=input=>publishReviewPacket(input,config.review);
+  return host;
 }
 export async function main(args: string[]) {
   const controller = new AbortController();

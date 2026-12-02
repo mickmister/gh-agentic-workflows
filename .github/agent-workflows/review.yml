@@ -1,4 +1,22 @@
 schema_version: '1.0'
+x-host:
+  module: .github/agent-workflows/review-host.ts
+  capabilities: [pi-native, execute-tests]
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [assignment, source, baseCommit]
+    properties:
+      assignment: {type: object}
+      source:
+        type: object
+        additionalProperties: false
+        required: [repository, commit, member]
+        properties:
+          repository: {type: string, pattern: '^[\w.-]+/[\w.-]+$'}
+          commit: {type: string, pattern: '^[a-f0-9]{40}$'}
+          member: {type: string, minLength: 1}
+      baseCommit: {type: string, pattern: '^[a-f0-9]{40}$'}
 workflow:
   id: review-test
   name: Two independent reviewers and tester

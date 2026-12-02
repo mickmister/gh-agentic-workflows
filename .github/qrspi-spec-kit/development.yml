@@ -1,4 +1,13 @@
 schema_version: '1.0'
+x-host:
+  module: .github/agent-workflows/development-host.ts
+  capabilities: [pi-native, execute-tests]
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [assignment]
+    properties:
+      assignment: {type: object}
 workflow:
   id: implement-review-test
   name: Implement then configured reviewers and tester
@@ -19,7 +28,7 @@ steps:
       - id: cycles
         type: do-while
         condition: "{{ steps.assess.output.data.retry }}"
-        max_iterations: 4
+        max_iterations: 6
         steps:
           - id: begin
             type: shell

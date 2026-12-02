@@ -14,7 +14,7 @@ import { updateRunIndex } from "./run-index.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 import { privateCommandDiagnostic } from "./publication-command.ts";
 
-async function main() {
+export async function main() {
   const env = process.env;
   const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Trusted analysis operator required");
@@ -48,7 +48,7 @@ async function main() {
       diagnostic: (value, signal) => store.put(`${key}/analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }); docs.ready(seed);
     const p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
     const initial = await read("result.json"), retained = await read("progress.json");
-    const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 4,
+    const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 6,
       currentStep: "startup-incomplete", nextStep: "inspect-retained-evidence", evaluations: [], history: [] };
     assert(digest(state.binding) === digest(binding) && state.executionId === executionId, "Analysis progress binding mismatch");
     let assessment: unknown;
@@ -80,6 +80,7 @@ async function main() {
     await status("complete");
     await project({ ...state, currentStep: "analysis-complete", nextStep: "human-review" }, { delivery: delivery.status, analysis: "complete", reviewUrl: publication.link }, true);
     console.log(JSON.stringify({ delivery: delivery.status, analysis: "complete", reviewUrl: publication.link }));
+    return {analysis:'complete',reportUrl:publication.link};
   } catch (error) {
     await status("failed");
     const state = await read("progress.json"), initial = await read("result.json");
@@ -90,4 +91,4 @@ async function main() {
     throw error;
   } finally { await evidence.close(); }
 }
-await main().catch(() => { console.error("Deferred analysis failed; retain the original delivery/review and inspect without replay."); process.exitCode = 1; });
+if (process.argv[1] === new URL(import.meta.url).pathname) await main().catch(() => { console.error("Deferred analysis failed; retain the original delivery/review and inspect without replay."); process.exitCode = 1; });
