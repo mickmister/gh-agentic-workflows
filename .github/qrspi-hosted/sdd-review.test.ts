@@ -67,18 +67,23 @@ test('recovery extracts one settled retained answer above the legacy 8KB limit w
 });
 
 test('competing human continuations use provider conditional create, not preflight writes',async()=>{
-  let claimed=false,requests=0;
+  let claimed=false,requests=0,etag='"claim"';
   const server=createServer(async(req,res)=>{
-    requests++;assert.equal(req.method,'PUT');assert.equal(req.headers['if-none-match'],'*');
-    const conflict=claimed;claimed=true;for await(const _ of req){}
+    requests++;assert.equal(req.method,'PUT');
+    const conflict=req.headers['if-match']?req.headers['if-match']!==etag:claimed;
+    if(!req.headers['if-match'])assert.equal(req.headers['if-none-match'],'*');
+    if(!conflict){if(claimed)etag='"successor"';claimed=true;}for await(const _ of req){}
     if(conflict)res.writeHead(412,{'content-type':'application/xml'}).end('<Error><Code>PreconditionFailed</Code></Error>');
-    else res.writeHead(200,{etag:'"claim"'}).end();
+    else res.writeHead(200,{etag}).end();
   });
   await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
   const store=new PrivateStore({S3_CACHE_URL:`http://127.0.0.1:${(server.address() as any).port}`,S3_CACHE_BUCKET:'test',S3_CACHE_ACCESS_KEY_ID:'test',S3_CACHE_SECRET_ACCESS_KEY:'test',S3_CACHE_PATH_STYLE:'true'});
   try{
     const results=await Promise.allSettled([1,2].map(id=>claimPrivateRecord(store,'sdd/test/continuation-claim.json',{id},AbortSignal.timeout(5000))));
     assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(requests,2);
+    await assert.rejects(claimPrivateRecord(store,'sdd/test/continuation-claim.json',{id:3},AbortSignal.timeout(5000),'"stale"'));
+    await claimPrivateRecord(store,'sdd/test/continuation-claim.json',{id:3},AbortSignal.timeout(5000),'"claim"');
+    await assert.rejects(claimPrivateRecord(store,'sdd/test/continuation-claim.json',{id:4},AbortSignal.timeout(5000),'"claim"'));
   }finally{store.client.destroy();await new Promise<void>(ok=>server.close(()=>ok()));}
 });
 
@@ -197,7 +202,11 @@ test('production host round trip uses published nugs, exact protocol, local S3 a
   try{
     const url=`http://127.0.0.1:${(server.address() as any).port}`,remote=join(root,'storage.git');
     execFileSync('git',['init','--bare','--quiet',remote]);
-    Object.assign(process.env,{HOME:root,XDG_CONFIG_HOME:join(root,'config'),XDG_CACHE_HOME:join(root,'cache'),PATH:resolve('node_modules/.bin')+':'+old.PATH,
+    const bin=join(root,'bin');await mkdir(bin);
+    // Test-only guard delegates to the unchanged published CLI. It reproduces
+    // bootstrap Git authentication's dependence on the trusted host HOME.
+    await writeFile(join(bin,'nugs'),`#!/bin/sh\n[ "$HOME" = "${root}" ] || exit 71\nexec "${resolve('node_modules/.bin/nugs')}" "$@"\n`,{mode:0o700});
+    Object.assign(process.env,{HOME:root,XDG_CONFIG_HOME:join(root,'config'),XDG_CACHE_HOME:join(root,'cache'),PATH:bin+':'+resolve('node_modules/.bin')+':'+old.PATH,
       NUGS_STORAGE_URL:remote,REVIEW_REPOSITORY:'test/storage',REVIEW_APP_URL:'https://example.test/',REVIEW_WORKSPACE:'fixture',QRSPI_HOME:root,
       NUGS_WORKSPACE_SEED:JSON.stringify({schema_version:2,workspace:'fixture',workspace_ref:'ws-'+'a'.repeat(32),engagement:'test'}),
       WORKFLOW_SPECIFY:specify,INFERENCE_BASE_URL:url+'/v1',INFERENCE_API_KEY:'synthetic',WORKFLOW_MODEL:'fixture-model',DEVELOPMENT_OPERATORS:'github:123',

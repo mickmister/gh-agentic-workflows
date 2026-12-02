@@ -37,7 +37,15 @@ export async function run({request,definition}:{request:Request;definition:strin
     const archive=(await store.read(`${key}/invocations/${digest(input.failedRequestId)}/native.json`))?.value;
     recovered=recoverSpecification(identity,archive,{requestId:input.failedRequestId,engine:input.failedEngine,
       workspace:request.workspace.handle,workspaceRef:request.workspace.ref});
-    await claimPrivateRecord(store,`${key}/recovery-claim.json`,{requestId:request.requestId,failedRequestId:input.failedRequestId},AbortSignal.timeout(30000));
+    const prior=await store.read(`${key}/recovery-claim.json`);
+    if(prior) {
+      assert(input.failedRecoveryRequestId===prior.value.requestId,'Recovery already claimed; inspect its invocation');
+      const previousKey=`workflows/${digest({requestId:input.failedRecoveryRequestId})}`;
+      const previous=(await store.read(`${previousKey}/identity.json`))?.value.request;
+      assert(previous?.inputs.operation==='recover' && previous.inputs.failedRequestId===input.failedRequestId &&
+        previous.workspace.handle===request.workspace.handle && await store.read(`${previousKey}/failure.json`),'Prior recovery not confirmed failed');
+    }
+    await claimPrivateRecord(store,`${key}/recovery-claim.json`,{requestId:request.requestId,failedRequestId:input.failedRequestId},AbortSignal.timeout(30000),prior?.etag);
     await mkdir(join(home,'results'),{mode:0o700});
     await writeFile(join(home,'results/specify.json'),JSON.stringify(recovered.result),{mode:0o600,flag:'wx'});
   } else assert(input.operation==='start','Unsupported SDD operation');
@@ -61,7 +69,9 @@ export async function run({request,definition}:{request:Request;definition:strin
   if(!recovered)await configurePi(home,{setEnvironment:false});
   await chmod(fileURLToPath(new URL('pi-step.ts',import.meta.url)),0o700);
   const yaml=join(home,'workflow.yml');await writeFile(yaml,definition,{mode:0o600});
-  const env:NodeJS.ProcessEnv={...process.env,HOME:home,PI_CODING_AGENT_DIR:join(home,'pi'),SDD_HOME:home,
+  // Trusted shell publication retains bootstrap HOME/.gitconfig credentials.
+  // Only the Pi adapter switches HOME to its isolated agent directory.
+  const env:NodeJS.ProcessEnv={...process.env,PI_CODING_AGENT_DIR:join(home,'pi'),SDD_HOME:home,
     SDD_TIMEOUT_SECONDS:String(request.policy.timeoutSeconds),
     SPECKIT_INTEGRATION_PI_EXECUTABLE:fileURLToPath(new URL('pi-step.ts',import.meta.url)),
     SDD_STEP:fileURLToPath(new URL('step.ts',import.meta.url))};
@@ -76,6 +86,6 @@ export async function run({request,definition}:{request:Request;definition:strin
     process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
     // Compact stage results/checkpoints are saved before this bounded archive.
     await store.put(`${key}/invocations/${digest(request.requestId)}/native.json`,{files:await nativeFiles(join(home,'pi-sessions')),
-      engine:await nativeFiles(join(home,'engine'))}, {create:true},AbortSignal.timeout(30000));
+      engine:await nativeFiles(join(home,'engine')),state:await nativeFiles(join(home,'.specify/workflows/runs'))}, {create:true},AbortSignal.timeout(30000));
   }
 }

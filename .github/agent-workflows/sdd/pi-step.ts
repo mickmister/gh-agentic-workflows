@@ -20,6 +20,7 @@ env.WORKFLOW_RESULT_MAX_BYTES='32768';
 env.WORKFLOW_PROMPT_FILE=promptFile;
 for(const key of ['PATH','HOME','PI_CODING_AGENT_DIR','INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL','WORKFLOW_MODEL_METADATA'])
   if(process.env[key])env[key]=process.env[key];
+env.HOME=home;env.PI_CODING_AGENT_DIR=join(home,'pi');
 const result=await command([process.execPath,'--experimental-strip-types',fileURLToPath(new URL('../../qrspi-hosted/workflow-pi.ts',import.meta.url)),...args],
   {directory:join(home,'commands',stage),cwd:home,env,seconds:Number(process.env.SDD_TIMEOUT_SECONDS)});
 const native=JSON.parse(result.stdout); assert(native.nativeVerified && typeof native.result==='string','Native SDD result missing');

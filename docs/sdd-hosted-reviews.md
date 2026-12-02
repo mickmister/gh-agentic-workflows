@@ -99,6 +99,13 @@ recovery claim and publishes that retained answer under a new invocation. It wil
 not recover an already-published checkpoint or overwrite retained stage output.
 The recovered checkpoint is bound to the recovery engine for later continuation.
 
+If an earlier recovery failed before saving any stage or checkpoint, a new
+explicit recovery may name `failedRecoveryRequestId`. The host verifies that
+invocation's failure and original binding, then transfers the observed recovery
+claim with provider-side `If-Match`. It does not steal an active or uncertain
+claim. Trusted publication shells retain bootstrap HOME and its Git credential
+configuration; only the inference subprocess receives the isolated agent HOME.
+
 SDD authoring explicitly permits a bounded 32KB result because specification and
 form are returned together. The shared tool-less Pi adapter retains its 8KB
 default; only a trusted host environment can select a limit up to 64KB. This is
