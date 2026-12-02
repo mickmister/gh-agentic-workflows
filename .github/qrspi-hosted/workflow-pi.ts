@@ -35,13 +35,14 @@ if(configuration) {
     const target=join(snapshot,resource.path);
     await mkdir(dirname(target),{recursive:true,mode:0o700});
     const content=await readFile(join(process.env.HOME!,resource.path),'utf8');
-    assert(digest(content)===resource.digest,'Pinned resource changed before launch');
+    assert((configuration.mutablePaths ?? []).includes(resource.path) || digest(content)===resource.digest,'Pinned resource changed before launch');
     await writeFile(target,content,{mode:0o600,flag:'wx'});
   }
   cwd=join(snapshot,configuration.cwd);
   await mkdir(cwd,{recursive:true,mode:0o700});
   // Explicit selection avoids ancestor context/skills and inherited project trust.
   configuration.snapshot=snapshot;
+  configuration.editRoot=process.env.HOME;
   await writeFile(join(dir,'native-policy.json'),JSON.stringify(configuration),{mode:0o600});
   await writeFile(join(dir,'mcp.json'),JSON.stringify(configuration.mcp),{mode:0o600});
   env.WORKFLOW_NATIVE_POLICY=join(dir,'native-policy.json');
@@ -59,5 +60,9 @@ child.stdin.end(`You are the graph-assigned ${role}, not an orchestrator. ${conf
 const code = await new Promise<number|null>((ok,fail)=>{child.once('error',fail);child.once('close',ok);});
 await writeFile(join(dir,'output.json'),JSON.stringify({stdout,stderr,code,truncated:bytes>2_000_000}),{mode:0o600});
 assert(code===0 && bytes<=2_000_000,'Native Pi failed or output truncated');
-const verification=verifyNative((await readFile(native,'utf8')).split('\n'));
-console.log(JSON.stringify({schemaVersion:1,id,role,nativeVerified:true,verification,methodologyAcceptance:null}));
+const lines=(await readFile(native,'utf8')).split('\n');
+const verification=verifyNative(lines);
+const last=lines.filter(Boolean).map(line=>JSON.parse(line)).filter(row=>row.type==='message' && row.message?.role==='assistant').at(-1).message;
+const result=last.content.filter((part:any)=>part.type==='text').map((part:any)=>part.text).join('\n');
+assert(Buffer.byteLength(result)<=8192,'Native result exceeds private workflow bound');
+console.log(JSON.stringify({schemaVersion:1,id,role,nativeVerified:true,verification,result,methodologyAcceptance:null}));

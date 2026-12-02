@@ -43,7 +43,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       {name:'mcp__catalog__publish',arguments:'{}'},
       {name:'bash',arguments:JSON.stringify({command:'echo FORBIDDEN'})},
     ] : [];
-    const delta=toolCalls.length ? {role:'assistant',tool_calls:toolCalls.map((f,i)=>({index:i,id:'call-'+i,type:'function',function:f}))} : {role:'assistant',content:'Native synthetic completion'};
+    const delta=toolCalls.length ? {role:'assistant',tool_calls:toolCalls.map((f,i)=>({index:i,id:'call-'+i,type:'function',function:f}))} : {role:'assistant',content:full.includes('investigator')?'DISTINCTIVE_PRIVATE_FINDING_729':'Native synthetic completion'};
     res.writeHead(200,{'content-type':'text/event-stream'});
     res.write('data: '+JSON.stringify({id:'native',object:'chat.completion.chunk',model:'fixture-model',choices:[{index:0,delta,finish_reason:null}]})+'\n\n');
     res.end('data: '+JSON.stringify({id:'native',object:'chat.completion.chunk',choices:[{index:0,delta:{},finish_reason:toolCalls.length?'tool_calls':'stop'}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}})+'\n\ndata: [DONE]\n\n');
@@ -119,6 +119,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       }
       assert.equal(calls.length-before,4);
       const messages=JSON.stringify(calls.slice(before)); assert(messages.includes('PINNED_'+name+'_PROMPT')); assert(!messages.includes('DIRTY')); assert(!messages.includes('UNAUTHORIZED_'));
+      if(name==='beta') assert(JSON.stringify(calls.slice(before).filter(c=>JSON.stringify(c.messages).includes('Synthesize'))).includes('DISTINCTIVE_PRIVATE_FINDING_729'));
       const homes=sessions.map(id=>join(execution,'pi-sessions',id));assert.equal(new Set(homes).size,2);
     }
     // Cancellation after native MCP initialization and first provider arrival.
@@ -245,5 +246,73 @@ test('native test helper and loop acceptance execute in Spec Kit without inferen
     const accepted=await executePrepared({graph,files,request,definitionDigest:digest(graph),engine:result.engine},join(root,'accepted'));
     assert.equal(accepted.state,'completed');assert.equal(accepted.methodologyAcceptance,null);
     assert.equal(await readFile(join(root,'accepted','helper-executed'),'utf8'),'accepted');
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('native development edits only isolated authorized source; graph owns reviews/tests, inputs and models', {timeout:120000}, async()=>{
+  const root=await mkdtemp(join(homedir(),'native-development-')), old={...process.env};
+  const calls:any[]=[];
+  let rejectEdit=false;
+  const server=createServer(async(req,res)=>{
+    let raw='';for await(const part of req) raw+=part;
+    const body=JSON.parse(raw);calls.push(body);
+    const prior=body.messages.some((m:any)=>m.role==='tool');
+    const edit=body.model==='implementation-model';
+    const tools=prior?[]:edit?[
+      {name:'native_edit',arguments:JSON.stringify({path:'agents/development/value.mjs',content:`export const value = ${rejectEdit?0:42};`})},
+      {name:'native_edit',arguments:JSON.stringify({path:'agents/development/check.mjs',content:'bypass'})},
+      {name:'native_edit',arguments:JSON.stringify({path:'../escape',content:'escape'})}
+    ]:[{name:'read',arguments:JSON.stringify({path:'agents/development/value.mjs'})}];
+    const delta=tools.length?{role:'assistant',tool_calls:tools.map((f,i)=>({index:i,id:'c'+i,type:'function',function:f}))}:{role:'assistant',content:'Private synthetic development result'};
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end('data: '+JSON.stringify({id:'dev',object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta,finish_reason:null}]})+'\n\ndata: '+JSON.stringify({id:'dev',object:'chat.completion.chunk',choices:[{index:0,delta:{},finish_reason:tools.length?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
+  });
+  await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));
+  try {
+    Object.assign(process.env,{INFERENCE_BASE_URL:`http://127.0.0.1:${(server.address() as any).port}/v1`,INFERENCE_API_KEY:'synthetic',WORKFLOW_MODEL:'different-default'});
+    const checkout=join(root,'checkout'), dir=join(checkout,'agents/development');await mkdir(dir,{recursive:true});
+    for(const f of ['workflow.yml','editor.json','reader.json','value.mjs','check.mjs']) await copyFile(new URL('fixtures/native/development/'+f,import.meta.url),join(dir,f));
+    const git=async(args:string[])=>(await exec('git',args,{cwd:checkout})).stdout.trim();
+    await git(['init','-q']);await git(['add','.']);await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','development fixture']);
+    const binding={repository:'owner/repo',checkout,workspace:{handle:'isolated',ref:'one'},capabilities:['pi-native','execute-tests'],native:{tools:['native_edit','read'],mcpDigests:[],writePaths:['agents/development/value.mjs']}};
+    const request=validateRequest({schemaVersion:1,requestId:'develop',mode:'workflow',workflow:{repository:binding.repository,commit:await git(['rev-parse','HEAD']),path:'agents/development/workflow.yml'},inputs:{task:'return the distinctive value 42'},sources:[],workspace:binding.workspace,policy:{capabilities:binding.capabilities,timeoutSeconds:60}});
+    const prepared=await prepare(request,binding);
+    await assert.rejects(prepare(request,{...binding,native:{...binding.native,writePaths:[]}}),/edit exceeds/);
+    const execution=join(root,'execution'), result=await executePrepared(prepared,execution);
+    assert.equal(result.state,'completed',await readFile(join(execution,'engine-output.json'),'utf8'));
+    assert.equal(result.methodologyAcceptance,null);
+    assert.equal(await readFile(join(execution,'agents/development/value.mjs'),'utf8'),'export const value = 42;');
+    assert.equal(await readFile(join(dir,'value.mjs'),'utf8'),'export const value = 0;\n','operator checkout remains unchanged');
+    assert.deepEqual([...new Set(calls.map(c=>c.model))].sort(),['implementation-model','review-model']);
+    assert(JSON.stringify(calls).includes('return the distinctive value 42'));
+    const sessions=await readdir(join(execution,'pi-sessions'));assert.equal(sessions.length,4);
+    const transcripts=await Promise.all(sessions.map(id=>readFile(join(execution,'pi-sessions',id,'session.jsonl'),'utf8')));
+    assert(transcripts.filter(t=>t.includes('export const value = 42')).length===4);
+    assert(transcripts.some(t=>t.includes('Source edit outside operator paths')));
+    assert.equal(await readFile(join(execution,'agents/development/check.mjs'),'utf8'),await readFile(join(dir,'check.mjs'),'utf8'));
+    rejectEdit=true;
+    const rejected=await executePrepared(prepared,join(root,'rejected'));
+    assert.equal(rejected.state,'failed');assert.equal(rejected.methodologyAcceptance,null);
+    assert.equal(await readFile(join(root,'rejected','agents/development/value.mjs'),'utf8'),'export const value = 0;','rejected source retained');
+  } finally {process.env=old;server.closeAllConnections();await new Promise<void>(ok=>server.close(()=>ok()));await rm(root,{recursive:true,force:true});}
+});
+
+test('native evidence-driven loop repeats, branches both ways and rejects bound exhaustion via graph-owned gate', async()=>{
+  const root=await mkdtemp(join(homedir(),'native-retry-'));
+  try {
+    const graph:any={schema_version:'1.0',workflow:{id:'evidence-retry',name:'Evidence retry',version:'0.1.0'},inputs:{},'x-portable':{inputs:[],files:['attempt.mjs','gate.mjs','branch.mjs'],native:{}},steps:[
+      {id:'retry',type:'do-while',condition:'{{ "RETRY" in steps.attempt.output.stdout }}',max_iterations:3,steps:[{id:'attempt',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test attempt.mjs'}]},
+      {id:'decision',type:'if',condition:'{{ "ACCEPT" in steps.attempt.output.stdout }}',then:[{id:'pass',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test gate.mjs'}],else:[{id:'reject',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test branch.mjs'}]}
+    ]};
+    const files=[{path:'attempt.mjs',content:`import {readFileSync,writeFileSync} from 'node:fs'; let n=0;try{n=Number(readFileSync('count','utf8'));}catch{} writeFileSync('count',String(++n));console.log(n<2?'RETRY':'ACCEPT');`},{path:'gate.mjs',content:`import assert from 'node:assert/strict';import {readFileSync,writeFileSync} from 'node:fs';assert.equal(readFileSync('count','utf8'),'2');writeFileSync('accepted','yes');`},{path:'branch.mjs',content:`import {writeFileSync} from 'node:fs';writeFileSync('rejected','yes');throw Error('workflow-owned bound exhaustion');`}];
+    const request=validateRequest({schemaVersion:1,requestId:'loop',mode:'workflow',workflow:{repository:'owner/repo',commit:'a'.repeat(40),path:'workflow.yml'},inputs:{},sources:[],workspace:{handle:'loop',ref:'one'},policy:{capabilities:['execute-tests'],timeoutSeconds:30}});
+    authorizeNativeGraph(graph,files,request.policy.capabilities);
+    const result=await executePrepared({graph,files,request,definitionDigest:digest(graph),engine:(await import('./workflow-contract.ts')).engine},join(root,'success'));
+    assert.equal(result.state,'completed',await readFile(join(root,'success','engine-output.json'),'utf8'));
+    assert.equal(await readFile(join(root,'success','count'),'utf8'),'2');assert.equal(await readFile(join(root,'success','accepted'),'utf8'),'yes');
+    files[0].content=files[0].content.replace("n<2?'RETRY':'ACCEPT'","'RETRY'");
+    const rejected=await executePrepared({graph,files,request,definitionDigest:digest(graph),engine:result.engine},join(root,'exhausted'));
+    assert.equal(rejected.state,'failed');assert.equal(rejected.methodologyAcceptance,null);
+    assert.equal(await readFile(join(root,'exhausted','count'),'utf8'),'3');assert.equal(await readFile(join(root,'exhausted','rejected'),'utf8'),'yes');
   } finally {await rm(root,{recursive:true,force:true});}
 });

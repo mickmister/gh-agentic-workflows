@@ -2,7 +2,7 @@
 import { basename, dirname, join } from 'node:path';
 import { assert } from './core.ts';
 import { object, path, digest } from './workflow-contract.ts';
-export type NativeAuthority = { tools: string[]; mcpDigests: string[] };
+export type NativeAuthority = { tools: string[]; mcpDigests: string[]; writePaths?: string[] };
 export function nativeConfiguration(step: any, files: {path:string;content:string}[], authority?: NativeAuthority) {
   assert(authority && Array.isArray(authority.tools) && Array.isArray(authority.mcpDigests), 'Native Pi requires operator tool and MCP authority');
   // Pi reads project sessionDir even before trust. Do not materialize executable
@@ -17,7 +17,15 @@ export function nativeConfiguration(step: any, files: {path:string;content:strin
   object(settings,['skills','defaultTools']);
   assert(Array.isArray(settings.skills) && settings.skills.length <= 16, 'Invalid native skills');
   const skills=settings.skills.map((s:unknown)=>{ path(s); const name=join(dirname(step.config),s); get(name); assert(basename(name) === 'SKILL.md', 'Select explicit SKILL.md files'); return name; });
-  assert(Array.isArray(settings.defaultTools) && settings.defaultTools.every((t:unknown)=> typeof t==='string' && /^(read|codemode|tool_search|mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]+)$/.test(t) && authority.tools.includes(t)), 'Tool exceeds native operator ceiling');
+  assert(Array.isArray(settings.defaultTools) && settings.defaultTools.every((t:unknown)=> typeof t==='string' && /^(read|native_edit|codemode|tool_search|mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]+)$/.test(t) && authority.tools.includes(t)), 'Tool exceeds native operator ceiling');
+  const writable = step.writable ?? [];
+  assert(Array.isArray(writable) && writable.length <= 16, 'Invalid writable source selection');
+  for(const name of writable) {
+    path(name); get(name);
+    assert(authority.writePaths?.includes(name) && settings.defaultTools.includes('native_edit'), 'Source edit exceeds operator ceiling');
+    assert(name !== step.config && name !== step.mcp && !skills.includes(name), 'Cannot edit native configuration');
+  }
+  assert(!settings.defaultTools.includes('native_edit') || writable.length > 0, 'Edit tool requires explicit source paths');
   let mcp:any = {mcpServers:{}};
   if(step.mcp) {
     mcp=JSON.parse(get(step.mcp)); object(mcp,['mcpServers']);
@@ -32,6 +40,6 @@ export function nativeConfiguration(step: any, files: {path:string;content:strin
       // are native Pi syntax, but only explicitly supplied session vars can resolve.
     }
   }
-  return {cwd:step.cwd,config:step.config,mcpPath:step.mcp ?? null,skills,tools:settings.defaultTools as string[],mcp,
+  return {writable,cwd:step.cwd,config:step.config,mcpPath:step.mcp ?? null,skills,tools:settings.defaultTools as string[],mcp,
     resources:files.map(f=>({path:f.path,digest:digest(f.content)}))};
 }

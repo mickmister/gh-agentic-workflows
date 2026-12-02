@@ -112,6 +112,8 @@ export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof p
   const collect=(s:any):void=>{ if(s.type==='fan-out') collect(s.step); else if(s.adapter==='pi-native') native[s.id]={...nativeConfiguration(s,files,prepared.nativeAuthority),source:request.workflow}; };
   if(isNative) Object.assign(native, Object.fromEntries(Object.entries(authorizeNativeGraph(graph,files,request.policy.capabilities,prepared.nativeAuthority)).map(([id,config])=>[id,{...(config as object),source:request.workflow}])));
   else graph.steps.forEach(collect);
+  const mutablePaths=[...new Set(Object.values(native).flatMap((c:any)=>c.writable ?? []))];
+  for(const config of Object.values(native) as any[]) config.mutablePaths=mutablePaths;
   await writeFile(join(root,'native-config.json'),JSON.stringify(native),{mode:0o600,flag:'wx'});
   const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'};
   const capability = join(root,'capability-entry');

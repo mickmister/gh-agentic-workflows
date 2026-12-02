@@ -63,19 +63,25 @@ The outer timeout/cancellation and uncertainty semantics remain unchanged.
 
 `workflow-native.test.ts` runs the actual uv-locked Spec Kit commit
 `980b3d027f4bd7958c35f97f618d854b41320e3f` and npm-locked Pi 1.5.2 against a local
-synthetic inference/MCP service. Alpha exercises parallel source evaluation;
+synthetic inference/MCP service. The development fixture implements an isolated source edit, fans out three read-only
+reviews, and executes workflow-owned tests; alpha additionally exercises parallel source evaluation;
 beta is sequential read-only investigation with a do-while and conditional
-synthesis. They differ structurally, not merely by role/graph names. Tests
+synthesis consuming the private collection output. They differ structurally, not merely by role/graph names. Tests
 compare executed native steps with pinned source, check resolved roles, loaded
 skills, source pins, direct/nested tool denials and cancellation. Local tests
-also exercise successful/rejected workflow-owned test assertions. Fixtures are
+also exercise successful/rejected workflow-owned test assertions, nonempty native
+inputs, distinguishable per-step models, actual evidence-driven repeated iterations,
+both conditional branches and a workflow-owned bound-exhaustion rejection.
+Spec Kit completes loops at their bound; authors must provide an explicit terminal
+acceptance gate rather than assuming bound exhaustion is an engine failure. Fixtures are
 not live-provider or deployment evidence.
 
-This is **not the completed supervised auto-delivery development lane**. Alpha
-is an evaluation fixture, not source-editing development. Native edit-enabled
-source sessions, arbitrary workflow-local executable helpers, multiple source
-members, Docker/Actions/browser/Devframe qualification and live provider runs
-remain unsupported here. Existing accepted development delivery/finalization is
+This is **not qualification of the complete supervised auto-delivery lane**.
+`fixtures/native/development/workflow.yml` now demonstrates source-editing
+execution, not publication or delivery. Its three synthetic review calls prove
+fan-out only, not independent exact-SHA approvals. Arbitrary workflow-local
+executable helpers, multiple source members, Docker/Actions/browser/Devframe
+qualification and live provider runs remain unsupported here. Existing accepted development delivery/finalization is
 untouched; no delivery success is inferred from fixture completion. Publication,
 non-force destination landing, independent three-reviewer/tester exact-SHA gates
 and new schema2 auto-delivery assignment configuration remain host/parent work.
@@ -98,3 +104,26 @@ normal-concurrency hosted suite, not a serial substitute. Optional production
 review-contract tests additionally require the pinned github-ultimate source
 and its frozen dependencies; skipped tests must be reported, not counted as
 qualified. No live credentials are needed for the native regression test.
+
+## Isolated editing and private results
+
+A native selection may declare `writable: [exact/source/path]`. The operator's
+trusted `native.writePaths` must independently include each path, and both
+settings and `native.tools` must include `native_edit`. This is a tool ceiling
+inside existing `pi-native`, not a new Request capability or identity. Only
+existing declared regular source resources can be replaced (64 KB per call).
+Selected settings, MCP configurations and skills are immutable across all
+selections. Edits affect only the private execution root and the editing
+session's snapshot, never the bound checkout or Git. Later sessions copy the
+edited run resources; original Git digests remain in private provenance. Readers
+have no edit tool. Workflows must sequence edits before readers/tests; concurrent
+writers to the same path are not a supported conflict-resolution mechanism.
+There is no new commit, source publication or delivery tool.
+
+`workflow-pi.ts` returns up to 8192 bytes of final assistant text as `result` in
+its private captured JSON stdout. Downstream native prompts can consume
+`{{ steps.collect.output.stdout }}` as beta does. These are untrusted findings,
+not acceptance or authority. Output, engine history, edited source, transcripts
+and tool audits stay in the run's private evidence; no public projection is added.
+The trusted extension enforces paths, including nested codemode calls. Like the
+existing tool boundary, this is not a hostile-code OS sandbox.

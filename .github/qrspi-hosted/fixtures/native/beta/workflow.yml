@@ -34,7 +34,8 @@ steps:
         prompt: |-
           @native:research:author
           PINNED_beta_PROMPT
-          Synthesize evidence and explicitly report missing live qualification.
+          Synthesize this private collected evidence: {{ steps.collect.output.stdout }}
+          Explicitly report missing live qualification.
         capture: true
         capture_max_bytes: 16384
         timeout: 40

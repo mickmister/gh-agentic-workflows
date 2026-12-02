@@ -8,10 +8,13 @@ export function authorizeNativeGraph(graph:any, files:{path:string;content:strin
   const manifest:Record<string,unknown>=Object.create(null);
   for(const [id,selection] of Object.entries(selections)) {
     path(id);
-    object(selection,['cwd','config','mcp'],['cwd','config']);
+    object(selection,['cwd','config','mcp','writable'],['cwd','config']);
     assert(capabilities.includes('pi-native'),'Unauthorized pi-native adapter');
     manifest[id]=nativeConfiguration(selection,files,authority);
   }
+  const configs=Object.values(manifest) as ReturnType<typeof nativeConfiguration>[];
+  const immutable=new Set(configs.flatMap(c=>[c.config,c.mcpPath,...c.skills]).filter(Boolean));
+  assert(configs.every(c=>c.writable.every(name=>!immutable.has(name))), 'Source edits cannot change selected native configuration');
   const ids=new Set<string>();
   const visit=(steps:any[],depth=0)=>{
     assert(Array.isArray(steps) && steps.length<=32 && depth<=8,'Invalid native steps');
