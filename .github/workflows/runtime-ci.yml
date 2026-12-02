@@ -1,8 +1,6 @@
 name: Agent workflow runtime tests
 on:
-  pull_request:
   push:
-    branches: [vk/46e5-vd-multi-instanc]
 permissions:
   contents: read
 jobs:

@@ -2,8 +2,6 @@ name: Private workflow storage policy
 on:
   push:
     paths: ['.github/**']
-  pull_request:
-    paths: ['.github/**']
   workflow_dispatch:
 permissions:
   contents: read
