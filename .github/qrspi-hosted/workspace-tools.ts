@@ -23,7 +23,7 @@ export type ToolDependencies = {
   activity?: Map<string, unknown>;
   budgets?: { calls: number; workers: number };
   allowUnlimitedCommands?: boolean;
-  dispatch?: (work: Work) => Promise<unknown>;
+  dispatch?: (work: Work, signal?: AbortSignal) => Promise<unknown>;
   setup?: (operation: string, args: any) => Promise<unknown>;
   approve?: (name: string) => Promise<unknown>;
 };
@@ -74,7 +74,7 @@ export class WorkspaceTools {
           if (previous) { assert(previous.input === input && previous.result !== undefined, "Worker identity changed or outcome uncertain"); return previous.result; }
            assert(this.dispatches.size < this.d.budgets!.workers, "Worker launch budget exceeded");
           const record: { input: string; result?: unknown } = { input }; this.dispatches.set(w.id, record);
-          record.result = await this.d.dispatch!(w); return record.result;
+          record.result = await this.d.dispatch!(w, this.d.signal); return record.result;
         }));
         this.uncertain ||= results.some(r => r.status === "rejected");
         return results.map((r, i) => ({ id: work[i].id, ...(r.status === "fulfilled" ? { outcome: "settled", result: r.value } : {
