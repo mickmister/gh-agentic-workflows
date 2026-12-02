@@ -22,6 +22,13 @@ tests. Cancellation still terminates owned process groups and invalidates unfini
 approvals. Engine evidence records the selected host deadline and deadline failures
 name the layer that expired.
 
+Cancellation and deadlines remain active through native and development
+finalization. A late failure invalidates provisional success. Private native or
+engine evidence permits only an explicit same-invocation success-to-failure
+correction, with the prior record's digest retained. The storage write uses the
+existing best-effort expected-version check and readback; it is not atomic CAS.
+Uncertain failed archive writes are not retried.
+
 Returned command tails (32 KB per stream) are a view of full private logs. The
 tail's `truncated` flag does not terminate a command. Evidence/output retention
 bounds can terminate execution and remain enforced. Model context/output metadata

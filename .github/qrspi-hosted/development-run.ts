@@ -45,6 +45,7 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   };
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const stop = (reason: unknown = combined.reason ?? new Error("Development execution interrupted")) => {
+    failure ??= reason; development.state.status = "uncertain";
     controller.abort(reason); kill("SIGTERM");
     void development.killAgents("SIGTERM");
     killTimer ??= setTimeout(() => { kill("SIGKILL"); void development.killAgents("SIGKILL"); }, 3000);
@@ -71,12 +72,22 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     try { await development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"); } catch {}
     throw failure;
   } finally {
-    clearTimeout(timer); combined.removeEventListener("abort", interrupt); process.removeListener("SIGTERM", interrupt); process.removeListener("SIGINT", interrupt);
-    await development.killAgents("SIGKILL"); clearTimeout(killTimer);
-    const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= evidence.failureReason() ?? error; } };
-    await attempt(() => development.closeAgents());
-    await attempt(() => bridge.close()); await attempt(() => rm(socketDir, { recursive: true, force: true }));
-    await attempt(() => save("engine.json", { workflow: yaml, output, stderr, executionPolicy: { timeoutMs, commands: "inherit-execution-unless-explicit" }, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state }));
-    if (failure) throw failure;
+    const attempt = async (action: () => Promise<unknown>) => { try { await action(); return true; } catch (error) { failure ??= evidence.failureReason() ?? error; return false; } };
+    try {
+      await attempt(() => development.killAgents("SIGKILL"));
+      await attempt(() => development.closeAgents());
+      await attempt(() => bridge.close()); await attempt(() => rm(socketDir, { recursive: true, force: true }));
+      const saveEngine = () => save("engine.json", { workflow: yaml, output, stderr, executionPolicy: { timeoutMs, commands: "inherit-execution-unless-explicit" }, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state });
+      const status = development.state.status, retained = await attempt(saveEngine);
+      if (failure) {
+        development.state.status = "uncertain";
+        await attempt(() => development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"));
+        if (retained && status !== "uncertain") await attempt(saveEngine);
+        throw failure;
+      }
+    } finally {
+      clearTimeout(timer); clearTimeout(killTimer); combined.removeEventListener("abort", interrupt);
+      process.removeListener("SIGTERM", interrupt); process.removeListener("SIGINT", interrupt);
+    }
   }
 }

@@ -49,7 +49,7 @@ test("new standalone work captures resolved branches instead of requiring an obs
   assert.equal(resolveDevelopmentRequest(developmentRequest({ ...request, baseCommit: "a".repeat(40) }), members).baseCommit, "a".repeat(40), "Historical explicit input remains readable");
 });
 
-test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 240000 }, async () => {
+test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 600000 }, async () => {
   await mkdir(".test-state", { recursive: true });
   const home = await mkdtemp(resolve(".test-state/development-")), previous = { ...process.env };
   let mode = "retry", cycle = 0, maximum = 0, active = 0;
@@ -138,7 +138,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "upload-failure"]) {
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-finalization-cancel", "standalone-finalization-deadline", "upload-failure"]) {
       cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
@@ -163,6 +163,25 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         saved.set(`evidence/${suffix}`, structuredClone(value));
       });
       try {
+        if (mode.includes("finalization")) {
+          const cancellation = new AbortController(), reason = Error("Development cancelled during engine persistence");
+          let finalized = false;
+          await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
+            async (key, value: any) => {
+              saved.set(key, structuredClone(value));
+              if (key === "engine.json" && value.state.status === "accepted") {
+                finalized = true;
+                if (mode.endsWith("cancel")) { cancellation.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
+                else await new Promise(ok => setTimeout(ok, 21000));
+              }
+            }, cancellation.signal, { timeoutMs: mode.endsWith("deadline") ? 20000 : undefined }),
+          mode.endsWith("deadline") ? /Development outer execution deadline exceeded \(20000 ms\)/ : error => error === reason);
+          assert(finalized, "Fault must occur after real native roles accept the candidate");
+          assert.equal(saved.get("engine.json").state.status, "uncertain");
+          assert.equal(saved.get("progress.json").status, "uncertain");
+          assert(saved.get("engine.json").failure);
+          continue;
+        }
         if (mode === "upload-failure") {
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
             async (key, value) => { saved.set(key, structuredClone(value)); }), error => error === uploadError);

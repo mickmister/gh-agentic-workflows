@@ -11,6 +11,8 @@ import { workspaceTurn } from "./workspace-turn.ts";
 import { ExecutionEvidence } from "./execution.ts";
 import { reviewEvidenceTools, authorDevelopmentReview } from "./development-review.ts";
 import type { DevelopmentProgress, DevelopmentRequest } from "./development.ts";
+import { saveTerminalEvidence } from "./terminal-evidence.ts";
+import { digest } from "./storage.ts";
 
 test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects invalid final output and cancels quiet inference", { timeout: 180000 }, async () => {
   const home = mkdtempSync(join(tmpdir(), "spec-kit-native-")), root = join(home, "workspace"); mkdirSync(root);
@@ -143,14 +145,15 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     // Run the actual pinned engine, then hold only the outer process open. This
     // exposes the real live-poll race after result.json exists but before the
     // parent's engine-exit continuation can persist it.
-    writeFileSync(delayed, `#!/usr/bin/env node\nimport {spawn} from 'node:child_process';const child=spawn(${JSON.stringify(specify)},process.argv.slice(2),{stdio:'inherit'});child.on('error',()=>process.exit(1));child.on('close',code=>setTimeout(()=>process.exit(code??1),3000));\n`);
+    const observedFault = join(home, "live-fault-observed");
+    writeFileSync(delayed, `#!/usr/bin/env node\nimport {spawn} from 'node:child_process';import {appendFileSync,existsSync} from 'node:fs';const child=spawn(${JSON.stringify(specify)},process.argv.slice(2),{stdio:'inherit'});child.on('error',()=>process.exit(1));child.on('close',code=>{const timer=setInterval(()=>{if(existsSync(${JSON.stringify(observedFault)})){clearInterval(timer);process.exit(code??1);}appendFileSync('pi-events.log',JSON.stringify({type:'fixture_settlement_heartbeat'})+'\\n');},50);});\n`);
     chmodSync(delayed, 0o700); process.env.QRSPI_SPECIFY = delayed;
     const earlyError = Error("original live stdout failure before draft persistence");
     let failedBeforePersist = false;
     const early = new ExecutionEvidence(binding, "3-1", async () => {
       const dir = readdirSync(home).find(name => name.startsWith("spec-kit-"));
       if (dir && existsSync(join(home, dir, "result.json")) && !saved.has("review-author/draft.json")) {
-        failedBeforePersist = true; throw earlyError;
+        failedBeforePersist = true; writeFileSync(observedFault, "observed"); throw earlyError;
       }
     });
     try {
@@ -173,11 +176,21 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       mode = "review"; round = 0;
       const late = new AbortController(), reason = Error(`Late settlement cancellation during ${stage}`);
       let persisted = false;
+      let retained: { value: any; etag: string } | undefined;
+      const storage = {
+        read: async () => retained,
+        put: async (_key: string, value: unknown, condition?: { create: true } | { etag: string }) => {
+          if (condition && "create" in condition) assert(!retained, "Production archives reject duplicate create-only writes");
+          if (condition && "etag" in condition) assert.equal(condition.etag, retained?.etag);
+          retained = { value: structuredClone(value), etag: digest(value) }; return retained;
+        },
+      };
       const capabilities = reviewEvidenceTools({}, async name => ({ name, candidate: "b".repeat(40) }), false);
       await assert.rejects(specKitTurn(home, "Write the scoped delivery review.",
         { docs: {} as any, prefix: "", root, home, artifacts, pins: {}, methodology: root, sources: { writable: false } as any },
         { id: randomUUID(), parentId: null, executionId: "1-1", role: "review-author", sourceSha: "a".repeat(40) },
         async (_id, value: any) => {
+          await saveTerminalEvidence(storage, "native.json", value, "session");
           archives.push(value);
           if (stage === "archive" && value.session.status === "completed") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
         }, async value => {
@@ -192,6 +205,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
           } }), stage === "deadline" ? /Spec Kit outer execution deadline exceeded/ : error => error === reason);
       assert(persisted, `${stage} failure must occur after actual native inference and local result settlement`);
       assert.equal(archives.at(-1).session.status, "failed", `${stage} must supersede provisional native success`);
+      assert.equal(retained!.value.session.status, "failed", `${stage} must use the supported conditional production archive contract`);
       assert.equal(records.at(-1).status, "failed", `${stage} must not retain an eligible terminal receipt`);
     }
     mode = "invalid"; round = 0;

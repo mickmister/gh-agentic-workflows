@@ -4,6 +4,7 @@ import { assert } from "./core.ts";
 import { developmentContext, developmentBinding, developmentThread } from "./development-context.ts";
 import { developmentRequest, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
+import { saveTerminalEvidence } from "./terminal-evidence.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { PrivateStore, digest } from "./storage.ts";
 import { GitHub } from "./github.ts";
@@ -43,7 +44,9 @@ async function main() {
   await store.put(`${key}/identity.json`, { binding, executionId, request, seed, engineSha: env.GITHUB_SHA }, { create: true });
   output("result_reference", key); // Small durable locator, including failed development attempts.
   const read = async (suffix: string) => (await store.read(`${key}/${suffix}`))?.value;
-  const rawSave = (suffix: string, value: unknown) => store.put(`${key}/${suffix}`, value, suffix === "progress.json" ? undefined : { create: true });
+  const rawSave = (suffix: string, value: any) => suffix === "engine.json" || value?.backend === "spec-kit" && value?.session
+    ? saveTerminalEvidence(store, `${key}/${suffix}`, value, suffix === "engine.json" ? "state" : "session")
+    : store.put(`${key}/${suffix}`, value, suffix === "progress.json" ? undefined : { create: true });
   const project = developmentStatus(binding, executionId, read, rawSave);
   let deliveryState = "pending", reviewUrl: string | undefined;
   const save = async (suffix: string, value: any) => {

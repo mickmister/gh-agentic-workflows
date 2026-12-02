@@ -9,6 +9,7 @@ import { ExecutionEvidence } from "./execution.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { authorDevelopmentReview, developmentReviewRequest } from "./development-review.ts";
 import { developmentStatus } from "./development-status.ts";
+import { saveTerminalEvidence } from "./terminal-evidence.ts";
 
 async function main() {
   const env = process.env;
@@ -23,7 +24,9 @@ async function main() {
   const seed = identity?.seed ? developmentContext(identity.seed, request.schemaVersion) : configuredSeed, binding = developmentBinding(seed, request);
   assert(seed.workspace === env.REVIEW_WORKSPACE && key === `development/${digest(binding)}` && identity && digest(identity.binding) === digest(binding) && digest(identity.request) === digest(request) && identity.executionId === executionId && identity.engineSha === env.GITHUB_SHA, "Analysis must bind the original request, execution attempt and engine");
   assert(await store.admit(`${key}/analysis/admission.json`, { binding, executionId, engineSha: env.GITHUB_SHA }), "Analysis already attempted; inspect without replay");
-  const save = (name: string, value: unknown) => store.put(`${key}/${name}`, value, { create: true });
+  const save = (name: string, value: any) => value?.backend === "spec-kit" && value?.session
+    ? saveTerminalEvidence(store, `${key}/${name}`, value, "session")
+    : store.put(`${key}/${name}`, value, { create: true });
   const status = (state: string) => store.put(`${key}/analysis/status.json`, { binding, executionId, state, updatedAt: new Date().toISOString() });
   const project = developmentStatus(binding, executionId, read, save);
   const home = join(env.QRSPI_HOME!, "analysis"); await mkdir(home, { recursive: true, mode: 0o700 });
