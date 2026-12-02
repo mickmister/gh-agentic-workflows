@@ -1,0 +1,19 @@
+schema_version: '1.0'
+workflow: {id: alpha-native, name: Native alpha, version: 0.1.0}
+x-portable:
+  inputs: []
+  files: [agents/alpha/settings.json, agents/alpha/SKILL.md, agents/alpha/prompt.md, agents/alpha/mcp.json]
+steps:
+  - id: team
+    type: fan-out
+    items: [alpha-reader, alpha-skeptic]
+    max_concurrency: 2
+    step:
+      id: inspect
+      type: capability
+      adapter: pi-native
+      role: '{{ item }}'
+      cwd: .
+      file: agents/alpha/prompt.md
+      config: agents/alpha/settings.json
+      mcp: agents/alpha/mcp.json

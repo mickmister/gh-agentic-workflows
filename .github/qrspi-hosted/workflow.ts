@@ -12,9 +12,9 @@ export const help = `workflow (milestone 1, repository-local Node 22.19+ entry)
 Configuration: trusted JSON {repository,checkout,workspace:{handle,ref},capabilities}.
 No default workspace or state directory. Run records/evidence are private local files.
 This bounded Spec Kit fixture slice runs synchronously (--wait required).
-Adapters: node-test (execute-tests), pi-text (tool-less Pi, inference config required).
+Adapters: node-test (execute-tests), pi-text (tool-less), pi-native (explicit native skills/MCP; operator ceiling required).
 Graph-authored text roles and bounded fanout supported; no role/graph-ID allowlist.
-Docker, github-actions, task chooser, remote status/cancel/wait, workspace-enabled Pi roles,
+Docker, github-actions, task chooser, remote status/cancel/wait, shell/edit-enabled Pi roles,
 additional source members and nixRecipeId resolution are NOT implemented and reject.
 validate reads exact local Git objects and graph resources; no builds/models/writes.
 A completed engine is NOT methodology approval. Do not put secrets in requests.
