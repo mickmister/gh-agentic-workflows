@@ -49,13 +49,14 @@ test("new standalone work captures resolved branches instead of requiring an obs
   assert.equal(resolveDevelopmentRequest(developmentRequest({ ...request, baseCommit: "a".repeat(40) }), members).baseCommit, "a".repeat(40), "Historical explicit input remains readable");
 });
 
-test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 240000 }, async () => {
+test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 600000 }, async () => {
   await mkdir(".test-state", { recursive: true });
   const home = await mkdtemp(resolve(".test-state/development-")), previous = { ...process.env };
   let mode = "retry", cycle = 0, maximum = 0, active = 0;
   const rounds = new Map<string, number>();
   const waiting: (() => void)[] = [];
-  const server = createServer(async (req, res) => {
+  let inferenceFailure: unknown;
+  const server = createServer((req, res) => { void (async () => {
     let body = ""; for await (const part of req) body += part;
     const payload = JSON.parse(body);
     const text = payload.messages.map((m: any) => typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((p: any) => p.text ?? "").join("\n") : "").join("\n");
@@ -80,6 +81,17 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     let delta: any, finish = "stop";
     if (role === "implementer") {
       assert(!text.includes("environment list/read") && !text.includes("environment materialize/restore"), "Role help must not advertise retired S3 definition operations");
+      if (mode.includes("integration") && cycle > 1) {
+        assert(text.includes('"sessionMode":"fresh"'));
+        assert(text.includes('"priorSessionId":'));
+        assert(text.includes('"destination":'));
+        assert(text.includes('"priorChecks":'));
+        assert(text.includes('"verification":{"commands":[['), "Handoff contains actual required argv");
+        assert(text.includes('"outcomes":[{"commandId":'));
+        assert.match(text, /"exitCode":[01],"outcome":"(completed|failed)"/);
+        assert(text.includes('verification-outcomes.json'));
+        if (mode.endsWith("conflict")) assert(text.includes('"conflicts":["answer.txt"]'));
+      }
       if (step === 0) {
         finish = "tool_calls";
         delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `workspace-${cycle}`, type: "function", function: {
@@ -94,7 +106,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         finish = "tool_calls";
         delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `command-${cycle}`, type: "function", function: {
           name: "workspace_operation", arguments: JSON.stringify({ area: "execute", operation: "run", args: { argv: [process.execPath, "-e", "require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'implementer-only'),'private');console.log('implementation-command-proof');" + (mode.startsWith("standalone") ? `require('node:fs').writeFileSync('setup.cjs', ${JSON.stringify("require('node:fs').writeFileSync(require('node:path').join(process.env.HOME,'native-setup'),'ready');")})` : "")] } }) } }] };
-      } else delta = { role: "assistant", content: JSON.stringify({ summary: "Implemented the fixture", paths: mode.startsWith("standalone") ? ["answer.txt", "setup.cjs"] : ["answer.txt"], environment: { summary: "Project-owned native setup", declarationPaths: mode.startsWith("standalone") ? ["setup.cjs"] : [], limitations: ["Not a fresh-runner qualification"], maintenance: { disposition: mode.startsWith("standalone") ? "git" : "unchanged", reason: mode.startsWith("standalone") ? "Persist setup script in the candidate, without an S3 proposal" : "No toolchain changes needed" } } }) };
+      } else delta = { role: "assistant", content: JSON.stringify({ summary: "Implemented the fixture", paths: mode.startsWith("standalone") ? ["answer.txt", "setup.cjs", ...(mode.includes("integration") && cycle > 1 ? ["destination.txt"] : [])] : ["answer.txt"], environment: { summary: "Project-owned native setup", declarationPaths: mode.startsWith("standalone") ? ["setup.cjs"] : [], limitations: ["Not a fresh-runner qualification"], maintenance: { disposition: mode.startsWith("standalone") ? "git" : "unchanged", reason: mode.startsWith("standalone") ? "Persist setup script in the candidate, without an S3 proposal" : "No toolchain changes needed" } } }) };
     } else {
       assert(text.includes("+fixed cycle"), "Evaluator can read exact candidate diff through bounded evidence");
       if (step === 0) {
@@ -117,7 +129,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       if (role === "tester" && mode.startsWith("standalone") && mode !== "standalone-no-checks" && step === 2) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `checks-${cycle}`, type: "function", function: {
-          name: "workspace_operation", arguments: JSON.stringify({ area: "verification", operation: "run", args: { commands: [[process.execPath, "-e", mode === "standalone-failed-checks" ? "process.exit(1)" : "const fs=require('node:fs');if(fs.readFileSync(require('node:path').join(process.env.HOME,'native-setup'),'utf8')!=='ready'||!fs.readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]] } }) } }] };
+          name: "workspace_operation", arguments: JSON.stringify({ area: "verification", operation: "run", args: { commands: [[process.execPath, "-e", (mode === "standalone-failed-checks" || mode.endsWith("check-repair") && cycle === 2) ? "process.exit(1)" : "const fs=require('node:fs');if(fs.readFileSync(require('node:path').join(process.env.HOME,'native-setup'),'utf8')!=='ready'||!fs.readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]] } }) } }] };
         res.end(`data: ${JSON.stringify({ id: "checks", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
         return;
       }
@@ -125,20 +137,20 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       active++; maximum = Math.max(maximum, active);
       await new Promise<void>(ok => { waiting.push(ok); if (waiting.length === (mode.startsWith("standalone-three") ? 4 : 3)) waiting.splice(0).forEach(resolve => resolve()); });
       active--;
-      const approve = (mode.startsWith("standalone") || mode === "failed-tests" || mode === "retry" && (cycle > 1 || role !== "reviewer-1")) && !(mode === "standalone-three-rejected" && role === "reviewer-3");
+      const approve = (mode.startsWith("standalone") || mode === "failed-tests" || mode === "retry" && (cycle > 1 || role !== "reviewer-1")) && !(mode === "standalone-three-rejected" && role === "reviewer-3") && !(mode.endsWith("reject-repair") && cycle === 2 && role === "reviewer-1");
       delta = { role: "assistant", content: JSON.stringify({ candidate, approval: approve ? "approve" : "reject", summary: `Independent ${role}`, findings: approve ? [] : ["Fixture requires another pass"] }) };
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }])
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "test-model", ...chunk })}\n\n`);
     res.end("data: [DONE]\n\n");
-  });
+  })().catch(error => { inferenceFailure ??= error; res.writeHead(500).end(String(error)); }); });
   await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
   try {
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
       CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", DEVELOPMENT_NIX_CACHE_ENABLED: "false",
       S3_CACHE_BUCKET: "unused-definition-store", S3_CACHE_ACCESS_KEY_ID: "test", S3_CACHE_SECRET_ACCESS_KEY: "test", S3_CACHE_URL: "https://invalid.example" });
-    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "upload-failure"]) {
+    for (mode of ["retry", "exhausted", "failed-tests", "standalone", "standalone-no-checks", "standalone-failed-checks", "standalone-three", "standalone-three-rejected", "standalone-delivery", "standalone-integration", "standalone-integration-conflict", "standalone-integration-unavailable", "standalone-integration-reject-repair", "standalone-integration-check-repair", "standalone-integration-cancel", "standalone-integration-finalize", "standalone-integration-late", "standalone-integration-exhausted", "upload-failure"]) {
       cycle = 0; maximum = 0;
       const directory = join(home, mode), root = join(directory, "workspace"), app = join(root, "app"); await mkdir(app, { recursive: true });
       localGit(app, ["init", "--quiet", "-b", "feature"]); await writeFile(join(app, "answer.txt"), "broken\n");
@@ -151,6 +163,21 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       const libraryCommit = localGit(library, ["rev-parse", "HEAD"]); await writeFile(join(library, "setup.txt"), "mutable sibling setup\n");
       const sources = new Sources(root, directory, [{ path: "app", repository: "owner/app", branch: "refs/heads/feature", commit: baseCommit },
         { path: "library", repository: "other-owner/library", branch: "refs/heads/main", commit: libraryCommit }], {} as any, true, mode);
+      let observations = 0;
+      if (mode.includes("integration") || mode === "standalone-delivery") {
+        const remote = join(directory, "remote.git"); await mkdir(remote); localGit(remote, ["init", "--bare", "--quiet"]);
+        localGit(app, ["push", "--quiet", remote, "HEAD:refs/heads/feature"]);
+        sources.github.git = async (cwd, args) => {
+          if (mode.includes("integration") && args[0] === "fetch" && (observations++ === 0 || mode.endsWith("exhausted") || mode.endsWith("late") && observations === 3)) {
+            await writeFile(join(app, "destination.txt"), `destination ${observations}\n`);
+            if (mode.endsWith("conflict")) await writeFile(join(app, "answer.txt"), "destination conflict\n");
+            localGit(app, ["add", "."]);
+            localGit(app, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "destination advance"]);
+            localGit(app, ["push", "--quiet", remote, "HEAD:refs/heads/feature"]);
+          }
+          return localGit(cwd, args.map(arg => arg === "https://github.com/owner/app.git" ? remote : arg));
+        };
+      }
       const request = developmentRequest(mode.startsWith("standalone") ? { schemaVersion: 2, process: mode, thread: "conversation", member: "app", task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"], publishCandidate: false, ...(mode.startsWith("standalone-three") ? { reviewers: 3 } : {}) } : { schemaVersion: 1, process: mode, bead: "task-fixture", member: "app", baseCommit, task: "Fix answer.txt", acceptanceCriteria: ["Answer contains fixed"],
         setupCommands: [[process.execPath, "-e", "const fs=require('node:fs'),p=require('node:path').join(process.env.HOME,'.npm','cache','a','b','c','d','e','f','g','h','i');fs.mkdirSync(p,{recursive:true});fs.writeFileSync(require('node:path').join(p,'index.json'),'package-cache-not-native-evidence')"]],
         testCommands: [[process.execPath, "-e", mode === "failed-tests" ? "process.exit(1)" : "if(!require('node:fs').readFileSync('answer.txt','utf8').includes('fixed'))process.exit(1)"]], publishCandidate: false });
@@ -162,7 +189,29 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         if (mode === "upload-failure" && value.events?.some((event: any) => event.kind === "pi" && event.data?.event?.type === "agent_end")) throw uploadError;
         saved.set(`evidence/${suffix}`, structuredClone(value));
       });
+      const cancellation = new AbortController();
+      const finalizationError = Error("injected integrated reviewer late finalization failure");
+      const save = async (key: string, value: unknown) => {
+        if (mode.endsWith("finalize") && key === "cycles/2/capture/reviewer-1.json") throw finalizationError;
+        saved.set(key, structuredClone(value));
+        if (mode.endsWith("cancel") && key === "cycles/2/candidate.json") cancellation.abort(Error("integration cancelled"));
+        if (mode.endsWith("unavailable") && key === "cycles/2/sessions/implementer.json")
+          await rm(join(directory, "agents/c1-implementer"), { recursive: true, force: true });
+      };
       try {
+        if (mode.endsWith("cancel") || mode.endsWith("finalize")) {
+          await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence, save, cancellation.signal,
+            { delivery: { read: async key => saved.get(key) } }));
+          assert.equal(saved.get("progress.json").status, "uncertain");
+          assert(saved.has("cycles/2/candidate-bundle.json"), "Interrupted integrated candidate remains recoverable");
+          assert(!saved.has("delivery.json"));
+          assert(![...saved.keys()].some(key => key.startsWith("effects/")));
+          if (mode.endsWith("finalize")) {
+            assert(saved.has("cycles/2/results/reviewer-1.json"), "Answer precedes failed finalization");
+            assert(!saved.has("cycles/2/evaluations/reviewer-1.json"), "Incomplete finalization cannot approve");
+          }
+          continue;
+        }
         if (mode === "upload-failure") {
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
             async (key, value) => { saved.set(key, structuredClone(value)); }), error => error === uploadError);
@@ -172,7 +221,29 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
           continue;
         }
-        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); });
+        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, (mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async key => saved.get(key) } } : {});
+        if (mode === "standalone-delivery") {
+          assert.equal(result.status, "accepted");
+          assert.equal(result.cycle, 1);
+          assert.equal(saved.get("delivery.json")?.status, "delivered", "Ordinary control destination settles its own span");
+          continue;
+        }
+        if (mode.includes("integration")) {
+          assert.equal(result.status, mode.endsWith("exhausted") ? "exhausted" : "accepted");
+          assert.equal(result.integration?.round, (mode.endsWith("exhausted") || mode.endsWith("late")) ? 2 : 1);
+          assert.equal(result.cycle, (mode.endsWith("exhausted") || mode.endsWith("late") || mode.endsWith("repair")) ? 3 : 2);
+          assert.equal(result.integration?.sessionMode, "fresh");
+          assert.notEqual(result.integration?.sessionId, result.integration?.priorSessionId);
+          assert(result.history.every(h => h.evaluations.every(e => e.candidate === h.candidate)));
+          if (mode.endsWith("check-repair")) assert.equal(result.history[1].testsPassed, false);
+          if (mode.endsWith("reject-repair")) assert(result.history[1].evaluations.some(e => e.approval === "reject"));
+          assert(result.history.at(-1)?.testsPassed);
+          assert(saved.has(`cycles/${result.cycle}/candidate-bundle.json`));
+          assert.equal(new Set(result.history.map(h => h.candidate)).size, result.cycle);
+          assert(saved.has("integration/1/handoff.json"));
+          assert.equal(saved.get("delivery.json")?.status, mode.endsWith("exhausted") ? undefined : "delivered");
+          continue;
+        }
         const accepted = mode === "retry" || mode === "standalone" || mode === "standalone-three";
         assert.equal(result.status, accepted ? "accepted" : "exhausted");
         const count = developmentEvaluators(request).length;
@@ -223,8 +294,15 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         assert.equal(summary.agents.length, result.cycle * (count + 1)); assert.equal(summary.evidence.unresolvedOperations, 0);
         assert(summary.evidence.spans > 0); assert.equal(summary.engine.status, "completed");
         assert.equal(JSON.stringify(summary).includes("fixed cycle"), false, "Inspection must not emit native payloads");
-      } finally { await evidence.close().catch(error => { if (mode !== "upload-failure") throw error; }); }
+      } finally {
+        await evidence.close().catch(error => { if (mode !== "upload-failure") throw error; });
+        if (process.env.DEVELOPMENT_TEST_EVIDENCE_HOME) {
+          await mkdir(process.env.DEVELOPMENT_TEST_EVIDENCE_HOME, { recursive: true, mode: 0o700 });
+          await writeFile(join(process.env.DEVELOPMENT_TEST_EVIDENCE_HOME, `${mode}.json`), JSON.stringify(Object.fromEntries(saved)), { mode: 0o600 });
+        }
+      }
     }
+    if (inferenceFailure) throw inferenceFailure;
   } finally {
     server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok()));
     for (const key of Object.keys(process.env)) if (!(key in previous)) delete process.env[key]; Object.assign(process.env, previous);

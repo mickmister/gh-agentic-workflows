@@ -1,7 +1,8 @@
 # Callable bounded development
 
 Methodology ID: `implement-review-test`. Owner: `task-cx3`; delivery/review: `task-16a.7`.
-Spec Kit owns the four-cycle loop and the three-way parallel evaluator fan-out.
+Spec Kit owns the four-cycle repair loop, the bounded destination-integration
+loop, and the configured reviewer/tester parallel fan-out.
 The thin TypeScript integration supplies shared source/session/evidence mechanics;
 there is no alternate execution backend or custom scheduling loop.
 
@@ -67,8 +68,9 @@ selects required checks from source/CI/acceptance criteria and declares a nonemp
 command set through verification/run. Every declared check must complete and pass,
 and all three candidate-bound approvals remain required. No-check approval fails.
 Optional `delivery:"pull-request"` selects a PR even when direct fast-forward is
-possible. Default `auto` integrates only an approved candidate containing the
-configured branch head; a diverged head selects a PR before integration is attempted.
+possible. Default `auto` non-force updates the configured branch only after acceptance and
+destination integration. Explicit PR mode never merges the PR. Destination
+divergence in either mode requires a fresh implementer and new independent gates.
 The legacy version-2 `publishCandidate` flag is optional and no longer publishes
 unapproved per-cycle branches. Version-1 candidate publication retains its explicit
 historical behavior.
@@ -172,6 +174,44 @@ or uncertain write never authorizes a force push or blind retry. Intent precedes
 effects; remote readback confirms delivery. Unknown effects remain blocked and
 can only be reconciled read-only. An unchanged candidate does not invent a commit.
 The selected simple methodology does not claim QRSPI phase approval.
+
+
+### Destination integration
+
+The production `development.yml` wraps the existing repair/evaluation loop in a
+three-pass Spec Kit loop: initial acceptance plus at most **two integration rounds**.
+After acceptance it fetches the configured destination and pins `FETCH_HEAD`.
+If that SHA is not an ancestor, the host records a round intent and prepares a
+`--no-commit --no-ff` merge in a fresh implementer worktree. Clean textual merges
+still require implementer inspection. Conflicts remain unresolved for that role;
+there is no ours/theirs strategy, rebase, session-resume claim or integration role.
+The handoff includes accepted SHA, destination, prior session linkage, assignment,
+criteria, prior reviews/checks and conflict paths. The host freezes a two-parent
+result, retains its source bundle, then runs every configured independent evaluator
+again. Historical approvals do not approve a new SHA. Each integration round has
+its own bounded four-attempt repair budget. Local review-only execution is unchanged.
+
+Destination is fetched again inside delivery. Movement in that read/write window
+returns to the YAML integration budget or blocks at exhaustion. A race after that
+read is additionally guarded by Git's non-force update; an unconfirmed write stops
+without rerouting or replay. Candidate/round-specific effect journals precede writes;
+retained intents reconcile read-only. Historical journal addresses remain readable.
+PrivateStore is not atomic CAS and this does not claim exactly-once publication.
+No candidate/task branch is deleted on rejection, cancellation or uncertainty.
+Round handoffs/candidates/sessions live under private `integration/`; progress and
+the existing result/report contract include integration and destination pins.
+
+Local evidence is not hosted qualification. `development-integration.test.ts` uses
+real repositories/bare remotes for clean/conflicted merge preparation, ancestry,
+non-force rejection and retention. `development.test.ts` invokes locked Spec Kit/Pi
+with synthetic inference through the production control path, including fresh
+handoff/new-SHA gates and two-round exhaustion. Set
+`DEVELOPMENT_TEST_EVIDENCE_HOME` to a private absolute path to retain full per-mode
+engine, session, command and evaluation JSON evidence (never an Actions artifact).
+A later exact-pin hosted conflict-repair run is still required. Integration-specific
+cancellation, failed late-finalization and unavailable-original-session fault
+injection are not yet covered by the synthetic regression; fresh mode does not
+attempt original-session continuation.
 
 ## Prompt delivery and deferred analysis
 
