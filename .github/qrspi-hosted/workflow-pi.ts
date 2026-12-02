@@ -21,7 +21,7 @@ const id = randomUUID(), dir = join(process.env.HOME!,'pi-sessions',id);
 await mkdir(dir,{recursive:true,mode:0o700});
 await copyFile(join(process.env.PI_CODING_AGENT_DIR!,'models.json'),join(dir,'models.json'));
 const env: NodeJS.ProcessEnv = {HOME:dir,PI_CODING_AGENT_DIR:dir,WORKSPACE_AGENT_ROLE:'worker'};
-for(const key of ['PATH','INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL'])
+for(const key of ['PATH','INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL','WORKFLOW_MODEL_METADATA'])
   if(process.env[key]) env[key] = process.env[key];
 await writeFile(join(dir,'identity.json'),JSON.stringify({schemaVersion:1,id,role,launcherPid:process.pid,tools:configuration?.tools ?? [],source:configuration?.source ?? null,parent:process.env.HOME}),{mode:0o600});
 let cwd=dir;

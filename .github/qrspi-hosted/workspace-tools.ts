@@ -101,7 +101,7 @@ export class WorkspaceTools {
           source: "members/tasks/head {member}/create {id,member,base?}/status {task}/commit {task,paths,message}/publish {task,expectedCommit}/integrate {task,expectedHead}; publication needs caller source authority. Integrate requires candidate includes exact observed branch head: delegate merge/rebase and verification first if branch advanced",
           setup: "dispatch {member,prompt}, inspect {launch}, wait {launch}; separate registered authoring workflow, not parent-authored YAML",
         }),
-         ...(this.d.worker?.access === "test" || this.d.worker?.access === "write" ? { execute: `run {argv,seconds?}; default1800seconds, zero ${this.d.allowUnlimitedCommands ? "permitted" : "not permitted"}; assigned worktree, sanitized environment, full private logs and bounded tails` } : {}),
+         ...(this.d.worker?.access === "test" || this.d.worker?.access === "write" ? { execute: `run {argv,seconds?}; ${this.d.allowUnlimitedCommands ? "omit seconds or use zero to inherit enclosing execution budget; positive seconds selects an intentional shorter deadline" : "default1800seconds, zero not permitted"}; assigned worktree, sanitized environment, full private logs and bounded tails` } : {}),
       },
       notice: "Read artifacts/instructions to decide methodology, dependencies, roles and next work. Tool outcomes are evidence, not phase approval. Host permissions never authorize bypassing methodology gates.",
     };

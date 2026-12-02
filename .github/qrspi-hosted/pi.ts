@@ -22,8 +22,30 @@ export async function configurePi(home: string, options: { setEnvironment?: bool
   } } }), { mode: 0o600 });
 }
 export function modelDefinition(id: string) {
+  return modelPolicy(id).definition;
+}
+const warned = new Set<string>();
+export function modelPolicy(id: string, configuration = process.env.WORKFLOW_MODEL_METADATA) {
   assert(typeof id === "string" && id.trim().length > 0 && id.length <= 200 && !/[\s\x00-\x1f]/.test(id), "Invalid inference model ID");
-  return { id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 12000 };
+  let profiles: Record<string, any> = {};
+  if (configuration?.trim()) {
+    assert(Buffer.byteLength(configuration) <= 64000, "Model metadata configuration exceeds bound");
+    profiles = JSON.parse(configuration);
+    assert(profiles && typeof profiles === "object" && !Array.isArray(profiles), "Model metadata must be a model-ID map");
+  }
+  const selected = Object.hasOwn(profiles, id) ? profiles[id] : undefined;
+  if (selected !== undefined) {
+    assert(selected && typeof selected === "object" && !Array.isArray(selected) &&
+      Object.keys(selected).every(key => ["reasoning", "contextWindow", "maxTokens"].includes(key)) &&
+      typeof selected.reasoning === "boolean" && Number.isSafeInteger(selected.contextWindow) && selected.contextWindow > 0 &&
+      Number.isSafeInteger(selected.maxTokens) && selected.maxTokens > 0 && selected.maxTokens <= selected.contextWindow,
+    "Invalid selected-model metadata");
+  } else if (!warned.has(id)) {
+    warned.add(id);
+    console.error("Selected model has no operator metadata profile; using unverified compatibility context/output/reasoning defaults. Set WORKFLOW_MODEL_METADATA to configure actual provider limits.");
+  }
+  return { source: selected ? "operator-configured" : "compatibility-default-unverified",
+    definition: { id, name: id, input: ["text"], ...(selected ?? { reasoning: false, contextWindow: 128000, maxTokens: 12000 }) } };
 }
 export async function nativeFiles(dir: string, snapshotOnly = false, options: { piEventsStreamed?: boolean } = {}): Promise<Record<string, string>> {
   const output: Record<string, string> = {};

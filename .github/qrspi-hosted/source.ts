@@ -34,8 +34,11 @@ export async function files(root: string, args: any, writable: boolean) {
   await writeFile(readable(root, args.path), args.content);
   return { written: args.path };
 }
-export async function command(root: string, home: string, argv: string[], seconds = 1800,
+export async function command(root: string, home: string, argv: string[], seconds: number | undefined = undefined,
   options: { signal?: AbortSignal; log?: (value: unknown) => Promise<void>; allowUnlimited?: boolean; outputBytes?: number } = {}) {
+  // Owned workflow commands inherit their enclosing cancellation/deadline.
+  // Other callers retain the bounded standalone default unless they opt in.
+  seconds ??= options.allowUnlimited ? 0 : 1800;
   assert(Array.isArray(argv) && argv.length > 0 && argv.length <= 40 && argv.every(v => typeof v === "string" && v.length < 16000), "Invalid execution arguments");
   assert(Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 2_147_483 && (seconds !== 0 || options.allowUnlimited), "Execution deadline exceeds policy");
   options.signal?.throwIfAborted();

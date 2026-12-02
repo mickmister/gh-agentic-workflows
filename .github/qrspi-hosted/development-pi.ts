@@ -13,7 +13,7 @@ const role = process.argv[3].slice("development:".length);
 const launch = await developmentControl("allocate", role, extra[1]);
 await writeFile(join(launch.dir, "process.json"), JSON.stringify({ launcherPid: process.pid }), { mode: 0o600 });
 const env: NodeJS.ProcessEnv = {};
-for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL"])
+for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL", "WORKFLOW_MODEL_METADATA"])
   if (process.env[key]) env[key] = process.env[key];
 Object.assign(env, { HOME: launch.dir, PI_CODING_AGENT_DIR: launch.dir, WORKSPACE_AGENT_ROLE: "worker", QRSPI_TOOL_SOCKET: launch.socket, QRSPI_TOOL_TOKEN: launch.token });
 // Neither control capability nor host credentials reach Pi or its command tools.

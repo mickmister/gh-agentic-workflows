@@ -4,11 +4,12 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { modelDefinition } from "./pi.ts";
+import { modelPolicy } from "./pi.ts";
 // Native Spec Kit per-step --model takes precedence over the legacy default.
 const args = process.argv.slice(2), modelIndex = args.indexOf("--model");
 const model = modelIndex >= 0 ? args[modelIndex + 1] : process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
-const definition = modelDefinition(model!);
+const policy = modelPolicy(model!), definition = policy.definition;
+await writeFile(join(process.env.PI_CODING_AGENT_DIR!, "model-policy.json"), JSON.stringify(policy), { mode: 0o600 });
 const modelFile = join(process.env.PI_CODING_AGENT_DIR!, "models.json");
 const config = JSON.parse(await readFile(modelFile, "utf8"));
 if (!config.providers.hosted.models.some((entry: any) => entry.id === model)) {

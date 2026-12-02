@@ -12,11 +12,13 @@ import { nativeSessionIds } from "./session.ts";
 import type { SessionIdentity, SessionRecord } from "./session.ts";
 import { loadPromptFiles } from "./prompt-files.ts";
 import { observePi } from "./live-session.ts";
+import { executionTimeoutMs } from "./execution-policy.ts";
 
 export async function specKitTurn(home: string, prompt: string, d: ToolDependencies, session: SessionIdentity,
   archive: (id: string, value: unknown) => Promise<unknown>, record: (value: SessionRecord) => Promise<unknown>, evidence: ExecutionEvidence,
   options: { signal?: AbortSignal; timeoutMs?: number; definition?: "workspace" | "worker" | "setup" | "development-review"; scopedTools?: Pick<WorkspaceTools, "call">;
     persistResult?: (value: unknown) => Promise<void> } = {}) {
+  const timeoutMs = executionTimeoutMs(options.timeoutMs);
   const review = options.definition === "development-review";
   assert(!d.sources.writable && (!d.worker || options.definition === "worker" || options.definition === "setup" || review), "Spec Kit mini-workflows are source-disabled");
   assert(Boolean(options.scopedTools) === review && (!review || ["review-author", "evidence-reader"].includes(session.role)), "Scoped review tools require an assigned development packet author");
@@ -39,12 +41,12 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   const controller = new AbortController();
   const cancel = () => controller.abort(options.signal?.reason ?? new Error("Spec Kit execution interrupted"));
   const interrupt = () => controller.abort(new Error("Spec Kit execution interrupted"));
-  const tools = options.scopedTools ?? new WorkspaceTools({ ...d, signal: controller.signal, evidence, session, dispatch: canonical && !d.worker ? d.dispatch : undefined });
+  const tools = options.scopedTools ?? new WorkspaceTools({ ...d, allowUnlimitedCommands: d.allowUnlimitedCommands ?? true, signal: controller.signal, evidence, session, dispatch: canonical && !d.worker ? d.dispatch : undefined });
   const bridge = await serveTools(join(dir, "socket"), tools, { names: canonical && !d.worker ? ["workspace_operation", "workspace_workers"] : ["workspace_operation"], evidence, session });
   let closingBridge: Promise<void> | undefined;
   const closeBridge = () => closingBridge ??= bridge.close();
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "HOME", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL"])
+  for (const key of ["PATH", "HOME", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL", "WORKFLOW_MODEL", "WORKFLOW_MODEL_METADATA"])
     if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { PI_CODING_AGENT_DIR: dir, QRSPI_TOOL_SOCKET: bridge.socket, QRSPI_TOOL_TOKEN: bridge.token,
       WORKSPACE_AGENT_ROLE: canonical && !d.worker ? "orchestrator" : "worker", QRSPI_TURN_DIR: dir, QRSPI_PREPARATION: String(Boolean(d.preparation)), QRSPI_SETUP_AUTHOR: String(options.definition === "setup"), QRSPI_REVIEW_AUTHOR: String(review),
@@ -66,7 +68,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     if (child?.pid) { try { process.kill(-child.pid, "SIGTERM"); } catch {} }
     if (child?.pid && !killTimer) { killTimer = setTimeout(() => { try { process.kill(-child!.pid!, "SIGKILL"); } catch {} }, 5000); killTimer.unref(); }
   };
-  const timer = setTimeout(interrupt, options.timeoutMs ?? 900000); timer.unref();
+  const timer = setTimeout(() => controller.abort(new Error(`Spec Kit outer execution deadline exceeded (${timeoutMs} ms)`)), timeoutMs); timer.unref();
   options.signal?.addEventListener("abort", cancel, { once: true }); controller.signal.addEventListener("abort", kill, { once: true });
   process.once("SIGINT", interrupt); process.once("SIGTERM", interrupt);
   try {
@@ -130,7 +132,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
       const promptSources = (await Promise.all(["resume", "phase", "worker"].map(slot => readFile(join(dir, `${slot}-sources.json`), "utf8").then(JSON.parse).then(value => ({ slot, ...value })).catch(() => null)))).filter(Boolean);
       await attempt(() => archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
-        specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", engineOutput: output, engineStderr: stderr,
+        specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", executionPolicy: { timeoutMs, commands: "inherit-execution-unless-explicit" }, engineOutput: output, engineStderr: stderr,
         native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(), resultPersisted,
         piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
         failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false }));

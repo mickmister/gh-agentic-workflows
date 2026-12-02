@@ -55,8 +55,9 @@ test("command cancellation kills descendants, explicit limits stop work, and unl
   const controller = new AbortController();
   let descendant = 0;
   try {
-    const result = await command(home, home, [process.execPath, "-e", `const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); console.log(c.pid);setInterval(()=>{},1000)`], 0,
+    const result = await command(home, home, [process.execPath, "-e", `const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'inherit'}); console.log(c.pid);setInterval(()=>{},1000)`], undefined,
       { allowUnlimited: true, signal: controller.signal, log: async (value: any) => {
+        if (value.state === "started") assert.equal(value.deadlineSeconds, null, "Owned command has no separate default kill timer");
         if (value.stream === "stdout") { descendant = Number(value.text.trim()); controller.abort(); }
       } });
     assert.equal(result.outcome, "cancelled"); assert(descendant > 0);

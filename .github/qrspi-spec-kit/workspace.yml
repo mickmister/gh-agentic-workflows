@@ -16,7 +16,7 @@ steps:
     prompt: 'qrspi-file-prompt:resume'
     capture: true
     capture_max_bytes: 8192
-    timeout: 600
+    timeout: 21600
   - id: selection
     type: shell
     strict: true

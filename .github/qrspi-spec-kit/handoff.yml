@@ -16,7 +16,7 @@ steps:
     prompt: 'qrspi-file-prompt:phase'
     capture: true
     capture_max_bytes: 8192
-    timeout: 600
+    timeout: 21600
   - id: checkpoint
     type: shell
     strict: true

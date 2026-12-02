@@ -10,7 +10,7 @@ steps:
     prompt: development-review
     capture: true
     capture_max_bytes: 16384
-    timeout: 1200
+    timeout: 21600
   - id: validate
     type: shell
     strict: true

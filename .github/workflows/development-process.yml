@@ -44,6 +44,8 @@ on:
 permissions:
   contents: read
   checks: write
+env:
+  WORKFLOW_MODEL_METADATA: ${{ vars.WORKFLOW_MODEL_METADATA }}
 jobs:
   development:
     runs-on: ubuntu-24.04
@@ -163,7 +165,7 @@ jobs:
     needs: development
     if: always() && !cancelled() && inputs.operation == 'run'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 360
     env:
       DEVELOPMENT_REFERENCE: ${{ needs.development.outputs.result_reference }}
     steps:

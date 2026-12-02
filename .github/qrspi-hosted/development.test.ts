@@ -207,8 +207,12 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         assert.equal(JSON.stringify(saved.get(`cycles/${result.cycle}/native/implementer.json`).files).includes("package-cache-not-native-evidence"), false);
         assert.equal(saved.get("progress.json").nextStep, accepted ? "deliver-approved-candidate" : "publish-blocked-review");
         assert.equal(JSON.parse(saved.get("engine.json").output).status, "completed");
+        assert.equal(saved.get("engine.json").executionPolicy.timeoutMs, 21600000);
         assert.equal(localGit(app, ["rev-parse", "HEAD"]), baseCommit, "No integration into caller branch");
         await evidence.close();
+        const starts = [...saved.values()].flatMap(value => value.events ?? []).filter(event => event.kind === "command" && event.data?.state === "started");
+        assert(starts.length > 0);
+        assert(starts.every(event => event.data.deadlineSeconds === null), "Ordinary setup, shell and verification inherit the owning workflow deadline");
         const read = { prefix: "fixture/", bucket: "fixture", read: async (name: string) => {
           assert(name.startsWith(`${key}/`)); const value = saved.get(name.slice(key.length + 1)); return value ? { value } : undefined;
         }, client: { send: async (command: any) => {

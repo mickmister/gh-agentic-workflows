@@ -83,6 +83,8 @@ on:
       S3_CACHE_SECRET_ACCESS_KEY: { required: true }
 permissions:
   contents: read
+env:
+  WORKFLOW_MODEL_METADATA: ${{ vars.WORKFLOW_MODEL_METADATA }}
 jobs:
   process:
     runs-on: ubuntu-24.04

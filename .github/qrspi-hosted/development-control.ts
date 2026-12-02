@@ -1,10 +1,11 @@
 import { request } from "node:http";
 import { randomUUID } from "node:crypto";
+import { executionBudgetSeconds } from "./execution-policy.ts";
 
 export async function developmentControl(operation: string, role?: string, model?: string) {
   return new Promise<any>((resolve, reject) => {
     const req = request({ socketPath: process.env.DEVELOPMENT_SOCKET, path: "/tool", method: "POST",
-      headers: { authorization: `Bearer ${process.env.DEVELOPMENT_TOKEN}`, "content-type": "application/json" }, timeout: 3_600_000 }, res => {
+      headers: { authorization: `Bearer ${process.env.DEVELOPMENT_TOKEN}`, "content-type": "application/json" }, timeout: executionBudgetSeconds * 1000 }, res => {
       let text = "";
       res.on("data", chunk => { text += chunk; if (Buffer.byteLength(text) > 512000) req.destroy(new Error("Control response exceeds bound")); });
       res.on("end", () => {

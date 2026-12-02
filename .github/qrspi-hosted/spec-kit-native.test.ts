@@ -24,6 +24,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     assert.equal(payload.tools.length, 1); assert.equal(payload.tools[0].function.name, "workspace_operation");
     const turn = round++;
     if (mode === "cancel") { setTimeout(() => cancellation.abort(new Error("Cancel direct Pi fixture")), 50); return; }
+    if (mode === "timeout") return;
     let delta: any, finish = "stop";
     if (mode === "valid" && turn < 2 || (mode === "review" || mode === "author") && turn === 0) {
       finish = "tool_calls";
@@ -42,16 +43,22 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
   const previous = { ...process.env };
   const binding = { workspace: "fixture", workspace_ref: "ws-fixture", process: "spec-kit", bead: "task-fixture" };
   const evidence = new ExecutionEvidence(binding, "1-1", async (_key, value) => { chunks.push(value); });
-  const run = (signal?: AbortSignal) => specKitTurn(home, "Use fixture capabilities and return the actual result.",
+  const run = (signal?: AbortSignal, timeoutMs?: number) => specKitTurn(home, "Use fixture capabilities and return the actual result.",
     { docs: {} as any, prefix: "", root, home, artifacts, pins: {}, methodology: root, sources: { writable: false } as any },
     { id: randomUUID(), parentId: null, executionId: "1-1", role: "orchestrator", sourceSha: "a".repeat(40) },
-    async (_id, value) => { archives.push(value); }, async value => { records.push(value); }, evidence, { signal, timeoutMs: 60000 });
+    async (_id, value) => { archives.push(value); }, async value => { records.push(value); }, evidence, { signal, timeoutMs });
   try {
     Object.assign(process.env, { HOME: home, INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test",
-      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", GITHUB_SHA: "a".repeat(40) });
+      CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", QRSPI_MODEL: "test-model", GITHUB_SHA: "a".repeat(40),
+      WORKFLOW_MODEL_METADATA: JSON.stringify({ "test-model": { contextWindow: 64000, maxTokens: 8192, reasoning: false } }) });
     assert.equal((await run()).reviewArtifact, "intake.md");
     assert.match(artifacts["intake.md"], /Actual scoped/);
     assert.equal(archives[0].backend, "spec-kit"); assert.equal(JSON.parse(archives[0].engineOutput).status, "completed");
+    assert.equal(archives[0].executionPolicy.timeoutMs, 21600000);
+    const metadata = Object.entries(archives[0].nativeFiles).find(([name]) => name.endsWith("/model-policy.json"));
+    assert(metadata, "Actual Pi launch must retain selected-model provenance");
+    assert.equal(JSON.parse(metadata[1] as string).source, "operator-configured");
+    assert.equal(JSON.parse(metadata[1] as string).definition.maxTokens, 8192);
     assert(archives[0].native.some((line: string) => JSON.parse(line).message?.role === "assistant"));
     assert.equal(records.at(-1).status, "completed"); assert.equal(records.at(-1).nativeSessionIds.length, 1);
     assert(chunks.flatMap(c => c.events ?? []).some(e => e.kind === "native"));
@@ -164,6 +171,11 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");
+    mode = "timeout"; round = 0;
+    await assert.rejects(run(undefined, 5000), /Spec Kit outer execution deadline exceeded \(5000 ms\)/);
+    assert(round > 0, "Actual pinned engine must reach quiet inference before outer timeout");
+    assert.equal(records.at(-1).status, "failed");
+    assert.equal(archives.at(-1).executionPolicy.timeoutMs, 5000);
     mode = "cancel"; round = 0;
     await assert.rejects(run(cancellation.signal), /Cancel direct Pi fixture/);
     assert.equal(records.at(-1).status, "failed");

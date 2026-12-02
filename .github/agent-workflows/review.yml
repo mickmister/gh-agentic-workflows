@@ -25,7 +25,7 @@ steps:
       model: '{{ item.model }}'
       capture: true
       capture_max_bytes: 16384
-      timeout: 1800
+      timeout: 21600
   - id: collect
     type: fan-in
     wait_for: [evaluators]

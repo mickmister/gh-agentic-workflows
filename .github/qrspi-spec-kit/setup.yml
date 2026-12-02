@@ -7,7 +7,7 @@ steps:
   - id: author
     type: shell
     strict: true
-    timeout: 900
+    timeout: 21600
     output_format: json
     run: node --experimental-strip-types "$QRSPI_STEP_RUNNER" run-pi
   - id: validate

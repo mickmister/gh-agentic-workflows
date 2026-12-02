@@ -16,7 +16,7 @@ steps:
     prompt: 'qrspi-file-prompt:worker'
     capture: true
     capture_max_bytes: 8192
-    timeout: 900
+    timeout: 21600
   - id: native_report
     type: shell
     strict: true

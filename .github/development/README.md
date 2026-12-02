@@ -5,6 +5,34 @@ Spec Kit owns the four-cycle loop and the three-way parallel evaluator fan-out.
 The thin TypeScript integration supplies shared source/session/evidence mechanics;
 there is no alternate execution backend or custom scheduling loop.
 
+## Execution budget
+
+Development, local review, workspace turns and review authors use a six-hour
+outer execution ceiling. The Actions job ceiling includes setup and finalization,
+so it can expire before a host-local timer. Native prompt YAML specifies 21600
+seconds explicitly: the pinned Spec Kit engine uses 300 seconds if it is omitted
+and rejects zero. Native step ceilings do not extend the enclosing budget.
+
+Ordinary development and workspace commands inherit their owning execution's
+cancellation/deadline. Omit `seconds` for normal work; positive `seconds` selects
+an intentional shorter command deadline, and zero also inherits. Standalone
+source-command callers without this authority retain their 1800-second default.
+Trusted host callers can select a shorter outer `timeoutMs`, including fault
+tests. Cancellation still terminates owned process groups and invalidates unfinished
+approvals. Engine evidence records the selected host deadline and deadline failures
+name the layer that expired.
+
+Returned command tails (32 KB per stream) are a view of full private logs. The
+tail's `truncated` flag does not terminate a command. Evidence/output retention
+bounds can terminate execution and remain enforced. Model context/output metadata
+is a separate configuration concern. Set trusted `WORKFLOW_MODEL_METADATA` to a
+JSON map keyed by exact model ID, with `contextWindow`, `maxTokens` and `reasoning`
+for each selected model. Values are operator assertions, not discovered provider
+capabilities. Missing profiles retain compatibility defaults (128000/12000/false)
+with an explicit warning and `compatibility-default-unverified` provenance. Each
+Pi launch retains its selected definition and provenance in `model-policy.json`.
+This policy does not establish provider limits or increase them by guesswork.
+
 ## Contract
 
 `development-process.yml` supports `workflow_dispatch` and `workflow_call`.

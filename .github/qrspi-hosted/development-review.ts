@@ -125,7 +125,7 @@ export async function authorDevelopmentReview(input: {
   const result = await specKitTurn(home, prompt, { docs, prefix: `threads/${developmentThread(state.binding)}`, root: home, home,
     methodology: join(home, "methodology"), artifacts: {}, pins: {}, sources: new Sources(home, home, [], new GitHub(), false, request.process) }, session,
     (_id, value) => save(`${role}/native.json`, value), value => save(`${role}/session-${value.status}.json`, value), evidence,
-    { definition: "development-review", scopedTools: tools, timeoutMs: deep ? 1200000 : 240000, persistResult });
+    { definition: "development-review", scopedTools: tools, persistResult });
   const draft = reviewDraft(result);
   assert(tools.coverage.size > 0, "Review author did not inspect any execution evidence");
   return draft;

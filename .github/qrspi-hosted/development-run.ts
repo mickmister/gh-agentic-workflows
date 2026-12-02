@@ -10,12 +10,14 @@ import { serveTools } from "./tools.ts";
 import { Development, developmentEvaluators, type DevelopmentRequest, type DevelopmentRole } from "./development.ts";
 import type { Sources } from "./source.ts";
 import type { ExecutionEvidence } from "./execution.ts";
+import { executionTimeoutMs } from "./execution-policy.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-export type WorkflowOptions = { reviewBase?: string; inputs?: Record<string, unknown> };
+export type WorkflowOptions = { reviewBase?: string; inputs?: Record<string, unknown>; timeoutMs?: number };
 export async function runDevelopment(home: string, request: DevelopmentRequest, sources: Sources, binding: Binding,
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
+  const timeoutMs = executionTimeoutMs(options.timeoutMs);
   await configurePi(home);
   const controller = new AbortController(), combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const development = new Development(request, sources, home, binding, executionId, evidence, save, combined, options.reviewBase);
@@ -33,7 +35,7 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   } }, { names: ["development_control"], evidence });
   await chmod(here("development-pi.ts"), 0o700);
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL"])
+  for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL", "WORKFLOW_MODEL_METADATA"])
     if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { HOME: dir, DEVELOPMENT_SOCKET: bridge.socket, DEVELOPMENT_TOKEN: bridge.token,
     DEVELOPMENT_STEP: here("development-step.ts"), SPECKIT_INTEGRATION_PI_EXECUTABLE: here("development-pi.ts") });
@@ -42,13 +44,14 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     if (child?.pid) try { process.kill(-child.pid, signal); } catch {}
   };
   let killTimer: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => {
-    controller.abort(new Error("Development execution interrupted")); kill("SIGTERM");
+  const stop = (reason: unknown = combined.reason ?? new Error("Development execution interrupted")) => {
+    controller.abort(reason); kill("SIGTERM");
     void development.killAgents("SIGTERM");
     killTimer ??= setTimeout(() => { kill("SIGKILL"); void development.killAgents("SIGKILL"); }, 3000);
   };
-  const timer = setTimeout(stop, 18_000_000); timer.unref();
-  combined.addEventListener("abort", stop, { once: true }); process.once("SIGTERM", stop); process.once("SIGINT", stop);
+  const interrupt = () => stop();
+  const timer = setTimeout(() => stop(new Error(`Development outer execution deadline exceeded (${timeoutMs} ms)`)), timeoutMs); timer.unref();
+  combined.addEventListener("abort", interrupt, { once: true }); process.once("SIGTERM", interrupt); process.once("SIGINT", interrupt);
   try {
     combined.throwIfAborted(); await development.progress("starting", options.reviewBase ? "evaluate" : "implement");
     const configured = request.schemaVersion === 2 && request.reviewers === 3 ? {
@@ -57,8 +60,8 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     const inputs = Object.entries({ ...configured, ...options.inputs }).flatMap(([key, value]) => ["--input", `${key}=${typeof value === "string" ? value : JSON.stringify(value)}`]);
     child = spawn(process.env.WORKFLOW_SPECIFY ?? process.env.QRSPI_SPECIFY ?? here("../qrspi-spec-kit/.venv/bin/specify"), ["workflow", "run", join(dir, "development.yml"), "--json", ...inputs],
       { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-    child.stdout!.on("data", chunk => { output += chunk; if (Buffer.byteLength(output) > 2_000_000) stop(); });
-    child.stderr!.on("data", chunk => { stderr += chunk; if (Buffer.byteLength(stderr) > 2_000_000) stop(); });
+    child.stdout!.on("data", chunk => { output += chunk; if (Buffer.byteLength(output) > 2_000_000) stop(new Error("Development engine stdout exceeded retention bound")); });
+    child.stderr!.on("data", chunk => { stderr += chunk; if (Buffer.byteLength(stderr) > 2_000_000) stop(new Error("Development engine stderr exceeded retention bound")); });
     const code = await new Promise<number | null>((resolve, reject) => { child!.once("error", reject); child!.once("close", resolve); });
     combined.throwIfAborted();
     assert(code === 0 && JSON.parse(output).status === "completed" && development.state.status !== "running", "Spec Kit development workflow did not settle");
@@ -68,12 +71,12 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     try { await development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"); } catch {}
     throw failure;
   } finally {
-    clearTimeout(timer); combined.removeEventListener("abort", stop); process.removeListener("SIGTERM", stop); process.removeListener("SIGINT", stop);
+    clearTimeout(timer); combined.removeEventListener("abort", interrupt); process.removeListener("SIGTERM", interrupt); process.removeListener("SIGINT", interrupt);
     await development.killAgents("SIGKILL"); clearTimeout(killTimer);
     const attempt = async (action: () => Promise<unknown>) => { try { await action(); } catch (error) { failure ??= evidence.failureReason() ?? error; } };
     await attempt(() => development.closeAgents());
     await attempt(() => bridge.close()); await attempt(() => rm(socketDir, { recursive: true, force: true }));
-    await attempt(() => save("engine.json", { workflow: yaml, output, stderr, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state }));
+    await attempt(() => save("engine.json", { workflow: yaml, output, stderr, executionPolicy: { timeoutMs, commands: "inherit-execution-unless-explicit" }, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", failure: failure instanceof Error ? failure.message : null, state: development.state }));
     if (failure) throw failure;
   }
 }

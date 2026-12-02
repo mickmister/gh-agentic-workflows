@@ -104,7 +104,7 @@ export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof p
     await configurePi(root,{setEnvironment:false});
     env.PI_CODING_AGENT_DIR = join(root,'pi');
     env.WORKFLOW_NATIVE_MANIFEST = join(root,'native-config.json');
-    for(const key of ['INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL'])
+    for(const key of ['INFERENCE_BASE_URL','INFERENCE_API_KEY','CF_ACCESS_CLIENT_ID','CF_ACCESS_CLIENT_SECRET','WORKFLOW_MODEL','QRSPI_MODEL','WORKFLOW_MODEL_METADATA'])
       if(process.env[key]) env[key] = process.env[key];
     const launcher = join(root,'pi-entry');
     await writeFile(launcher, '#!/bin/sh\nexec '+quote(process.execPath)+' --experimental-strip-types '+quote(fileURLToPath(new URL('workflow-pi.ts',import.meta.url)))+' "$@"\n',{mode:0o700,flag:'wx'});

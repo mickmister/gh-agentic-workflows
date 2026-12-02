@@ -28,7 +28,8 @@ steps:
         model: '{{ inputs.implementer_model }}'
         capture: true
         capture_max_bytes: 16384
-        timeout: 1800
+        # Native Spec Kit requires an explicit timeout; the outer job owns the budget.
+        timeout: 21600
       - id: freeze
         type: shell
         strict: true
@@ -46,7 +47,7 @@ steps:
           integration: pi
           capture: true
           capture_max_bytes: 16384
-          timeout: 1800
+          timeout: 21600
       - id: collect
         type: fan-in
         wait_for: [evaluators]
