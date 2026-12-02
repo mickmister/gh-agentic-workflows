@@ -90,7 +90,20 @@ from the historical PrivateStore preflight. No claim is automatically expired.
 
 After uncertain model, publication, claim or archival effects, inspect retained
 stage results and publication references. Do not change identity and replay.
-Automated recovery of failed mechanical stages is not implemented by this pilot.
+General automatic recovery of failed mechanical stages is not implemented.
+`sdd-recover.yml` is an explicit no-inference recovery for a failed start whose
+single, normally-settled native answer was archived but not published. Its inputs
+are operation `recover`, `failedRequestId` and the exact `failedEngine`. It verifies
+the original workspace/engine/invocation and native completion, uses a conditional
+recovery claim and publishes that retained answer under a new invocation. It will
+not recover an already-published checkpoint or overwrite retained stage output.
+The recovered checkpoint is bound to the recovery engine for later continuation.
+
+SDD authoring explicitly permits a bounded 32KB result because specification and
+form are returned together. The shared tool-less Pi adapter retains its 8KB
+default; only a trusted host environment can select a limit up to 64KB. This is
+not a larger native archive allowance. Private archival includes the engine
+diagnostic log as well as the native sessions.
 
 ## Checks
 
@@ -106,3 +119,20 @@ inference. They check stale/draft/unauthorized feedback, all feedback fields, th
 blocked planning branch and no specify replay. They do not establish a real human
 submission or deployed automatic continuation. Record actual CI evidence in the
 owning task and exact-code review.
+
+The integrated host test also executes the real start/continue binding and shell
+steps with the published nugs CLI, a local bare Git store, a local S3 fixture,
+the production protocol and synthetic native inference. It checks publication of
+the initial checkpoint and linked plan, retained stage results, response provenance
+and duplicate-continuation refusal. A separate stage test checks retention before
+publication failure and the unresolved-feedback result. These are local integration
+checks, not real-provider or human-submission acceptance.
+
+Full context and core prompts travel through private files and Pi stdin, not one
+large argv element. The native smoke includes 180KB context. Start rejects Bead
+IDs containing colons before inference because the current publication resource
+contract cannot represent those paths. Draft form serialization can add the
+standard format discriminator, translate multi-select to choices, and place a
+top-level textarea notes field inside questions without changing authored text or
+choices. Unknown/ambiguous fields still fail production validation. Raw authored
+values are retained alongside normalized values; no human answers are synthesized.

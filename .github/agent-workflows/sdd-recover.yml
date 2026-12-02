@@ -1,0 +1,29 @@
+schema_version: '1.0'
+workflow:
+  id: sdd-review-recover
+  name: Publish a retained SDD specification without replaying inference
+  version: 0.1.0
+x-host:
+  module: .github/agent-workflows/sdd/host.ts
+  capabilities: []
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [operation, failedRequestId, failedEngine]
+    properties:
+      operation: {const: recover}
+      failedRequestId: {type: string, minLength: 1, maxLength: 160}
+      failedEngine: {type: string, pattern: '^[a-f0-9]{40}$'}
+inputs:
+  context: {type: string, default: ''}
+  instructions: {type: string, default: ''}
+  specify_instructions: {type: string, default: ''}
+  clarify_instructions: {type: string, default: ''}
+  plan_instructions: {type: string, default: ''}
+steps:
+  - id: publish-retained-human-checkpoint
+    type: shell
+    strict: true
+    timeout: 240
+    output_format: json
+    run: node --experimental-strip-types "$SDD_STEP" specify

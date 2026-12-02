@@ -1,24 +1,28 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {assert} from '../../qrspi-hosted/core.ts';
 import {Documents,protocol} from '../../qrspi-hosted/documents.ts';
 import {PrivateStore} from '../../qrspi-hosted/storage.ts';
 import {publishReviewPacket} from '../../qrspi-hosted/review-publication.ts';
 import {stageResult,type Checkpoint} from './checkpoint.ts';
 
-const home=process.env.SDD_HOME!,stage=process.argv[2];
+export async function runStage(stage:string,options:{home?:string;store?:Pick<PrivateStore,'put'>;
+  docs?:Pick<Documents,'ready'|'save'>;protocol?:any;seed?:unknown;publish?:typeof publishReviewPacket}={}) {
+const home=options.home??process.env.SDD_HOME!;
 assert(['specify','reconcile','plan'].includes(stage),'Invalid workflow-owned stage');
-const a=JSON.parse(await readFile(join(home,'assignment.json'),'utf8')),store=new PrivateStore();
-const p=await protocol(process.env.GITHUB_ULTIMATE_ROOT!),workspace=a.request.workspace.handle;
-const docs=new Documents(home,workspace),seed=JSON.parse(process.env.NUGS_WORKSPACE_SEED!);docs.ready(seed);
+const a=JSON.parse(await readFile(join(home,'assignment.json'),'utf8')),store=options.store??new PrivateStore();
+const p=options.protocol??await protocol(process.env.GITHUB_ULTIMATE_ROOT!),workspace=a.request.workspace.handle;
+const docs=options.docs??new Documents(home,workspace),seed=options.seed??JSON.parse(process.env.NUGS_WORKSPACE_SEED!);docs.ready(seed);
+const publishPacket=options.publish??publishReviewPacket;
 const result=JSON.parse(await readFile(join(home,'results',`${stage}.json`),'utf8'));
 const value=stageResult(stage,result.value,p,a.bead);
 // Save validated useful output before publication or expensive native archival.
-await store.put(`${a.key}/stages/${stage}.json`,{...result,value},{create:true});
+await store.put(`${a.key}/stages/${stage}.json`,{...result,rawValue:result.value,value},{create:true});
 const local=async(v:unknown)=>writeFile(join(home,'result.json'),JSON.stringify(v),{mode:0o600,flag:'wx'});
 if(stage==='specify') {
   const requestId=`sdd-${a.id.slice(0,32)}`,prefix=`threads/${a.bead}/sdd/${a.id}`;
-  const publication=await publishReviewPacket({request:{kind:'review-request',schema_version:1,request_id:requestId,revision_id:'specification-01',workspace,
+  const publication=await publishPacket({request:{kind:'review-request',schema_version:1,request_id:requestId,revision_id:'specification-01',workspace,
     bead_id:a.bead,related_beads:[],thread:`threads/${a.bead}`,title:'Brownfield trial: specification and clarification',
     purpose:'Resolve requirements before producing a proposed technical plan.',question:'Review the exact specification and answer the clarification form. Discussion is not implementation approval.',
     status:'published',change_kind:'proposal',...(a.request.inputs.origin?{response_effect:a.request.inputs.origin}:{})},members:[
@@ -42,7 +46,7 @@ if(stage==='specify') {
 } else {
   const reconciliation=JSON.parse(await readFile(join(home,'reconciliation.json'),'utf8'));
   assert(reconciliation.readyForPlan,'Unresolved feedback cannot proceed to plan');
-  const publication=await publishReviewPacket({request:{kind:'review-request',schema_version:1,request_id:`${a.checkpoint.requestId}-plan`,revision_id:'plan-01',workspace,
+  const publication=await publishPacket({request:{kind:'review-request',schema_version:1,request_id:`${a.checkpoint.requestId}-plan`,revision_id:'plan-01',workspace,
     bead_id:a.bead,related_beads:[],thread:`threads/${a.bead}`,title:'Brownfield trial: reconciled specification and proposed plan',
     purpose:'Inspect how the exact human feedback changed the specification and proposed technical approach.',
     question:'The plan is proposed, not approved. Review its scope and remaining questions before any implementation.',
@@ -56,3 +60,5 @@ if(stage==='specify') {
     response:a.feedback.responsePin,phaseApproval:false});
 }
 if(stage!=='reconcile')console.log(JSON.stringify({stage,persisted:true}));
+}
+if(process.argv[1]===fileURLToPath(import.meta.url))await runStage(process.argv[2]);

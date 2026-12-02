@@ -20,6 +20,17 @@ All choice questions are multi-select; do not preselect choices or author a
 code-permission field. Make each question understandable without other documents.
 Keep the combined JSON under 7000 bytes.
 
+Use this exact form wire structure (replace prose/choices with grounded content):
+{"format":"standard","id":"sdd_clarification","task_id":"ASSIGNMENT_BEAD",
+"title":"Trial scope","goal":"Resolve trial requirements","questions":[
+{"type":"choices","id":"scope","title":"Which scope?","description":"Self-contained context",
+"choices":[{"id":"bounded","label":"Bounded trial","description":"What it does",
+"prosAndCons":{"pros":["Concrete benefit"],"cons":["Concrete cost"]}}]},
+{"type":"textarea","id":"additional_notes","title":"Additional notes",
+"description":"Cross-cutting constraints"}]}
+Use type "choices", not "multi-select". Put additional_notes inside questions,
+not at the top level. Do not add unsupported form fields.
+
 For reconcile, read the WHOLE immutable submission, including comments, intent,
 selected and unselected choice notes, question notes, additional_notes and
 next_instruction. Return {"specification":"updated Markdown",

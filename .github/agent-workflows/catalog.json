@@ -3,5 +3,6 @@
   {"path":".github/agent-workflows/review.yml"},
   {"path":".github/agent-workflows/publish-review.yml"},
   {"path":".github/agent-workflows/sdd-start.yml"},
-  {"path":".github/agent-workflows/sdd-continue.yml"}
+  {"path":".github/agent-workflows/sdd-continue.yml"},
+  {"path":".github/agent-workflows/sdd-recover.yml"}
 ]

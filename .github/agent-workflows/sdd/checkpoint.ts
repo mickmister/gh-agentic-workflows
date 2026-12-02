@@ -43,7 +43,16 @@ export function stageResult(stage:string,value:any,p:any,bead:string) {
   if(stage==='specify') {
     object(value,['specification','form']);
     assert(typeof value.specification==='string' && value.specification.trim() && value.specification.length<=16000,'Invalid specification');
-    const form=p.parseRecord(JSON.stringify(value.form));
+    // Lossless serialization of two equivalent draft conventions. Never infer
+    // answers, remove unknown fields, or coerce single-select questions.
+    const draft=structuredClone(value.form);
+    if(draft && draft.format===undefined)draft.format='standard';
+    if(Array.isArray(draft?.questions))for(const q of draft.questions)if(q.type==='multi-select')q.type='choices';
+    if(draft?.additional_notes!==undefined) {
+      assert(draft.additional_notes?.type==='textarea' && Array.isArray(draft.questions) && !draft.questions.some((q:any)=>q.id==='additional_notes'),'Ambiguous notes field');
+      draft.questions.push({id:'additional_notes',...draft.additional_notes});delete draft.additional_notes;
+    }
+    const form=p.parseRecord(JSON.stringify(draft));
     assert(form.format==='standard' && form.id==='sdd_clarification' && form.task_id===bead && !form.invalidatedAt && form.questions.some((q:any)=>q.type==='choices'),'Expected clarification form');
     for(const q of form.questions) if(q.type==='choices') for(const c of q.choices)
       assert(c.description && c.prosAndCons?.pros?.length && c.prosAndCons?.cons?.length,'Choices need context and tradeoffs');

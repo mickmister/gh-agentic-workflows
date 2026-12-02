@@ -12,7 +12,9 @@ const modelIndex=args.indexOf('--model');
 const model=modelIndex>=0 ? args[modelIndex+1] : undefined;
 if(modelIndex>=0) { assert(typeof model==='string' && model.length>0,'Invalid native model'); args.splice(modelIndex,2); }
 assert(args[0] === '-p' && typeof args[1] === 'string' && (args.length === 2 || args.slice(2).join(' ') === '--mode json'), 'Unexpected Pi invocation');
-const [header,...body] = args[1].split('\n');
+const [header,...inlineBody] = args[1].split('\n');
+const body=process.env.WORKFLOW_PROMPT_FILE ? (await readFile(process.env.WORKFLOW_PROMPT_FILE,'utf8')).split('\n') : inlineBody;
+assert(Buffer.byteLength(body.join('\n'))<=2_000_000,'Native prompt exceeds private workflow bound');
 const selection = /^@native:([^:]+):([\w-]+)$/.exec(header);
 // Use the same relative-path validator as preparation (including dotted IDs).
 if(selection) path(selection[1]);
@@ -64,5 +66,7 @@ const lines=(await readFile(native,'utf8')).split('\n');
 const verification=verifyNative(lines);
 const last=lines.filter(Boolean).map(line=>JSON.parse(line)).filter(row=>row.type==='message' && row.message?.role==='assistant').at(-1).message;
 const result=last.content.filter((part:any)=>part.type==='text').map((part:any)=>part.text).join('\n');
-assert(Buffer.byteLength(result)<=8192,'Native result exceeds private workflow bound');
+const resultLimit=Number(process.env.WORKFLOW_RESULT_MAX_BYTES??8192);
+assert(Number.isSafeInteger(resultLimit) && resultLimit>0 && resultLimit<=64000,'Invalid native result bound');
+assert(Buffer.byteLength(result)<=resultLimit,'Native result exceeds private workflow bound');
 console.log(JSON.stringify({schemaVersion:1,id,role,nativeVerified:true,verification,result,methodologyAcceptance:null}));
