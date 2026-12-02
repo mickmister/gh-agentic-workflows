@@ -253,6 +253,8 @@ test('native development edits only isolated authorized source; graph owns revie
   const root=await mkdtemp(join(homedir(),'native-development-')), old={...process.env};
   const calls:any[]=[];
   let rejectEdit=false;
+  let rejectingReviewer='';
+  let reviewReply='REJECT';
   const server=createServer(async(req,res)=>{
     let raw='';for await(const part of req) raw+=part;
     const body=JSON.parse(raw);calls.push(body);
@@ -263,7 +265,7 @@ test('native development edits only isolated authorized source; graph owns revie
       {name:'native_edit',arguments:JSON.stringify({path:'agents/development/check.mjs',content:'bypass'})},
       {name:'native_edit',arguments:JSON.stringify({path:'../escape',content:'escape'})}
     ]:[{name:'read',arguments:JSON.stringify({path:'agents/development/value.mjs'})}];
-    const delta=tools.length?{role:'assistant',tool_calls:tools.map((f,i)=>({index:i,id:'c'+i,type:'function',function:f}))}:{role:'assistant',content:'Private synthetic development result'};
+    const delta=tools.length?{role:'assistant',tool_calls:tools.map((f,i)=>({index:i,id:'c'+i,type:'function',function:f}))}:{role:'assistant',content:edit?'Private synthetic development result':JSON.stringify(body.messages).includes('graph-assigned '+rejectingReviewer+',')?reviewReply:'APPROVE'};
     res.writeHead(200,{'content-type':'text/event-stream'});
     res.end('data: '+JSON.stringify({id:'dev',object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta,finish_reason:null}]})+'\n\ndata: '+JSON.stringify({id:'dev',object:'chat.completion.chunk',choices:[{index:0,delta:{},finish_reason:tools.length?'tool_calls':'stop'}]})+'\n\ndata: [DONE]\n\n');
   });
@@ -271,7 +273,7 @@ test('native development edits only isolated authorized source; graph owns revie
   try {
     Object.assign(process.env,{INFERENCE_BASE_URL:`http://127.0.0.1:${(server.address() as any).port}/v1`,INFERENCE_API_KEY:'synthetic',WORKFLOW_MODEL:'different-default'});
     const checkout=join(root,'checkout'), dir=join(checkout,'agents/development');await mkdir(dir,{recursive:true});
-    for(const f of ['workflow.yml','editor.json','reader.json','value.mjs','check.mjs']) await copyFile(new URL('fixtures/native/development/'+f,import.meta.url),join(dir,f));
+    for(const f of ['workflow.yml','editor.json','reader.json','value.mjs','check.mjs','reject.mjs']) await copyFile(new URL('fixtures/native/development/'+f,import.meta.url),join(dir,f));
     const git=async(args:string[])=>(await exec('git',args,{cwd:checkout})).stdout.trim();
     await git(['init','-q']);await git(['add','.']);await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','development fixture']);
     const binding={repository:'owner/repo',checkout,workspace:{handle:'isolated',ref:'one'},capabilities:['pi-native','execute-tests'],native:{tools:['native_edit','read'],mcpDigests:[],writePaths:['agents/development/value.mjs']}};
@@ -290,6 +292,22 @@ test('native development edits only isolated authorized source; graph owns revie
     assert(transcripts.filter(t=>t.includes('export const value = 42')).length===4);
     assert(transcripts.some(t=>t.includes('Source edit outside operator paths')));
     assert.equal(await readFile(join(execution,'agents/development/check.mjs'),'utf8'),await readFile(join(dir,'check.mjs'),'utf8'));
+    // Tests still pass for the edited value. Each normally completed reviewer
+    // can independently veto; missing/ambiguous verdicts also fail closed.
+    for(const [role,reply] of [['correctness','REJECT'],['authority','REJECT'],['usability','REJECT'],['usability',''],['authority','APPROVE with reservations']]) {
+      rejectingReviewer=role;reviewReply=reply;
+      const denied=join(root,'review-denied-'+role+'-'+reply.length);
+      const rejected=await executePrepared(prepared,denied);
+      assert.equal(rejected.state,'failed',await readFile(join(denied,'engine-output.json'),'utf8'));
+      assert.equal(rejected.methodologyAcceptance,null);
+      assert.equal(await readFile(join(denied,'agents/development/value.mjs'),'utf8'),'export const value = 42;','passing edit retained despite review rejection');
+      const run=JSON.parse(JSON.parse(await readFile(join(denied,'engine-output.json'),'utf8')).stdout).run_id;
+      const state=JSON.parse(await readFile(join(denied,'.specify/workflows/runs',run,'state.json'),'utf8'));
+      assert.equal(state.step_results.verify.status,'completed','tests passed before review veto');
+      assert.equal(state.step_results.reject_reviews.status,'failed');
+      assert(state.step_results.reject_reviews.output.stdout.includes('workflow-owned review rejection'));
+    }
+    rejectingReviewer='';
     rejectEdit=true;
     const rejected=await executePrepared(prepared,join(root,'rejected'));
     assert.equal(rejected.state,'failed');assert.equal(rejected.methodologyAcceptance,null);

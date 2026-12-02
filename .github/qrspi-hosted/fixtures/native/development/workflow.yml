@@ -4,7 +4,7 @@ inputs:
   task: {type: string}
 x-portable:
   inputs: [task]
-  files: [agents/development/editor.json, agents/development/reader.json, agents/development/value.mjs, agents/development/check.mjs]
+  files: [agents/development/editor.json, agents/development/reader.json, agents/development/value.mjs, agents/development/check.mjs, agents/development/reject.mjs]
   native:
     edit:
       cwd: .
@@ -33,7 +33,7 @@ steps:
       model: review-model
       prompt: |-
         @native:review:{{ item }}
-        Read agents/development/value.mjs. Review the isolated edit for {{ item }}. Report missing qualification, not delivery approval.
+        Read agents/development/value.mjs. Review the isolated edit for {{ item }}. Return exactly APPROVE if this edit meets your review criterion, otherwise return REJECT. Missing required evidence is REJECT. This is local fixture acceptance, not delivery approval.
       capture: true
       capture_max_bytes: 16384
       timeout: 40
@@ -42,3 +42,20 @@ steps:
     strict: true
     timeout: 10
     run: '"$WORKFLOW_CAPABILITY" test agents/development/check.mjs'
+  - id: verdicts
+    type: fan-in
+    wait_for: [reviews]
+    output:
+      correctness: '{{ steps.reviews.output.results[0].stdout | from_json }}'
+      authority: '{{ steps.reviews.output.results[1].stdout | from_json }}'
+      usability: '{{ steps.reviews.output.results[2].stdout | from_json }}'
+  - id: accept_reviews
+    type: if
+    condition: '{{ (steps.reviews.output.results | length) == 3 and steps.verdicts.output.correctness.result == "APPROVE" and steps.verdicts.output.authority.result == "APPROVE" and steps.verdicts.output.usability.result == "APPROVE" }}'
+    then: []
+    else:
+      - id: reject_reviews
+        type: shell
+        strict: true
+        timeout: 10
+        run: '"$WORKFLOW_CAPABILITY" test agents/development/reject.mjs'

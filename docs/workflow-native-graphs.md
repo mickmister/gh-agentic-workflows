@@ -78,8 +78,8 @@ not live-provider or deployment evidence.
 
 This is **not qualification of the complete supervised auto-delivery lane**.
 `fixtures/native/development/workflow.yml` now demonstrates source-editing
-execution, not publication or delivery. Its three synthetic review calls prove
-fan-out only, not independent exact-SHA approvals. Arbitrary workflow-local
+execution, not publication or delivery. Its three synthetic review calls exercise
+fan-out and workflow-owned verdict gating, not independent exact-SHA approvals. Arbitrary workflow-local
 executable helpers, multiple source members, Docker/Actions/browser/Devframe
 qualification and live provider runs remain unsupported here. Existing accepted development delivery/finalization is
 untouched; no delivery success is inferred from fixture completion. Publication,
@@ -127,3 +127,21 @@ not acceptance or authority. Output, engine history, edited source, transcripts
 and tool audits stay in the run's private evidence; no public projection is added.
 The trusted extension enforces paths, including nested codemode calls. Like the
 existing tool boundary, this is not a hostile-code OS sandbox.
+
+## Development fixture review acceptance
+
+The development graph runs its source tests, then uses native fan-in to decode
+all three ordered fan-out capture envelopes with Spec Kit's `from_json` filter.
+Its native condition requires exactly three results and an exact `APPROVE` final
+text from each reviewer; rejection, empty text or qualified/ambiguous approval
+runs the declared credential-free `reject.mjs` helper and fails execution.
+Malformed capture JSON fails the native aggregation instead. These rules live
+only in the workflow/prompt/helper, not in shared TypeScript or a role registry.
+The fixed three-review policy belongs to this fixture, not the executor.
+
+The synthetic regression exercises every reviewer veto independently while the
+edited value passes tests, plus empty and ambiguous verdicts. It checks private
+native state for completed tests and failed rejection, and verifies that the
+rejected isolated source is retained. An all-approve control completes, still
+with `methodologyAcceptance: null`. These synthetic verdicts do not establish
+independent source reviews, live inference, publication or destination landing.
