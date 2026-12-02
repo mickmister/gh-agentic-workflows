@@ -63,6 +63,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   let finish: Awaited<ReturnType<ExecutionEvidence["begin"]>> | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const kill = () => {
+    if (controller.signal.aborted) failure ??= controller.signal.reason;
     void readFile(join(dir, "pi-process.json"), "utf8").then(text => { try { process.kill(-JSON.parse(text).pid, "SIGKILL"); } catch {} }).catch(() => {});
     for (const slot of ["resume", "phase", "worker"]) void readFile(join(dir, `pi-${slot}-process.json`), "utf8").then(text => { try { process.kill(-JSON.parse(text).pid, "SIGKILL"); } catch {} }).catch(() => {});
     if (child?.pid) { try { process.kill(-child.pid, "SIGTERM"); } catch {} }
@@ -93,19 +94,21 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
     assert(engine.status === "completed", "Spec Kit workflow did not complete");
     result = JSON.parse(await readFile(join(dir, "result.json"), "utf8"));
     const nativeStop = await Promise.allSettled([stopNative()]); stopNative.validateLocal();
+    controller.signal.throwIfAborted();
     assert(stopNative.capture.lastAssistant?.stopReason === "stop", "Direct Pi native settlement missing");
     if (options.persistResult) {
       persistAttempted = true; await options.persistResult(result); resultPersisted = true;
+      controller.signal.throwIfAborted();
     }
     if (nativeStop[0].status === "rejected") throw nativeStop[0].reason;
     await stopPi();
+    controller.signal.throwIfAborted();
     return result;
   } catch (error) { failure = evidence.failureReason() ?? error; kill(); throw failure; }
   finally {
-    clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
-    process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);
     const attempt = async (action: () => Promise<unknown>) => {
       try { await action(); return true; } catch (error) { failure ??= error; return false; }
+      finally { if (controller.signal.aborted) failure ??= controller.signal.reason; }
     };
     try {
       const stopped = await Promise.allSettled([stopPi(), stopNative()]);
@@ -128,19 +131,29 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
       await attempt(async () => { await finish?.(failure); });
       await attempt(closeBridge);
       const terminal = () => ({ ...session, nativeSessionIds: nativeSessionIds(stopNative.capture.snapshot()), status: failure ? "failed" as const : "completed" as const });
-      const final = terminal();
       const promptSources = (await Promise.all(["resume", "phase", "worker"].map(slot => readFile(join(dir, `${slot}-sources.json`), "utf8").then(JSON.parse).then(value => ({ slot, ...value })).catch(() => null)))).filter(Boolean);
-      await attempt(() => archive(session.id, { role: session.role, session: final, backend: "spec-kit", events: [], result: { status: final.status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
+      const archiveSession = () => archive(session.id, { role: session.role, session: terminal(), backend: "spec-kit", events: [], result: { status: terminal().status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,
         nativeTruncated: stopNative.capture.truncated, workflowSha256: createHash("sha256").update(yaml).digest("hex"),
         specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f", executionPolicy: { timeoutMs, commands: "inherit-execution-unless-explicit" }, engineOutput: output, engineStderr: stderr,
         native: stopNative.capture.snapshot(), nativeFiles: retainedFiles, piCapture: stopPi.capture.metrics(), resultPersisted,
         piEventsEvidence: { kind: "pi", sessionId: session.id, traceId: evidence.traceId, executionId: session.executionId },
-        failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false }));
+        failure: failure instanceof Error ? failure.message : undefined, phaseApproval: false });
+      const archivedStatus = terminal().status;
+      const archived = await attempt(archiveSession);
       await attempt(() => record(terminal()));
-      if (failure) throw failure;
-    } finally {
       await attempt(closeBridge);
       await attempt(() => rm(dir, { recursive: true, force: true }));
+      // A late abort can happen inside an async archive/terminal callback. A
+      // successfully written provisional success must be superseded, not reused
+      // as approval. Do not retry an uncertain failed archive callback.
+      if (archived && archivedStatus === "completed" && failure) {
+        await attempt(archiveSession);
+        await attempt(() => record(terminal()));
+      }
+      if (failure) throw failure;
+    } finally {
+      clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
+      process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);
       if (failure) throw failure;
     }
   }

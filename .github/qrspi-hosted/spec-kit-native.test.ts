@@ -169,6 +169,32 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       if (previousSpecify === undefined) delete process.env.QRSPI_SPECIFY; else process.env.QRSPI_SPECIFY = previousSpecify;
     }
     mode = "invalid"; round = 0;
+    for (const stage of ["persist", "archive", "record", "deadline"] as const) {
+      mode = "review"; round = 0;
+      const late = new AbortController(), reason = Error(`Late settlement cancellation during ${stage}`);
+      let persisted = false;
+      const capabilities = reviewEvidenceTools({}, async name => ({ name, candidate: "b".repeat(40) }), false);
+      await assert.rejects(specKitTurn(home, "Write the scoped delivery review.",
+        { docs: {} as any, prefix: "", root, home, artifacts, pins: {}, methodology: root, sources: { writable: false } as any },
+        { id: randomUUID(), parentId: null, executionId: "1-1", role: "review-author", sourceSha: "a".repeat(40) },
+        async (_id, value: any) => {
+          archives.push(value);
+          if (stage === "archive" && value.session.status === "completed") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
+        }, async value => {
+          records.push(value);
+          if (stage === "record" && value.status === "completed") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
+        }, evidence, { definition: "development-review", scopedTools: capabilities, signal: late.signal,
+          timeoutMs: stage === "deadline" ? 5000 : undefined,
+          persistResult: async () => {
+            persisted = true;
+            if (stage === "persist") { late.abort(reason); await new Promise(ok => setTimeout(ok, 20)); }
+            if (stage === "deadline") await new Promise(ok => setTimeout(ok, 6000));
+          } }), stage === "deadline" ? /Spec Kit outer execution deadline exceeded/ : error => error === reason);
+      assert(persisted, `${stage} failure must occur after actual native inference and local result settlement`);
+      assert.equal(archives.at(-1).session.status, "failed", `${stage} must supersede provisional native success`);
+      assert.equal(records.at(-1).status, "failed", `${stage} must not retain an eligible terminal receipt`);
+    }
+    mode = "invalid"; round = 0;
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");
     mode = "timeout"; round = 0;
