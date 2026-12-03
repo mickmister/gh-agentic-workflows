@@ -35,7 +35,7 @@ export async function files(root: string, args: any, writable: boolean) {
   return { written: args.path };
 }
 export async function command(root: string, home: string, argv: string[], seconds: number | undefined = undefined,
-  options: { signal?: AbortSignal; log?: (value: unknown) => Promise<void>; allowUnlimited?: boolean; outputBytes?: number } = {}) {
+  options: { signal?: AbortSignal; log?: (value: unknown) => Promise<void>; allowUnlimited?: boolean; outputBytes?: number; finalizeDiagnostics?: (identity: {commandId:string; exitCode:number|null; outcome:string}) => Promise<unknown> } = {}) {
   // Owned workflow commands inherit their enclosing cancellation/deadline.
   // Other callers retain the bounded standalone default unless they opt in.
   seconds ??= options.allowUnlimited ? 0 : 1800;
@@ -103,7 +103,8 @@ export async function command(root: string, home: string, argv: string[], second
     const result = await closed;
     const outcome = termination ?? (launchError ? "launch-failed" : result.code === 0 ? "completed" : "failed");
     await options.log?.({ commandId: id, state: outcome, ...result, bytes });
-    return { commandId: id, exitCode: result.code, signal: result.signal, outcome, terminated: Boolean(termination),
+    const diagnostics = result.code !== 0 || termination ? await options.finalizeDiagnostics?.({commandId:id,exitCode:result.code,outcome}).catch(()=>({status:"failed"})) : undefined;
+    return { ...(diagnostics ? {diagnostics} : {}), commandId: id, exitCode: result.code, signal: result.signal, outcome, terminated: Boolean(termination),
       durationMs: Date.now() - started, stdout: tails.stdout.toString("utf8"), stderr: tails.stderr.toString("utf8"),
       truncated: bytes.stdout > 32000 || bytes.stderr > 32000, bytes, logs, ...(launchError ? { launchError } : {}) };
   } catch (error) { stop("capture-failed"); await Promise.allSettled(drains); await closed; throw error; }

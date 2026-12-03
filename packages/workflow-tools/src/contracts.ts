@@ -7,7 +7,7 @@ export const path = z.string().min(1).max(1000).regex(/^[\w./-]+$/)
   .refine(value => !value.startsWith('/') && value.split('/').every(part => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git'), 'Expected bounded relative path');
 export const pin = z.strictObject({ repository, commit, path });
 export const jsonObject = z.record(z.string(), z.json());
-export const source = z.strictObject({ repo: name, repository, commit, base: commit.optional() });
+export const source = z.strictObject({ repo: name, repository, commit, base: commit.optional(), checkout: path.optional() });
 export const sourceVector = z.array(source).max(16)
   .refine(items => new Set(items.map(item => item.repo)).size === items.length, 'Duplicate repository member');
 
@@ -55,7 +55,7 @@ export type Intent = z.infer<typeof intent>;
 /** Pure source-vector identity, including unchanged dependency context, without Node imports. */
 export async function sourceVectorDigest(workspace: string, vector: z.infer<typeof resolved>['sources']): Promise<string> {
   const members = sourceVector.parse(vector).sort((a, b) => a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0);
-  const stable = members.map(member => [member.repo, member.repository, member.base ?? null, member.commit]);
+  const stable = members.map(member => [member.repo, member.repository, member.base ?? null, member.commit, member.checkout ?? member.repo]);
   const bytes = new TextEncoder().encode(JSON.stringify([name.parse(workspace), stable]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
 }

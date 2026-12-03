@@ -10,7 +10,7 @@ import {mcp} from './workflow-mcp.ts';
 import {digest} from './workflow-contract.ts';
 test('Actions lost acknowledgement, shared discovery, exact receipt binding and no duplicate dispatch across CLI/MCP lifecycle',async()=>{
   const root=await mkdtemp(join(tmpdir(),'actions-provider-')),commit='a'.repeat(40);let posts=0,visible=false,cancels=0,observationVisible=false;
-  const request={schemaVersion:1,requestId:'actions-review',mode:'workflow',workflow:{repository:'owner/repo',commit,path:'.github/agent-workflows/review.yml'},workspace:{handle:'fixture',ref:'ws-'+'b'.repeat(32)},sources:[],inputs:{assignment:{process:'review',thread:'review',member:'repo',task:'Review',acceptanceCriteria:['Works']},source:{repository:'owner/source',commit:'c'.repeat(40),member:'repo'},baseCommit:'d'.repeat(40)},policy:{capabilities:['pi-native','execute-tests'],timeoutSeconds:21600}};
+  const request={schemaVersion:1,requestId:'actions-review',mode:'workflow',workflow:{repository:'owner/repo',commit,path:'.github/agent-workflows/review.yml'},workspace:{handle:'fixture',ref:'ws-'+'b'.repeat(32)},sources:[],inputs:{assignment:{schemaVersion:2,process:'review',thread:'review',member:'repo',task:'Review',acceptanceCriteria:['Works']},source:{repository:'owner/source',commit:'c'.repeat(40),member:'repo'},baseCommit:'d'.repeat(40)},policy:{capabilities:['pi-native','execute-tests'],timeoutSeconds:21600}};
   let record:any;
   const api:ActionsAPI=async(path,method='GET',body)=>{
     if(path.endsWith('/dispatches')){posts++;assert.equal(JSON.parse((await readFile(join(root,digest({requestId:request.requestId}),'record.json'),'utf8'))).state,'dispatching');throw Error('Lost acknowledgement after dispatch');}

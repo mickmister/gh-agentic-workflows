@@ -3,13 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.19.0" },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "scripts": {
     "check": "tsc --noEmit",
-    "test": "node --max-old-space-size=192 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
-    "bundle": "node --max-old-space-size=192 bundle.mjs"
+    "test": "node --max-old-space-size=1024 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
+    "bundle": "node --max-old-space-size=1024 bundle.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.922.0",
     "@modelcontextprotocol/server": "2.4.0",
     "devframe": "1.4.0",
     "yaml": "2.8.2",
@@ -20,5 +23,20 @@
     "@types/node": "22.19.0",
     "esbuild": "0.27.0",
     "typescript": "5.9.3"
-  }
+  },
+  "exports": {
+    "./pi": "./dist/pi.mjs",
+    "./mcp": "./dist/mcp.mjs",
+    "./host": "./src/host.ts",
+    "./node-runtime": "./src/node-runtime.ts",
+    "./r2-records": "./src/r2-records.ts",
+    "./contracts": "./src/contracts.ts",
+    "./deployment": "./src/deployment.ts"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "HOST-BINDING.md"
+  ]
 }

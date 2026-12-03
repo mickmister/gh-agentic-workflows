@@ -95,7 +95,7 @@ export class SourceGitResolver {
         requireValue(await git(['rev-parse', '--verify', '--end-of-options', oid + '^{commit}']) === oid, 'Commit identity mismatch');
       };
       await exactCommit(b.context);
-      if (!aliases.includes(b.repo)) { sources.push({ repo: b.repo, repository: b.repository, commit: b.context }); continue; }
+      if (!aliases.includes(b.repo)) { sources.push({ repo: b.repo, repository: b.repository, ...(b.path===b.repo ? {} : {checkout:b.path}), commit: b.context }); continue; }
       await git(['check-ref-format', b.branch]);
       const head = await git(['show-ref', '--verify', '--hash', b.branch]);
       await exactCommit(head);
@@ -108,12 +108,12 @@ export class SourceGitResolver {
       };
       if (selected.kind === 'development') {
         initialHeads[b.repo] = head;
-        sources.push({ repo: b.repo, repository: b.repository, base: head, commit: head });
+        sources.push({ repo: b.repo, repository: b.repository, ...(b.path===b.repo ? {} : {checkout:b.path}), base: head, commit: head });
       } else {
         const change = selected.changes.find(c => c.repo === b.repo)!;
         await exactCommit(change.base); await exactCommit(change.head);
         await ancestor(change.head, head); await ancestor(change.base, change.head);
-        sources.push({ repo: b.repo, repository: b.repository, base: change.base, commit: change.head });
+        sources.push({ repo: b.repo, repository: b.repository, ...(b.path===b.repo ? {} : {checkout:b.path}), base: change.base, commit: change.head });
       }
     }
     signal.throwIfAborted();

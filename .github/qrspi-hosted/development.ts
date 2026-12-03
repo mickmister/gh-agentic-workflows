@@ -1,3 +1,4 @@
+import {finalizeCommandDiagnostics} from "./command-diagnostics.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
 import { randomUUID } from "node:crypto";
 import { sourceChanges } from "./run-changes.ts";
@@ -92,6 +93,7 @@ export class Development {
   readonly request: ResolvedDevelopmentRequest; readonly sources: Sources; readonly home: string; readonly executionId: string;
   readonly evidence: ExecutionEvidence; readonly save: (key: string, value: unknown) => Promise<unknown>; readonly signal: AbortSignal;
   readonly reviewBase?: string;
+  diagnosticUpload?: import("./command-diagnostics.ts").DiagnosticUpload;
   delivery?: { read: (key: string) => Promise<unknown | undefined> };
   constructor(request: DevelopmentRequest, sources: Sources, home: string,
     binding: Binding, executionId: string, evidence: ExecutionEvidence,
@@ -168,6 +170,7 @@ export class Development {
         // Command HOME can contain large package-manager caches. Keep it outside
         // the bounded native-session archive; command output is streamed separately.
         const result = await command(cwd, join(this.home, "commands", `c${this.state.cycle}-${role}`), argv, seconds, { signal: this.signal, allowUnlimited: true,
+          finalizeDiagnostics: identity => finalizeCommandDiagnostics(cwd, {commandId:identity.commandId,sessionId:session.id,cycle:this.state.cycle,source:task.base,category}, this.diagnosticUpload ?? (async (key,value,signal)=>{signal.throwIfAborted();return this.save(key,value);}), this.signal),
           log: async data => { this.evidence.event("command", this.evidence.scope(session), { category, ...data as object }); await this.evidence.flush(); } });
         if (result.outcome !== "completed" || result.exitCode !== 0) failure = new Error("Command did not complete successfully");
         commands.push({ argv: [...argv], result });

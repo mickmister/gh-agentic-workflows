@@ -26,11 +26,13 @@ import { executionTimeoutMs } from "./execution-policy.ts";
 import { privateCommandDiagnostic } from "./publication-command.ts";
 import { fileURLToPath } from "node:url";
 
-export async function main(options: { definition?: string; reviewBase?: string; candidate?: string; sourceRepository?: string; request?: unknown } = {}) {
+export async function main(options: { definition?: string; resources?: import("./workflow-resources.ts").WorkflowResource[]; reviewBase?: string; candidate?: string; sourceRepository?: string; request?: unknown; sources?: import("./workflow-contract.ts").Source[] } = {}) {
   const env = process.env;
   const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Development execution requires a trusted operator");
-  const request = developmentRequest(options.request ?? JSON.parse(env.DEVELOPMENT_REQUEST!));
+  const supplied = options.request ?? JSON.parse(env.DEVELOPMENT_REQUEST!);
+  const selectedSource = options.sources?.find(s=>s.member===(supplied as any)?.member);
+  const request = developmentRequest(selectedSource ? {...supplied as any, member:selectedSource.checkout ?? selectedSource.member} : supplied);
   const suppliedContext = JSON.parse(env.NUGS_WORKSPACE_SEED!);
   const seed = developmentContext(request.schemaVersion === 2 && env.DEVELOPMENT_DEFAULT_CONTEXT === "true"
     ? { schema_version: 2, workspace: suppliedContext.workspace, workspace_ref: suppliedContext.workspace_ref, engagement: suppliedContext.engagement }
@@ -47,7 +49,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
   assert(env.DEVELOPMENT_OPERATION === "run" && env.QRSPI_HOME && env.GITHUB_ULTIMATE_ROOT, "Unknown development operation or missing bootstrap/protocol checkout");
   const home = join(env.QRSPI_HOME, "development"), executionId = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`, protocolRoot = env.GITHUB_ULTIMATE_ROOT;
   mkdirSync(home, { recursive: true, mode: 0o700 });
-  assert(await store.admit(`${key}/admission.json`, { binding, executionId, requestHash: digest(request), outcome: "admitted-uncertain" }), "Development process already exists; inspect instead of replay");
+  assert(options.sources || await store.admit(`${key}/admission.json`, { binding, executionId, requestHash: digest(request), outcome: "admitted-uncertain" }), "Development process already exists; inspect instead of replay");
   await store.put(`${key}/identity.json`, { binding, executionId, request, seed, engineSha: env.GITHUB_SHA }, { create: true });
   const indexKey = await indexDevelopment(store, { binding, executionId, request, engineSha: env.GITHUB_SHA }, env.GITHUB_REPOSITORY!, new Date().toISOString()).catch(() => { console.warn("Run inventory projection unavailable; retained execution remains authoritative."); });
   output("result_reference", key); // Small durable locator, including failed development attempts.
@@ -70,7 +72,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
       diagnostic: (value, signal) => store.put(`${key}/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }), github = new GitHub(); await docs.readyAsync(seed);
     const p = await protocol(protocolRoot);
-    const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
+    const workspace = await checkoutWorkspace(home, docs, github, binding.workspace, undefined, undefined, options.sources);
     if (request.schemaVersion === 1) {
       installNativeTools(home, env.NUGS_STORAGE_URL!);
       restoreCollection(workspace.root, join(home, "native-data"), seed, env.NUGS_STORAGE_URL!);
@@ -79,6 +81,11 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const member = workspace.members.find(m => m.path === request.member); assert(member, "Requested source member not declared");
     assert(!options.sourceRepository || member.repository===options.sourceRepository, "Review source repository does not match workspace membership");
     const directory = sourceDirectory(workspace.root, workspace.members, member.path);
+    if(options.sources) {
+      assert(!options.reviewBase || options.reviewBase===member.base, "Review comparison base disagrees with frozen execution source");
+      assert(!request.baseCommit || request.baseCommit===member.commit,'Requested base disagrees with frozen execution source');
+      assert(!options.candidate || options.candidate===member.commit,'Requested candidate disagrees with frozen execution source');
+    }
     if (request.baseCommit) {
       await github.git(directory, ["fetch", "--quiet", "origin", request.baseCommit], member.repository);
       localGit(directory, ["merge-base", "--is-ancestor", request.baseCommit, member.commit]); member.commit = request.baseCommit;
@@ -100,7 +107,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     await save("nix-cache.json", cacheReceipt);
     const sources = new Sources(workspace.root, home, workspace.members, github, !options.reviewBase, request.process);
     await save("source-vector.json", { members: workspace.members, manifest: workspace.manifest, request: resolvedRequest });
-    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { definition: options.definition, reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
+    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { definition: options.definition, resources: options.resources, diagnosticUpload: (suffix,value,signal)=>store.put(`${key}/${suffix}`,value,{create:true},signal), reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
     await evidence.flush();
     assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();

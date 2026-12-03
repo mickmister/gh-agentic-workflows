@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync, existsSync } from "node:fs";
 import { resolve, relative, isAbsolute, join } from "node:path";
 import { assert } from "./core.ts";
 
-export type Member = { path: string; repository: string; branch: string; commit: string };
+export type Member = { path: string; repository: string; branch: string; commit: string; base?: string };
 export type Manifest = { schema_version: number; workspace: string; repositories: {
   path: string; branch: string; remotes: { name: string; url: string }[];
 }[] };
@@ -56,15 +56,21 @@ export function materialize(root: string, declared: Omit<Member, "commit">[], pr
     mkdirSync(directory, { recursive: true });
     const run = (args: string[]) => git(directory, args, member.repository);
     run(["init", "--quiet"]); run(["remote", "add", "origin", `https://github.com/${member.repository}.git`]);
-    const ref = prior?.find(m => m.path === member.path)?.commit ?? member.branch;
+    const frozen = prior?.find(m => m.path === member.path);
+    const ref = frozen?.commit ?? member.branch;
     run(["fetch", "--quiet", "--no-tags", "origin", ref]);
     const commit = run(["rev-parse", "FETCH_HEAD"]);
     assert(/^[a-f0-9]{40}$/.test(commit) && (!prior || commit === ref), "Source pin mismatch");
+    if (frozen?.base) {
+      assert(/^[a-f0-9]{40}$/.test(frozen.base), 'Invalid frozen comparison base');
+      run(['fetch','--quiet','--no-tags','origin',frozen.base]);
+      assert(run(['rev-parse','FETCH_HEAD'])===frozen.base,'Comparison base pin mismatch');
+    }
     const branch = member.branch.slice("refs/heads/".length);
     run(["checkout", "--quiet", "-b", branch, commit]);
     run(["config", `branch.${branch}.remote`, "origin"]);
     run(["config", `branch.${branch}.merge`, member.branch]);
-    return { ...member, commit };
+    return { ...member, commit, ...(frozen?.base ? {base:frozen.base} : {}) };
   });
 }
 export function restoreCollection(root: string, data: string, seed: unknown, remote: string, nugs = "nugs") {

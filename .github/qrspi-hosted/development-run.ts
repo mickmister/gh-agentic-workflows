@@ -1,3 +1,4 @@
+import {materializeWorkflowResources} from "./workflow-resources.ts";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, readFile, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import type { ExecutionEvidence } from "./execution.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-export type WorkflowOptions = { reviewBase?: string; definition?: string; inputs?: Record<string, unknown>; timeoutMs?: number; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
+export type WorkflowOptions = { diagnosticUpload?: import("./command-diagnostics.ts").DiagnosticUpload; reviewBase?: string; definition?: string; resources?: import("./workflow-resources.ts").WorkflowResource[]; inputs?: Record<string, unknown>; timeoutMs?: number; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
 export async function runDevelopment(home: string, request: DevelopmentRequest, sources: Sources, binding: Binding,
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
@@ -22,9 +23,11 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   const controller = new AbortController(), combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const development = new Development(request, sources, home, binding, executionId, evidence, save, combined, options.reviewBase);
   development.delivery = options.delivery;
+  development.diagnosticUpload = options.diagnosticUpload;
   const dir = join(home, "engine"); await mkdir(join(dir, ".specify"), { recursive: true, mode: 0o700 });
   const yaml = options.definition ?? await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
   await writeFile(join(dir, "development.yml"), yaml, { mode: 0o600 });
+  await materializeWorkflowResources(dir, options.resources ?? []);
   const socketDir = await mkdtemp(join(tmpdir(), "dev-control-"));
   const bridge = await serveTools(join(socketDir, "socket"), { call: async ({ args, callId }: any) => {
     if (args.operation === "destination") return development.destination(callId);
