@@ -30,6 +30,7 @@ for (const key of [
   "WORKSPACE_AGENT_ROLE",
 ])
   if (process.env[key]) env[key] = process.env[key];
+if (process.env.WORKFLOW_SESSION_PHASE) env.WORKFLOW_SESSION_PHASE = process.env.WORKFLOW_SESSION_PHASE;
 const nativePolicy = process.env.WORKFLOW_NATIVE_POLICY;
 const native = nativePolicy ? JSON.parse(await readFile(nativePolicy,'utf8')) : null;
 if(nativePolicy) env.WORKFLOW_NATIVE_POLICY=nativePolicy;
@@ -43,6 +44,7 @@ const child = spawn(
       ),
     ),
     ...args,
+    "--extension", fileURLToPath(new URL("session-phase-extension.ts", import.meta.url)),
     ...(native ? [
       '--no-builtin-tools','--tools', [...native.tools,'mcp__never__match'].join(','),
       '--no-approve',

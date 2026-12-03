@@ -10,6 +10,7 @@ import { Sources, files, command, readable, type Task } from "./source.ts";
 import { localGit } from "./workspace.ts";
 import { serveTools } from "./tools.ts";
 import { verifyNative, jsonOutput, nativeFiles, observeNative } from "./pi.ts";
+import { sealPrimary, primaryEntry, resultDigest } from "./results-primary.ts";
 import { nativeSessionIds, type SessionIdentity } from "./session.ts";
 import { sessionSpan, type ExecutionEvidence } from "./execution.ts";
 import { observePi } from "./live-session.ts";
@@ -75,7 +76,7 @@ export type DevelopmentProgress = {
   destination?: string; repairCycle?: number;
   evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean; verification?: { commands: string[][]; outcomes: { commandId: string; exitCode: number | null; outcome: string }[]; reference: string } }[];
 };
-type Agent = { role: DevelopmentRole; task: Task; dir: string; socketDir: string; session: SessionIdentity;
+type Agent = { inputVectorDigest: string; contextDigest: string; role: DevelopmentRole; task: Task; dir: string; socketDir: string; session: SessionIdentity;
   bridge: Awaited<ReturnType<typeof serveTools>>; stopNative: ReturnType<typeof observeNative>; stopPi: ReturnType<typeof observePi>;
   finish: (error?: unknown) => Promise<void>; result?: any; closed?: boolean; tests: Awaited<ReturnType<typeof command>>[];
   commands: { argv: string[]; result: Awaited<ReturnType<typeof command>> }[]; requiredChecks?: string[][]; resultRecorded?: boolean; failed?: boolean };
@@ -224,7 +225,10 @@ export class Development {
     let finishing: Promise<void> | undefined;
     const stopNative = observeNative(join(dir, "sessions"), this.evidence, session);
     const stopPi = observePi(dir, this.evidence, session, () => {});
-    const agent: Agent = { role, task, dir, socketDir, session, bridge, finish: error => finishing ??= finish(error), stopNative, stopPi, tests, commands };
+    const contextDigest = resultDigest({ model: model ?? process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL,
+      models: await readFile(join(dir, "models.json"), "utf8"), schema: "development-final-response-v1" });
+    const agent: Agent = { inputVectorDigest: resultDigest(assignment), contextDigest, role, task, dir, socketDir, session, bridge,
+      finish: error => finishing ??= finish(error), stopNative, stopPi, tests, commands };
     this.agents.set(role, agent);
     if (role === "implementer" && this.state.integration) {
       this.state.integration.sessionId = session.id;
@@ -256,8 +260,16 @@ export class Development {
     const native = agent.stopNative.capture.snapshot();
     verifyNative(native);
     const ids = nativeSessionIds(native); assert(ids.length === 1, "Exactly one native session per role required");
-    const last = agent.stopNative.capture.lastAssistant;
-    const result = jsonOutput(last.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join(""), true);
+    // Pin the native entry at task settlement, before any separately selected phase.
+    const nativeSessionFile = join(agent.dir, "sessions/session.jsonl");
+    assert((await stat(nativeSessionFile)).size <= 8_000_000, "Primary native file exceeds boundary read bound");
+    const rows = (await readFile(nativeSessionFile, "utf8")).trim().split("\n");
+    const entries = rows.map(line => JSON.parse(line));
+    assert(entries[0]?.type === "session" && entries[0].id === ids[0], "Primary native file/session mismatch");
+    const boundary = entries.filter(row => row.type === "message" && row.message?.role === "assistant").at(-1);
+    assert(boundary?.id, "Native primary entry identity missing");
+    const text = primaryEntry(rows, boundary.id);
+    const result = jsonOutput(text, true, true);
     const cwd = this.sources.directory(agent.task);
     assert(localGit(cwd, ["rev-parse", "HEAD"]) === agent.task.base, "Worker changed its assigned commit");
     if (role !== "implementer") {
@@ -268,6 +280,11 @@ export class Development {
       result.environment = environmentReport(result.environment, result.paths);
       agent.result = result;
     }
+    const primary = sealPrimary({ session: agent.session, invocationId: agent.session.id, attempt: this.state.cycle,
+      nativeSessionId: ids[0], nativeSessionFile, inputVectorDigest: agent.inputVectorDigest,
+      outputCandidate: this.state.candidate ?? agent.task.base, contextDigest: agent.contextDigest }, boundary.id, text, () => agent.result);
+    agent.result = primary.result;
+    await this.save(`cycles/${this.state.cycle}/results/${role}-primary.json`, primary);
     // This is a validated answer, not an accepted evaluation or proof of complete evidence.
     await this.save(`cycles/${this.state.cycle}/results/${role}.json`, { session: agent.session,
       candidate: this.state.candidate ?? agent.task.base, role, result: agent.result, evidenceStatus: "pending" });

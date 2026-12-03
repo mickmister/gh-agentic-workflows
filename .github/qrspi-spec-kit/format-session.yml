@@ -1,0 +1,12 @@
+schema_version: '1.0'
+workflow:
+  id: format-original-session
+  name: One selected formatting-only original-session attempt
+  version: 0.1.0
+steps:
+  - id: reformat
+    type: shell
+    strict: true
+    output_format: json
+    timeout: 90
+    run: node --experimental-strip-types "$SESSION_PHASE_STEP" reformat
