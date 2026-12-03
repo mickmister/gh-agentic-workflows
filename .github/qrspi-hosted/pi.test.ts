@@ -42,11 +42,20 @@ test("missing closing markers preserve complete report and exact-candidate rejec
   assert.throws(() => reviewDraft(jsonOutput('<final-response>{"title":"Incomplete role schema"}')));
 });
 
-test("optional closing markers never repair malformed JSON or select an arbitrary later object", () => {
+test("last-brace framing ignores missing, malformed or repeated closing-tag suffixes", () => {
+  const result = { summary: "A string can contain } and nested data", nested: { ok: true } };
   for (const requireTag of [false, true]) {
-    for (const text of ['<final-response>{"summary":"truncated"', '<final-response>{} trailing prose',
+    for (const suffix of ["", "\nDone.", "</final-response>", "</final-response", "</final-response extra>",
+      "</wrong-tag>", "</final-response></final-response>", "\n```\nDone."])
+      assert.deepEqual(jsonOutput(`<final-response>${JSON.stringify(result)}${suffix}`, requireTag), result);
+  }
+});
+
+test("last-brace framing never repairs malformed JSON or selects an arbitrary later object", () => {
+  for (const requireTag of [false, true]) {
+    for (const text of ['<final-response>{"summary":"truncated"', '<final-response>{"nested":{}',
       '<final-response>{} {}', '<final-response>prose {}', '<final-response>{}<final-response>{}',
-      '<final-response>{}</final-response></final-response>', '<final-response>{}</final-response extra>',
+      '<final-response>{}</final-response>{"later":"object"}',
       '<final-response>```json\n{}\n```', '<final-response>{"summary":"<literal>"}',
       '<final-response>[]', '<final-response>null', '<final-response>true', '<final-response>42',
       '<final-response>[]</final-response>']) assert.throws(() => jsonOutput(text, requireTag), text);

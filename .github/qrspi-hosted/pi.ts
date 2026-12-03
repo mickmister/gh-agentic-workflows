@@ -111,10 +111,10 @@ export function verifyNative(lines: string[]) {
 export const finalResponseInstructions = 'Put the final result JSON inside exactly one <final-response>...</final-response> tag pair. Do not put Markdown fences inside the tags. Explanatory prose may appear outside the tags. Inside JSON strings encode literal < as \\u003c so tag-like content cannot be confused with framing. This is a JSON transport envelope, not XML entity encoding.';
 
 /** Legacy readers retain their whole-response JSON contract. Tagged results
- * require one opening marker and a complete JSON object. If the closing marker
- * is absent, the entire remaining text must be that object: no brace scraping,
- * trailing prose or truncation repair. This applies to every tagged caller,
- * including report authors; callers still validate their own role/identity. */
+ * parse everything after one opening marker through the last closing brace.
+ * The closing-tag suffix is ignored, regardless of its spelling or existence.
+ * The whole selected slice must be one complete JSON object; no search for a
+ * later object or repair of malformed JSON. Callers validate role/identity. */
 export function jsonOutput(text: string, requireTag = false): any {
   boundedText(text, limits.text, "JSON output");
   const trimmed = text.trim();
@@ -122,13 +122,11 @@ export function jsonOutput(text: string, requireTag = false): any {
   if (!requireTag) try {
     return JSON.parse(trimmed.replace(/^```(?:json)?\s*/, "").replace(/\s*```$/, ""));
   } catch (error) { if (!text.includes(opening) && !text.includes(closing)) throw error; }
-  const missingClose = !text.includes(closing);
-  assert(text.split(opening).length === 2 && text.split(closing).length === (missingClose ? 1 : 2) &&
-    text.match(/<\/?final-response\b/g)?.length === (missingClose ? 1 : 2),
-    "Final result requires one <final-response> opening marker and at most one closing marker");
-  const start = text.indexOf(opening) + opening.length, end = missingClose ? text.length : text.indexOf(closing);
-  assert(end >= start, "Final response tags are out of order");
-  const payload = text.slice(start, end).trim();
+  assert(text.split(opening).length === 2 && text.match(/<final-response\b/g)?.length === 1,
+    "Final result requires exactly one <final-response> opening marker");
+  const start = text.indexOf(opening) + opening.length, end = text.lastIndexOf("}");
+  assert(end >= start, "Final response requires a complete JSON object");
+  const payload = text.slice(start, end + 1).trim();
   assert(!payload.includes("<"), "Encode literal < inside final response JSON as \\u003c");
   const value = JSON.parse(payload);
   assert(value !== null && typeof value === "object" && !Array.isArray(value), "Final response requires a complete JSON object");

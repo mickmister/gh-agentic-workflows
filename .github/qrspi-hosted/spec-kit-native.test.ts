@@ -36,7 +36,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       : mode === "review" || mode === "author" ? JSON.stringify({ title: "Delivered fixture", purpose: "Review exact changes", question: "Any findings?", body: "# Changes\n\nEvidence read; deeper analysis pending." })
       : mode === "setup" ? JSON.stringify({ action: "name: fixture\nruns:\n  using: composite\n  steps: []\n", reason: "Scoped setup fixture" }) : '{"done":true}' };
     // Exercise the actual report-author adapter, not just the parser helper.
-    if (mode === "author" && finish === "stop") delta.content = `<final-response>${delta.content}`;
+    if (mode === "author" && finish === "stop") delta.content = `<final-response>${delta.content}\n</final-response\nReport complete.`;
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }]) {
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "test-model", ...chunk })}\n\n`);
