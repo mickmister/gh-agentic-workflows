@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {assert} from './core.ts';
 import {prepareHosted,executeHosted} from './workflow-host.ts';
 import {PrivateStore} from './storage.ts';
+import {githubAPI} from './workflow-actions.ts';
 import {digest} from './workflow-contract.ts';
 import {developmentContext} from './development-context.ts';
 import {output} from './workspace-host.ts';
@@ -11,7 +12,12 @@ async function main() {
   const env=process.env;
   assert(env.DEVELOPMENT_OPERATORS?.split(',').map(v=>v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`),'Trusted workflow operator required');
   const seed=developmentContext(JSON.parse(env.NUGS_WORKSPACE_SEED!),2);
-  const prepared=await prepareHosted(JSON.parse(env.WORKFLOW_REQUEST!),process.cwd(),env.GITHUB_REPOSITORY!,['pi-native','pi-text','execute-tests']);
+  const apiRead=githubAPI(env.GITHUB_TOKEN!);
+  const prepared=await prepareHosted(JSON.parse(env.WORKFLOW_REQUEST!),process.cwd(),env.GITHUB_REPOSITORY!,['pi-native','pi-text','execute-tests'],async pin=>{
+    const value=await apiRead(`/repos/${pin.repository}/contents/${pin.path}?ref=${pin.commit}`);
+    assert(value.type==='file' && value.encoding==='base64' && value.size<=128000,'Invalid pinned workflow blob');
+    return Buffer.from(value.content,'base64').toString('utf8');
+  });
   assert(prepared.request.workspace.handle===seed.workspace && prepared.request.workspace.ref===seed.workspace_ref,'Workflow workspace binding mismatch');
   const runId=digest({requestId:prepared.request.requestId}),requestDigest=digest(prepared.request),store=new PrivateStore();
   const key=`workflows/${runId}`,executionId=`${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;

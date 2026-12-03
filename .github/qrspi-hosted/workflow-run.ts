@@ -3,7 +3,7 @@ import { join, isAbsolute } from 'node:path';
 import { assert } from './core.ts';
 import { validateRequest, digest, engine, type Request } from './workflow-contract.ts';
 export type State = 'dispatching'|'queued'|'running'|'completed'|'failed'|'canceled'|'uncertain';
-export type Record = { schemaVersion: 1; runId: string; requestId: string; requestDigest: string; runtime: string; engine: typeof engine; request: Request; state: State; createdAt: string; updatedAt: string; provider?: { id: string; url?: string; status?: string; conclusion?: string }; cancellationRequested?: boolean; evidence?: unknown; methodologyAcceptance: null };
+export type Record = { schemaVersion: 1; runId: string; requestId: string; requestDigest: string; runtime: string; engine: typeof engine; request: Request; state: State; createdAt: string; updatedAt: string; provider?: { repository?: string; attempt?: number; id: string; url?: string; status?: string; conclusion?: string }; cancellationRequested?: boolean; evidence?: unknown; methodologyAcceptance: null };
 export interface Provider {
   runtime: string;
   launch(record: Record): Promise<NonNullable<Record['provider']>>;

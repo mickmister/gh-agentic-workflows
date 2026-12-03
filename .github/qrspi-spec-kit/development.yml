@@ -1,5 +1,11 @@
 schema_version: '1.0'
+x-portable:
+  files: []
 x-host:
+  moduleSource: runtime
+  outputSchema: {type: object}
+  effects: source-write
+  qualification: []
   module: .github/agent-workflows/development-host.ts
   capabilities: [pi-native, execute-tests]
   inputSchema:

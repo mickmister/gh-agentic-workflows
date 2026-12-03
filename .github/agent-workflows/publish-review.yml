@@ -3,7 +3,13 @@ workflow:
   id: publish-review
   name: Publish authored review packet
   version: 0.1.0
+x-portable:
+  files: []
 x-host:
+  moduleSource: runtime
+  outputSchema: {type: object}
+  effects: publication
+  qualification: []
   module: .github/agent-workflows/publication-host.ts
   tool: publish_review_request
   capabilities: []

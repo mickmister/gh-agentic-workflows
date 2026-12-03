@@ -52,7 +52,7 @@ jobs:
       - name: Authenticate before credentials or installs
         env:
           DEVELOPMENT_OPERATORS: ${{ vars.DEVELOPMENT_OPERATORS || vars.QRSPI_REVIEWERS }}
-          EXPECTED_ENGINE: ${{ fromJSON(inputs.request).workflow.commit }}
+          EXPECTED_ENGINE: ${{ fromJSON(inputs.request).runtime.commit || fromJSON(inputs.request).workflow.commit }}
         run: node -e 'if(process.env.EXPECTED_ENGINE!==process.env.GITHUB_SHA || !process.env.DEVELOPMENT_OPERATORS?.split(",").map(v=>v.trim()).includes(`github:${process.env.GITHUB_ACTOR_ID}`)) throw Error("Pinned engine and trusted operator required")'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with: {node-version: '22.23.4'}

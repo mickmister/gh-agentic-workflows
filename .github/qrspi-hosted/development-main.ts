@@ -26,7 +26,7 @@ import { executionTimeoutMs } from "./execution-policy.ts";
 import { privateCommandDiagnostic } from "./publication-command.ts";
 import { fileURLToPath } from "node:url";
 
-export async function main(options: { definition?: string; reviewBase?: string; candidate?: string; sourceRepository?: string; request?: unknown } = {}) {
+export async function main(options: { definition?: string; reviewBase?: string; candidate?: string; sourceRepository?: string; request?: unknown; sources?: import("./workflow-contract.ts").Source[] } = {}) {
   const env = process.env;
   const publicationDeadline = Date.now() + executionTimeoutMs();
   assert(env.DEVELOPMENT_OPERATORS?.split(",").map(v => v.trim()).includes(`github:${env.GITHUB_ACTOR_ID}`), "Development execution requires a trusted operator");
@@ -70,7 +70,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const docs = new Documents(docsRoot, binding.workspace, { deadline: publicationDeadline,
       diagnostic: (value, signal) => store.put(`${key}/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }), github = new GitHub(); await docs.readyAsync(seed);
     const p = await protocol(protocolRoot);
-    const workspace = await checkoutWorkspace(home, docs, github, binding.workspace);
+    const workspace = await checkoutWorkspace(home, docs, github, binding.workspace, undefined, undefined, options.sources);
     if (request.schemaVersion === 1) {
       installNativeTools(home, env.NUGS_STORAGE_URL!);
       restoreCollection(workspace.root, join(home, "native-data"), seed, env.NUGS_STORAGE_URL!);
@@ -79,6 +79,10 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const member = workspace.members.find(m => m.path === request.member); assert(member, "Requested source member not declared");
     assert(!options.sourceRepository || member.repository===options.sourceRepository, "Review source repository does not match workspace membership");
     const directory = sourceDirectory(workspace.root, workspace.members, member.path);
+    if(options.sources) {
+      assert(!request.baseCommit || request.baseCommit===member.commit,'Requested base disagrees with frozen execution source');
+      assert(!options.candidate || options.candidate===member.commit,'Requested candidate disagrees with frozen execution source');
+    }
     if (request.baseCommit) {
       await github.git(directory, ["fetch", "--quiet", "origin", request.baseCommit], member.repository);
       localGit(directory, ["merge-base", "--is-ancestor", request.baseCommit, member.commit]); member.commit = request.baseCommit;

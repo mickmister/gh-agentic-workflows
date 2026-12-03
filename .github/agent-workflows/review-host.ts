@@ -10,7 +10,7 @@ export async function run({request,definition}:{request:Request;definition:strin
   assert(assignment.member===source.member && assignment.publishCandidate!==true && assignment.delivery===undefined,'Review-only source authority mismatch');
   process.env.DEVELOPMENT_REQUEST=JSON.stringify(assignment);
   process.env.ALLOW_SOURCE_EFFECTS='false';
-  const result=await main({definition,reviewBase:baseCommit,candidate:source.commit,sourceRepository:source.repository,request:assignment});
+  const result=await main({definition,sources:request.runtime ? request.sources : undefined,reviewBase:baseCommit,candidate:source.commit,sourceRepository:source.repository,request:assignment});
   try { return {...result,...await analyze()}; }
   catch { return {...result,analysis:'failed'}; }
 }

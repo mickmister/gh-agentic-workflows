@@ -10,7 +10,7 @@ const configSchema = z.strictObject({
 });
 const blobSchema = z.strictObject({ repository, commit, path, type: z.literal('file'), text: z.string() });
 const catalogSchema = z.array(z.strictObject({ path })).max(32);
-const hostSchema = descriptor.omit({ id: true, title: true, definition: true }).extend({ module: path.optional() });
+const hostSchema = descriptor.omit({ id: true, title: true, definition: true }).extend({ module: path.optional(), moduleSource: z.enum(['definition', 'runtime']).default('definition'), tool: name.optional() });
 const portableSchema = z.strictObject({ files: z.array(path).max(32), inputs: z.array(name).max(64).optional() });
 export const deploymentBounds = Object.freeze({ fileBytes: 128000, totalBytes: 2048000, files: 256, yamlDepth: 64 });
 
@@ -92,9 +92,9 @@ export async function loadDeployment(raw: unknown, read: DeploymentRead) {
         fail('Escaping or unsupported resource reference');
       }
     }
-    if (host.module && !portable.files.includes(host.module)) fail('Binding resource not declared');
+    if (host.module && host.moduleSource === 'definition' && !portable.files.includes(host.module)) fail('Binding resource not declared');
     const definition = pin.parse({ ...config.deployment, path: entry.path });
-    const { module: binding, ...metadata } = host;
+    const { module: binding, moduleSource: _, tool: _tool, ...metadata } = host;
     const description = descriptor.parse({ ...metadata, id: workflow.id, title: workflow.name, definition });
     const resources = [];
     for (const resource of portable.files) {
