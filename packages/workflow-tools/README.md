@@ -13,9 +13,9 @@ Submitted defaults are receipt-backed standalone results, configured private-sto
 onboarding and explicit workflow publication. Publication modes remain configurable.
 Cross-repository source identity includes the pinned unchanged dependency context.
 
-`npm run check`, `npm test` and `npm run bundle` qualify this layer only. Runtime
-service implementations, atomic durable admission, actual Git/source-vector work,
-canonical onboarding, deployment catalog loading, human continuation, review
+`npm run check`, `npm test` and `npm run bundle` qualify this layer only. The inactive backend candidate and its remaining integration limits are documented
+in [HOST-BINDING.md](HOST-BINDING.md). Installed-catalog end-to-end qualification,
+canonical onboarding, human continuation, review
 publication, source-repo actions/workflow_call, released consumer integration and
 real OpenCode/browser acceptance still require implementation. No legacy executor
 has been wrapped as a Devframe service or switched on behind a fallback. Keep the

@@ -3,13 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.19.0" },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "scripts": {
     "check": "tsc --noEmit",
     "test": "node --max-old-space-size=192 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
     "bundle": "node --max-old-space-size=192 bundle.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.922.0",
     "@modelcontextprotocol/server": "2.4.0",
     "devframe": "1.4.0",
     "yaml": "2.8.2",

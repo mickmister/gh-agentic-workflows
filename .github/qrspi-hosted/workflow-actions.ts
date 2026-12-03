@@ -30,7 +30,7 @@ export async function workflowCatalog(api:ActionsAPI,config:ActionsConfig,commit
     return {id:graph.workflow.id,name:graph.workflow.name,workflow:{repository:config.repository,commit:sha,path:entry.path},inputSchema:graph['x-host'].inputSchema,capabilities:graph['x-host'].capabilities,tool:graph['x-host'].tool,runtimes:['github-actions']};
   }));
 }
-export function actionsHost(runs:Runs,config:ActionsConfig,api:ActionsAPI=githubAPI()):Host {
+export function actionsProvider(config:ActionsConfig,api:ActionsAPI):Provider {
   const provider:Provider={runtime:'github-actions',async launch(record) {
     // No retry on an ambiguous POST. Runs saved the intent before reaching here.
     await api(`/repos/${config.repository}/actions/workflows/${actionsWorkflow}/dispatches`,'POST',{ref:config.ref,inputs:{workspace:record.request.workspace.handle,'workspace-context':JSON.stringify(config.context),request:JSON.stringify(record.request),'allow-source-effects':config.allowSourceEffects}});
@@ -66,6 +66,10 @@ export function actionsHost(runs:Runs,config:ActionsConfig,api:ActionsAPI=github
     if(current.provider?.status==='completed')return;
     await api(`/repos/${config.repository}/actions/runs/${current.provider!.id}/cancel`,'POST');
   }};
+  return provider;
+}
+export function actionsHost(runs:Runs,config:ActionsConfig,api:ActionsAPI=githubAPI()):Host {
+  const provider=actionsProvider(config,api);
   return {runs,catalog:()=>workflowCatalog(api,config),describe:async(workflow)=>{
     assert(workflow.repository===config.repository,'Foreign workflow repository');const catalog=await workflowCatalog(api,config,workflow.commit); const selected=catalog.find(entry=>entry.workflow.path===workflow.path);assert(selected,'Workflow not configured');return selected;
   },execution:{provider,cancel:true,capabilities:['pi-native','pi-text','execute-tests'],async validate(input) {
