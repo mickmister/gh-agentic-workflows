@@ -142,7 +142,9 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     }
     if (finish === "stop") {
       assert(text.includes("<final-response>"), "Production role prompt requires tagged JSON");
-      delta.content = `The fixture completed its work.\n<final-response>${delta.content}</final-response>\nSee retained command evidence.`;
+      delta.content = mode === "standalone-three-rejected" && role === "reviewer-3"
+        ? `<final-response>${delta.content}`
+        : `The fixture completed its work.\n<final-response>${delta.content}</final-response>\nSee retained command evidence.`;
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }])
@@ -302,6 +304,10 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         const count = developmentEvaluators(request).length;
         assert.equal(result.cycle, mode === "standalone" || mode === "standalone-three" ? 1 : mode === "retry" ? 2 : 6); assert.equal(maximum, count);
         assert.equal(result.evaluations.length, count); assert.equal(new Set(result.evaluations.map(e => e.sessionId)).size, count);
+        if (mode === "standalone-three-rejected") {
+          assert.equal(result.evaluations.find(e => e.role === "reviewer-3")?.approval, "reject", "Missing-close rejection settles without becoming approval");
+          assert.equal(saved.has("delivery.json"), false);
+        }
         assert(result.history.every(h => h.evaluations.every(e => e.candidate === h.candidate) && h.testsPassed === (!["failed-tests", "standalone-no-checks", "standalone-failed-checks"].includes(mode))));
         if (mode.startsWith("standalone")) {
           assert.equal("bead" in result.binding, false);

@@ -35,6 +35,8 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     } else delta = { role: "assistant", content: mode === "valid" ? JSON.stringify({ title: "Fixture", question: "What next?", reviewArtifact: "intake.md", approvalOffered: false })
       : mode === "review" || mode === "author" ? JSON.stringify({ title: "Delivered fixture", purpose: "Review exact changes", question: "Any findings?", body: "# Changes\n\nEvidence read; deeper analysis pending." })
       : mode === "setup" ? JSON.stringify({ action: "name: fixture\nruns:\n  using: composite\n  steps: []\n", reason: "Scoped setup fixture" }) : '{"done":true}' };
+    // Exercise the actual report-author adapter, not just the parser helper.
+    if (mode === "author" && finish === "stop") delta.content = `<final-response>${delta.content}`;
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }]) {
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "test-model", ...chunk })}\n\n`);
@@ -100,6 +102,9 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
       save: async (name, value) => { saved.set(name, value); } });
     assert.equal(authored.title, "Delivered fixture"); assert.equal(round, 2);
+    assert.equal(saved.get("review-author/native.json").native.map((line: string) => JSON.parse(line))
+      .filter((row: any) => row.message?.role === "assistant").at(-1).message.content
+      .filter((part: any) => part.type === "text").map((part: any) => part.text).join("").includes("</final-response>"), false);
     assert.deepEqual(saved.get("review-author/draft.json").coverage, ["source-vector.json"]);
     round = 0; saved.clear();
     await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state,
