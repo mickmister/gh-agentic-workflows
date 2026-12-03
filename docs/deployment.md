@@ -75,6 +75,10 @@ File/directory prefix collisions fail. Unknown hosted/portable metadata,
 unsupported capabilities/effects, missing resources and nonregular blobs fail.
 No partial result is returned on failure. YAML 1.2 only: duplicate keys, aliases,
 anchors, explicit tags, merges, multiple documents and parser warnings fail.
+Mapping keys must be strings at every nesting level, checked before conversion
+to JavaScript so numeric/string key collisions cannot silently overwrite metadata.
+The reserved merge key `<<` is rejected only as a mapping key; quoted literal
+values such as `const: "<<"` and qualification strings remain supported.
 This intentionally rejects some otherwise valid YAML to avoid ambiguity.
 Bounds: 128000 UTF-8 bytes per file, 2048000 aggregate bytes, 256 unique files,
 and 64 YAML AST ancestor levels. NUL-containing leaves are rejected.

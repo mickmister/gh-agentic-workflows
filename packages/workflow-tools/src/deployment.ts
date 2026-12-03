@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isAlias, parseDocument, visit } from 'yaml';
+import { isAlias, isMap, isScalar, parseDocument, visit } from 'yaml';
 import { commit, repository, path, pin, name, descriptor, sourceVector, jsonObject } from './contracts.ts';
 
 /** Trusted transport must enforce maxBytes while fetching, and return only regular Git blobs. */
@@ -26,7 +26,16 @@ function yaml(text: string): unknown {
     if (ancestors.length > deploymentBounds.yamlDepth) fail('YAML nesting exceeds bound');
     if (!node || typeof node !== 'object') return;
     if (isAlias(node) || ('anchor' in node && node.anchor) || ('tag' in node && node.tag)) fail('YAML aliases, anchors and tags are unsupported');
-    if ('value' in node && node.value === '<<') fail('YAML merge keys are unsupported');
+    // Check the AST before toJS(): non-string keys can collapse onto string keys.
+    if (isMap(node)) {
+      const keys = new Set<string>();
+      for (const pair of node.items) {
+        if (!isScalar(pair.key) || typeof pair.key.value !== 'string') fail('YAML mapping keys must be strings');
+        if (pair.key.value === '<<') fail('YAML merge keys are unsupported');
+        if (keys.has(pair.key.value)) fail('Duplicate YAML mapping key');
+        keys.add(pair.key.value);
+      }
+    }
   });
   return doc.toJS({ maxAliasCount: 0 });
 }
