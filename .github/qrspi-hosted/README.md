@@ -103,6 +103,45 @@ admissions/evidence and must not be used for general uncertain-effects recovery.
 Human-boundary continuation restores the durable workspace checkpoint, not an
 orphaned engine `running` state. Native session resume is not implied.
 
+### Transient inference outages
+
+`pi-launch.ts` configures the pinned Pi's existing agent-level retry loop. The
+default is at most **eight retries** of a failed inference request, exponential
+backoff starting at **15 seconds**, capped at **120 seconds**, plus up to **15
+seconds of jitter**. An outage episode has a **ten-minute** deadline; the owning
+workflow's earlier cancellation/deadline still applies. Provider/SDK retries stay
+at zero so retry layers do not multiply. Successful assistant responses reset
+the outage episode. No workflow, worker process or acknowledged tool is restarted.
+
+The trusted `inference-retry-extension.ts` only delays Pi's next request or aborts
+its budget. It does not select agents, dispatch requests, change model/provider,
+alter prompts/tools, or make approval decisions. Outer transient HTTP statuses
+(including `503 auth_unavailable` caused by upstream overload) are distinguished
+from permanent `401`/`403`/input failures. A permanent error cannot gain retries
+merely because its body mentions overload. Unknown failures are not retried by
+this gate.
+
+Exposed `Retry-After` headers (seconds or HTTP dates) and numeric `retry_after`
+error-body hints set a minimum wait, with jitter added. A hint beyond the remaining
+budget causes exhaustion, not an early retry. At Pi 1.5.2 the OpenAI-completions
+adapter exposes response headers through its extension hook only on successful
+HTTP responses. Error-body hint handling is qualified on that route; **header-only
+error hints are not yet available to this extension** and require an upstream
+provider-hook improvement. The longer default backoff still applies without hints.
+
+Trusted hosts can tighten the numeric limits through `WORKFLOW_INFERENCE_RETRY`:
+`maxRetries`, `baseDelayMs`, `maxDelayMs`, `jitterMs`, `budgetMs`. The variable is
+not workflow input and cannot raise the compiled ceilings. Per-session private
+`inference-retry-policy.json` and `inference-retry.jsonl` retain effective limits,
+waiting/retrying/recovered/exhausted/cancelled/non-retryable observations without
+request bodies, headers or raw errors; original failures remain in native history.
+These observations do not attest billing or successful source delivery.
+
+This is live-session resilience, not a distributed provider circuit breaker or
+automatic cross-job restore. After exhaustion or runner loss, retain the candidate,
+completed verdicts and native evidence for exact-phase recovery under task
+`task-16a.12.7.20`; do not readmit an old process or rerun implementation/delivery.
+
 No evidence-fed deferred exit-interview agent is invoked on the current Spec Kit
 path. That capability remains tracked in `task-7na.1`; the removed historical pilot
 is not a fallback implementation.

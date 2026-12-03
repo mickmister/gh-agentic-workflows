@@ -48,7 +48,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   let closingBridge: Promise<void> | undefined;
   const closeBridge = () => closingBridge ??= bridge.close();
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "HOME", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL", "WORKFLOW_MODEL", "WORKFLOW_MODEL_METADATA"])
+  for (const key of ["PATH", "HOME", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "QRSPI_MODEL", "WORKFLOW_MODEL", "WORKFLOW_MODEL_METADATA", "WORKFLOW_INFERENCE_RETRY"])
     if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { PI_CODING_AGENT_DIR: dir, QRSPI_TOOL_SOCKET: bridge.socket, QRSPI_TOOL_TOKEN: bridge.token,
       WORKSPACE_AGENT_ROLE: canonical && !d.worker ? "orchestrator" : "worker", QRSPI_TURN_DIR: dir, QRSPI_PREPARATION: String(Boolean(d.preparation)), QRSPI_SETUP_AUTHOR: String(options.definition === "setup"), QRSPI_REVIEW_AUTHOR: String(review),

@@ -37,7 +37,7 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   } }, { names: ["development_control"], evidence });
   await chmod(here("development-pi.ts"), 0o700);
   const env: NodeJS.ProcessEnv = {};
-  for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL", "WORKFLOW_MODEL_METADATA"])
+  for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL", "QRSPI_MODEL", "WORKFLOW_MODEL_METADATA", "WORKFLOW_INFERENCE_RETRY"])
     if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { HOME: dir, DEVELOPMENT_SOCKET: bridge.socket, DEVELOPMENT_TOKEN: bridge.token,
     DEVELOPMENT_STEP: here("development-step.ts"), SPECKIT_INTEGRATION_PI_EXECUTABLE: here("development-pi.ts") });
