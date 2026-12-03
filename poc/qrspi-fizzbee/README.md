@@ -10,7 +10,7 @@ live here. Human-facing findings and diagrams live in the workspace document
 Use Node 22.19+ and the Linux x86-64 checker qualified in `checker.lock.json`.
 The checker is upstream FizzBee, not a fork. Its native parser uses Python managed
 by Bazel; the first-party offline harness is TypeScript with Node built-ins only.
-This adds no application, agent, Actions or ACPX runtime dependency.
+This adds no application, agent or Actions runtime dependency.
 
 ```sh
 export FIZZBEE_ROOT=/absolute/path/to/fizzbee-source

@@ -35,8 +35,9 @@ Hosted acceptance:
   independent producer/consumer runners passed private S3 file upload, download,
   digest/run/attempt checks and zero-artifact assertion.
 - [43512757112](https://github.com/mickmister/gh-agentic-workflows/actions/runs/43512757112):
-  the actual native Gas City checkpoint start/resume fixture passed through S3,
-  including the native duplicate-resume check. Post-run artifact count was zero.
+  a historical native checkpoint start/resume fixture passed through S3,
+  including its duplicate-resume check. Post-run artifact count was zero. This is
+  transport evidence for that exact run, not current Spec Kit resume acceptance.
 - [43512494500](https://github.com/mickmister/gh-agentic-workflows/actions/runs/43512494500):
   off/light/full observability and S3-only shared trace context passed, with zero
   workflow artifacts and verified late nugs associations.
