@@ -42,6 +42,8 @@ export function runSourceGit(directory: string, args: string[], signal: AbortSig
     });
     child.once('error', error => { if (!failed) { failed = true; failure = error; } });
     child.once('close', (code, termination) => {
+      // close establishes direct-child closure only. Kill any remaining group
+      // members before settling; orphan reaping is asynchronous and OS-owned.
       if (failed) kill('SIGKILL');
       clearTimeout(killTimer); signal.removeEventListener('abort', abort);
       if (failed) reject(failure);

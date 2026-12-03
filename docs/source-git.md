@@ -95,8 +95,12 @@ configuration/environment overrides, disable global/system config, fsmonitor,
 hooks, lazy fetching, optional locks, protocols and prompts. Each invocation
 shares one resolution deadline (default 30 seconds, maximum 180 seconds) and the
 host abort signal. Output is bounded to 1 MB per stream. Cancellation sends TERM
-then KILL to the process group on POSIX, waits for close, and preserves the first
-failure reason. On Windows only the direct Git process can be terminated by this
+then KILL to the process group on POSIX, waits for the direct Git child's close,
+and sends a final group KILL before preserving the first failure reason. This
+establishes direct-child closure and group signal delivery, not synchronous
+descendant disappearance: Node cannot reap orphaned grandchildren, whose exit
+and reaping are scheduled by the OS and its reaper. Descendants that deliberately
+escape the process group are outside this mechanism; this is not a sandbox. On Windows only the direct Git process can be terminated by this
 implementation; descendant process-tree termination is not qualified. Traversal
 checks observe the deadline between filesystem operations; Node filesystem calls
 are not forcibly interruptible. Git failures preserve actual status, termination,
@@ -131,8 +135,13 @@ movement, dependency context, identity/order, ancestry, unavailable/noncommit
 objects, authority/ref/path rejection, unsupported states and real subprocess
 cancellation. POSIX lifecycle tests wait for readiness of a real Git local alias
 and its controlled child before host cancellation or deadline expiry. The alias
-ignores TERM to exercise KILL escalation; the tests assert Git, alias and child
-PIDs are gone when rejection settles, and verify unchanged repository digests.
+ignores TERM to exercise KILL escalation; after rejection, the tests require Git,
+alias and child PIDs to disappear within a separate five-second observation
+deadline, and verify unchanged repository digests. The bounded poll accounts for
+asynchronous signal delivery/orphan reaping without accepting persistent leaks.
+An earlier immediate PID check intermittently failed in independent testing even
+though the PIDs disappeared on subsequent inspection; same-tick disappearance is
+not the subprocess API guarantee.
 Separate real-Git cases cover output termination and truthful spawn failures.
 FIFO/config-size regressions use real repositories and bounded test deadlines.
 The local alias is test-only runner fault injection, never resolver request
