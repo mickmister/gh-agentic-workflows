@@ -26,18 +26,26 @@ editing but is not a general coding service. The separate
 implementer plus parallel two-reviewers/tester method. Its current hosted acceptance
 is recorded under `task-cx3`; it is independent of full QRSPI.
 
-## Retired execution paths
+## Supported execution and shared capabilities
 
-Gas City and ACPX runtimes, formulas, packs, launchers, the Gas City-backed
-self-hosting pilot, and backend selectors have
-been removed. Historical code and evidence remain available at their exact Git
-revisions; they are not alternate supported implementations. Existing historical
-checkpoints are not silently migrated or replayed. Only Spec Kit workspace
-checkpoints can resume through the current process entry.
+Use Spec Kit checkpoints and its pinned Pi integration for start/resume. Input
+validation rejects unsupported checkpoint schemas; existing historical records
+are never silently migrated or replayed. The `agentic-entry.yml` caller retains
+its workspace-persistence purpose; comment presentation alone is not dispatch.
 
-Old PR-comment coding dispatch is retired. Use the hosted process and immutable
-review submissions; the `agentic-entry.yml` persistence caller remains available
-for its workspace-persistence purpose.
+`packages/workflow-tools` contains the integrated Devframe capability foundation.
+Complete runtime bindings, shared admission, multi-repository source vectors,
+deployment-owned workflow authoring, direct browser integration and coordinated
+release remain tracked under `task-16a.12.7`. A working definition/adapter fixture
+does not establish the full operational cutover or global MCP installation.
+
+The current operational workspace CLI is published `@mickmister/nugs`; Documents
+remain Git-backed and tasks use native Beads/Dolt. The Backlog-first document
+revision proof and eventual S3-backed migration are owned by
+[workspace-nuggets #2](https://github.com/mickmister/workspace-nuggets/issues/2).
+Keep trusted fresh-runner bindings and current tracker access until their
+replacements pass parity/import acceptance. Source consolidation, deployment
+plugins and background chief-of-staff scheduling have separate delivery gates.
 
 ## Checks
 

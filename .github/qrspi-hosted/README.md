@@ -109,7 +109,7 @@ is not a fallback implementation.
 
 ## Frozen toolchain and checks
 
-The npm lock pins published nugs **0.1.6**, Pi **1.5.2** and all registry integrity
+The npm lock pins published nugs **0.1.8**, Pi **1.5.2** and all registry integrity
 hashes. `../nugs-toolchain.lock.json` additionally binds native nugs integrity.
 Node **22.23.4**, uv **0.13.7**, Python **3.12.16** and the frozen Spec Kit lock
 are explicit in Actions. Third-party Spec Kit owns its Python runtime; all new

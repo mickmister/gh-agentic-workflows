@@ -1,7 +1,7 @@
 name: Published native unbound workspace discovery
 
 # Proves the released, integrity-pinned CLI/MCP on a fresh runner against a
-# disposable Git store. No workspace seed, native Beads, model turn or Gas City
+# disposable Git store. No workspace seed, native Beads or model turn
 # setup is needed for structural discovery. This is not generic intake delivery.
 on:
   workflow_dispatch:

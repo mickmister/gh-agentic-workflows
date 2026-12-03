@@ -13,7 +13,7 @@ even when that Pi process exited successfully. The YAML contains role prompts.
 The supported `SPECKIT_INTEGRATION_PI_EXECUTABLE` hook selects the TypeScript
 launcher. It configures one fresh Pi agent directory/session and a role-scoped
 tool socket per launch; it does not schedule agents or implement review loops.
-No Spec Kit/Pi fork, custom integration package or ACPX transport runs this path.
+This path uses the pinned Spec Kit/Pi integration without a custom runtime fork.
 Agents execute sequentially; this is not parallel-overlap evidence.
 
 ## Scope and source effects
