@@ -152,3 +152,17 @@ Inspection encountered missing `rg`; the task-local repair command was
 `nix shell github:NixOS/nixpkgs/b6018f87da91d19d0ab4cf979885689b469cdd41#ripgrep --command ...`,
 reusing the repository's pinned feasibility Nixpkgs revision. Ripgrep is inspection
 only, not a project dependency. No Nix flakes, locks or host trust settings changed.
+
+## Combined deployment-loader compatibility
+
+The lane A deployment loader remains a separate portable module. Trusted Node host
+code can pass a retained `snapshot.sources` directly as `loadDeployment`'s
+`sources` configuration, alongside independently authorized `deployment` and
+`runtime` pins. The loader validates/copies that vector; it does not call this
+resolver or refresh branch heads. The combined-tree regression creates real Git
+repositories, captures a development snapshot, moves the branch, and checks that
+deployment provenance retains both the initial head and unchanged dependency
+context with the same digest and no further repository effects. Its catalog
+reader is an injected pinned-blob fixture, not a qualified live Git transport.
+This compatibility check does not wire either module into live adapters or add
+admission, execution, publication or delivery authority.

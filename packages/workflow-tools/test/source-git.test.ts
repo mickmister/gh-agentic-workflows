@@ -265,3 +265,25 @@ test('real Git output limit and spawn failure retain truthful errors without sou
     assert.equal(git(f.a, 'rev-parse', 'refs/heads/main'), f.second);
   } finally { await f.cleanup(); }
 });
+
+test('frozen real-Git vector supplies deployment provenance without refreshing moved branches', async () => {
+  const { loadDeployment } = await import('../src/deployment.ts');
+  const f = await fixture();
+  try {
+    const snapshot = await f.resolver.resolve({ kind: 'development', repos: ['a'] });
+    git(f.a, 'update-ref', 'refs/heads/main', f.first);
+    const before = await treeDigest(f.root);
+    const deployment = { repository: 'private/catalog', commit: f.first, path: 'workflows/catalog.json' };
+    const runtime = { repository: 'private/runtime', commit: f.second, path: 'release.json' };
+    const loaded = await loadDeployment({ deployment, runtime, sources: snapshot.sources, supportedCapabilities: [] }, async request => {
+      assert.deepEqual(request, { ...deployment, maxBytes: 128000 });
+      return { ...deployment, type: 'file', text: '[]' };
+    });
+    assert.deepEqual(loaded.provenance.sources, snapshot.sources);
+    assert.equal(loaded.provenance.sources[0].base, f.second);
+    assert.equal(loaded.provenance.sources[0].commit, f.second);
+    assert.deepEqual(loaded.provenance.sources[1], { repo: 'b', repository: 'owner/b', commit: f.first });
+    assert.equal(await sourceVectorDigest(snapshot.workspace, loaded.provenance.sources), snapshot.digest);
+    assert.equal(await treeDigest(f.root), before);
+  } finally { await f.cleanup(); }
+});
