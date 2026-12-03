@@ -77,13 +77,13 @@ export function definitionFor(name: string) {
   if (!definition) throw new CapabilityError('Unknown capability');
   return definition;
 }
-export async function invoke(context: Invocation, tool: string, raw: unknown): Promise<unknown> {
+export async function invoke(context: Invocation, tool: string, raw: unknown): Promise<z.infer<typeof jsonObject>> {
   const definition = definitionFor(tool);
   // Fresh collector/context per invocation prevents one actor's setup leaking into another.
   const collector = new RpcFunctionsCollectorBase<Record<string, (input: unknown) => Promise<unknown>>, Invocation>(context);
   collector.register(definition);
   const handler = await collector.getHandler(definition.name);
-  return handler(raw);
+  return jsonObject.parse(await handler(raw));
 }
 export function failure(error: unknown) {
   return { content: [{ type: 'text' as const, text: error instanceof CapabilityError ? error.message

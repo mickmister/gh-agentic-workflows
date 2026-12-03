@@ -7,6 +7,9 @@ export const path = z.string().min(1).max(1000).regex(/^[\w./-]+$/)
   .refine(value => !value.startsWith('/') && value.split('/').every(part => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git'), 'Expected bounded relative path');
 export const pin = z.strictObject({ repository, commit, path });
 export const jsonObject = z.record(z.string(), z.json());
+export const source = z.strictObject({ repo: name, repository, commit, base: commit.optional() });
+export const sourceVector = z.array(source).max(16)
+  .refine(items => new Set(items.map(item => item.repo)).size === items.length, 'Duplicate repository member');
 
 // These are configurable deployment defaults, not fixed host methodology gates.
 export const policies = z.strictObject({
@@ -35,7 +38,7 @@ export const descriptor = z.strictObject({
 });
 export const resolved = z.strictObject({
   intent, runtime: pin, definition: pin,
-  sources: z.array(z.strictObject({ repo: name, repository, commit, base: commit.optional() })).max(16),
+  sources: sourceVector,
   policies,
 });
 export const receipt = z.strictObject({
@@ -51,9 +54,7 @@ export type Intent = z.infer<typeof intent>;
 
 /** Pure source-vector identity, including unchanged dependency context, without Node imports. */
 export async function sourceVectorDigest(workspace: string, vector: z.infer<typeof resolved>['sources']): Promise<string> {
-  const members = vector.map(value => ({ ...value })).sort((a, b) => a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0);
-  z.array(resolved.shape.sources.element).max(16).parse(members);
-  if (new Set(members.map(member => member.repo)).size !== members.length) throw new Error('Duplicate repository member');
+  const members = sourceVector.parse(vector).sort((a, b) => a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0);
   const stable = members.map(member => [member.repo, member.repository, member.base ?? null, member.commit]);
   const bytes = new TextEncoder().encode(JSON.stringify([name.parse(workspace), stable]));
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
