@@ -1,4 +1,5 @@
-import { lstat, realpath, readFile, readdir } from 'node:fs/promises';
+import { lstat, realpath, open, readdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { commit, name, path, repository, sourceVector, sourceVectorDigest, changes } from './contracts.ts';
@@ -132,10 +133,39 @@ async function checkTree(directory: string, signal: AbortSignal): Promise<void> 
       signal.throwIfAborted();
       requireValue(--remaining >= 0, 'Repository metadata exceeds traversal bound');
       requireValue(!entry.isSymbolicLink(), 'Symlinked Git metadata unsupported');
+      requireValue(entry.isDirectory() || entry.isFile(), 'Special Git metadata files unsupported');
       if (entry.isDirectory()) await visit(join(dir, entry.name));
     }
   }
   await visit(directory);
-  const config = await readFile(join(directory, 'config'), 'utf8');
+  signal.throwIfAborted();
+  const configPath = join(directory, 'config'), limit = 1_000_000;
+  const metadata = await lstat(configPath);
+  requireValue(metadata.isFile(), 'Git config must be a regular file');
+  requireValue(metadata.size <= limit, 'Git config exceeds 1000000 byte bound');
+  // NONBLOCK avoids opening a swapped FIFO; NOFOLLOW rejects a swapped symlink.
+  // Recheck the opened descriptor and cap actual bytes even if the file grows.
+  const handle = await open(configPath, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0));
+  let config: string;
+  try {
+    signal.throwIfAborted();
+    const stat = await handle.stat();
+    requireValue(stat.isFile(), 'Git config must be a regular file');
+    requireValue(stat.size <= limit, 'Git config exceeds 1000000 byte bound');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const stream = handle.createReadStream({ autoClose: false, signal, start: 0, end: limit });
+    for await (const chunk of stream) {
+      signal.throwIfAborted();
+      size += chunk.length;
+      requireValue(size <= limit, 'Git config exceeds 1000000 byte bound');
+      chunks.push(chunk);
+    }
+    signal.throwIfAborted();
+    config = Buffer.concat(chunks).toString('utf8');
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally { await handle.close(); }
   requireValue(!/^\s*\[\s*include(?:if)?\b/im.test(config), 'Git config includes unsupported');
 }

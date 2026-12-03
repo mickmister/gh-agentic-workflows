@@ -81,8 +81,12 @@ Normal SHA-1 repositories and bare repositories are supported. Root/path ancesto
 and Git metadata must not be symlinks. Nested member paths cannot traverse `.git`,
 `..`, absolute paths or symlink directories. Gitfiles/linked worktrees, shared
 object alternates, grafts, shallow/partial clones, config includes, and worktree
-config are explicitly unsupported. Metadata traversal is bounded to 100,000
-entries and observes cancellation. Replacement objects are disabled. Repository
+config are explicitly unsupported. Special metadata files (including FIFOs, sockets
+and devices) are rejected before Git is invoked. Metadata traversal is bounded to
+100,000 entries and observes cancellation. Config must be a regular file of at
+most 1 MB: its opened descriptor is rechecked, reads are capped even if it grows,
+and streaming reads observe cancellation. Nonblocking/no-follow open flags where
+available avoid blocking on a swapped FIFO or following a swapped symlink. Replacement objects are disabled. Repository
 metadata is checked before invoking Git; checks are not an OS sandbox or a defense
 against a host-authorized concurrent process swapping files between checks.
 
@@ -125,7 +129,14 @@ role's HOME, clean them in finally blocks, and compare file-content digests to
 prove successful/failed reads have no source/ref effects. They cover branch
 movement, dependency context, identity/order, ancestry, unavailable/noncommit
 objects, authority/ref/path rejection, unsupported states and real subprocess
-cancellation. Existing 16 tests and both browser bundles remain independent checks.
+cancellation. POSIX lifecycle tests wait for readiness of a real Git local alias
+and its controlled child before host cancellation or deadline expiry. The alias
+ignores TERM to exercise KILL escalation; the tests assert Git, alias and child
+PIDs are gone when rejection settles, and verify unchanged repository digests.
+Separate real-Git cases cover output termination and truthful spawn failures.
+FIFO/config-size regressions use real repositories and bounded test deadlines.
+The local alias is test-only runner fault injection, never resolver request
+authority. Existing 16 tests and both browser bundles remain independent checks.
 Linux execution does not qualify Windows/macOS process lifecycle behavior.
 
 Inspection encountered missing `rg`; the task-local repair command was

@@ -145,18 +145,120 @@ test('unsupported local states are explicit (gitfiles, alternates, includes, sha
   } finally { await f.cleanup(); }
 });
 
-test('abort before resolution, active real-Git subprocess cancellation, and deadline preserve failure reason', async () => {
+test('preflight abort and short resolution deadline preserve failure reason', async () => {
   const f = await fixture();
   try {
     const reason = new Error('host canceled');
     await assert.rejects(f.resolver.resolve({ kind: 'development', repos: ['a'] }, { signal: AbortSignal.abort(reason) }), e => e === reason);
-    const controller = new AbortController();
-    const active = runSourceGit(f.a, ['log', '--all'], controller.signal);
-    controller.abort(reason);
-    await assert.rejects(active, e => e === reason);
     await assert.rejects(f.resolver.resolve({ kind: 'development', repos: ['a'] }, { timeoutMs: 1 }), (e: any) => e.name === 'TimeoutError');
     // Every failed/canceled read leaves the repository usable.
     assert.equal(git(f.a, 'rev-parse', 'refs/heads/main'), f.second);
     assert.equal((await f.resolver.resolve({ kind: 'development', repos: ['a'] })).initialHeads.a, f.second);
+  } finally { await f.cleanup(); }
+});
+
+test('metadata special files and oversized config fail promptly in real repositories', { timeout: 10000 }, async () => {
+  const f = await fixture();
+  const configPath = join(f.a, '.git', 'config');
+  const original = await readFile(configPath);
+  try {
+    const resolve = () => f.resolver.resolve({ kind: 'development', repos: ['a'] }, { timeoutMs: 500 });
+    await writeFile(configPath, Buffer.alloc(1_000_001, 32));
+    await assert.rejects(resolve(), /config exceeds/);
+    await rm(configPath);
+    await mkdir(configPath);
+    await assert.rejects(resolve(), /regular file/);
+    await rm(configPath, { recursive: true });
+    if (process.platform !== 'win32') {
+      execFileSync('mkfifo', [configPath]);
+      const start = performance.now();
+      await assert.rejects(resolve(), /Special Git metadata/);
+      assert.ok(performance.now() - start < 2000, 'FIFO rejection must not wait for a writer');
+      await rm(configPath);
+      const special = join(f.a, '.git', 'objects', 'special');
+      execFileSync('mkfifo', [special]);
+      await assert.rejects(resolve(), /Special Git metadata/);
+      await rm(special);
+    }
+    await writeFile(configPath, original);
+    assert.equal((await f.resolver.resolve({ kind: 'development', repos: ['a'] })).initialHeads.a, f.second);
+  } finally { await f.cleanup(); }
+});
+
+async function waitFor(check: () => Promise<boolean>, message: string) {
+  const deadline = performance.now() + 5000;
+  while (!await check()) {
+    assert.ok(performance.now() < deadline, message);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+function gone(pid: number) {
+  try { process.kill(pid, 0); return false; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true; throw error; }
+}
+
+// Git itself executes a controlled local alias, so readiness proves an in-flight
+// real Git operation. Test-only alias authority never enters the resolver API.
+for (const mode of ['host abort', 'deadline'] as const) test(`active Git ${mode}: readiness, TERM/KILL escalation and descendant cleanup`,
+  { skip: process.platform === 'win32', timeout: 15000 }, async () => {
+    const f = await fixture();
+    const control = await mkdtemp(join(homedir(), 'source-git-process-'));
+    const script = join(control, 'block.cjs'), ready = join(control, 'ready');
+    const controller = new AbortController();
+    const reason = new Error('controlled host cancellation');
+    let active: Promise<string> | undefined;
+    let pids: number[] = [];
+    try {
+      await writeFile(script, `
+const {spawn} = require('node:child_process');
+const {writeFileSync} = require('node:fs');
+process.on('SIGTERM', () => {});
+const child = spawn(process.execPath, ['-e', 'process.on("SIGTERM",()=>process.exit(0)); process.send("ready"); setInterval(()=>{},1000)'], {stdio:['ignore','inherit','inherit','ipc']});
+child.on('message', () => writeFileSync(process.argv[2], JSON.stringify([process.ppid, process.pid, child.pid])));
+setInterval(()=>{},1000);
+`);
+      const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+      const before = await treeDigest(f.root);
+      const signal = mode === 'deadline' ? AbortSignal.timeout(2000) : controller.signal;
+      active = runSourceGit(f.a, ['-c', `alias.block=!exec ${quote(process.execPath)} ${quote(script)} ${quote(ready)}`, 'block'], signal);
+      // Attach rejection handling before waiting for readiness.
+      const rejected = assert.rejects(active, mode === 'deadline' ? (e: any) => e.name === 'TimeoutError' : e => e === reason);
+      await waitFor(async () => {
+        try { pids = JSON.parse(await readFile(ready, 'utf8')); return true; }
+        catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
+      }, 'Git alias and descendant must become ready');
+      assert.ok(pids.every(pid => !gone(pid)));
+      const start = performance.now();
+      if (mode === 'host abort') controller.abort(reason);
+      await rejected;
+      assert.ok(performance.now() - start >= 200, 'TERM-resistant process requires KILL grace period');
+      assert.ok(performance.now() - start < 5000, 'active operation must settle promptly');
+      // A rejecting operation must already have killed/reaped its controlled processes.
+      assert.ok(pids.every(gone), `surviving alias/descendant: ${pids}`);
+      assert.equal(await treeDigest(f.root), before);
+    } finally {
+      controller.abort(reason);
+      for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+      await active?.catch(() => {});
+      await rm(control, { recursive: true, force: true });
+      await f.cleanup();
+    }
+  });
+
+test('real Git output limit and spawn failure retain truthful errors without source/ref effects', { timeout: 10000 }, async () => {
+  const f = await fixture();
+  try {
+    const blobPath = join(f.root, 'large');
+    await writeFile(blobPath, Buffer.alloc(1_100_000, 65));
+    const oid = git(f.a, 'hash-object', '-w', blobPath);
+    const before = await treeDigest(f.root);
+    await assert.rejects(runSourceGit(f.a, ['cat-file', 'blob', oid], AbortSignal.timeout(5000)), /output exceeded/);
+    const oldPath = process.env.PATH;
+    try {
+      process.env.PATH = join(f.root, 'nonexistent-bin');
+      await assert.rejects(runSourceGit(f.a, ['status'], AbortSignal.timeout(5000)), (error: any) => error.code === 'ENOENT' && !(error instanceof SourceGitError));
+    } finally { process.env.PATH = oldPath; }
+    assert.equal(await treeDigest(f.root), before);
+    assert.equal(git(f.a, 'rev-parse', 'refs/heads/main'), f.second);
   } finally { await f.cleanup(); }
 });
