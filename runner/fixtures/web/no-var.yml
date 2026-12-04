@@ -1,0 +1,6 @@
+id: no-var
+language: TypeScript
+rule:
+  pattern: var $NAME = $VALUE
+message: Use const or let in this fixture.
+severity: error

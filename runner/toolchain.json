@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "platform": "linux/amd64",
+  "base": "ubuntu@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a",
+  "node": "22.23.4",
+  "nix": {
+    "version": "2.34.9",
+    "url": "https://releases.nixos.org/nix/nix-2.34.9/nix-2.34.9-x86_64-linux.tar.xz",
+    "sha256": "e8912e087582b3799e0e5a6b06f9d63386c54821f77ad4de3b9b748736ad364e"
+  },
+  "collector": {
+    "version": "0.140.0",
+    "reportedVersion": "0.140.1",
+    "url": "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.140.0/otelcol-contrib_0.140.0_linux_amd64.tar.gz",
+    "sha256": "4bacc689cadffd5b4d468a6ac67c7c3cb4ff07000533fe1cb8f5d8b5d557ac79"
+  },
+  "uv": {
+    "version": "0.9.11",
+    "url": "https://github.com/astral-sh/uv/releases/download/0.9.11/uv-x86_64-unknown-linux-gnu.tar.gz",
+    "sha256": "817c0722b437b4b45b9a7e0231616a09db76bab1b8d178ba7a9680c690db19f0"
+  },
+  "specKitCommit": "980b3d027f4bd7958c35f97f618d854b41320e3f",
+  "pi": "1.5.2",
+  "dockerService": "docker@sha256:9fb175225e8d3ff95ec41225424d3dcacf78af96544fb2aa2613a78a6d044cb8",
+  "dockerProbeBase": "busybox@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e"
+}

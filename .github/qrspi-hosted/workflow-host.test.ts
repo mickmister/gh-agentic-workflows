@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {prepareHosted,executeHosted} from './workflow-host.ts';
+
+test('common hosted binding validates pinned resources and shares one deadline across execution and finalization',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'hosted-binding-'));
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+  try {
+    await mkdir(join(root,'.github/agent-workflows'),{recursive:true});
+    await writeFile(join(root,'.github/agent-workflows/probe.ts'),`import {executionTimeoutMs} from ${JSON.stringify(new URL('./execution-policy.ts',import.meta.url).href)};
+export async function run({request}){const execution=executionTimeoutMs();await new Promise(ok=>setTimeout(ok,40));const finalization=executionTimeoutMs();if(request.inputs.expire)await new Promise(ok=>setTimeout(ok,1000));return {execution,finalization};}`);
+    await writeFile(join(root,'.github/agent-workflows/probe.yml'),`schema_version: '1.0'
+x-host:
+  module: .github/agent-workflows/probe.ts
+  capabilities: [execute-tests]
+  inputSchema: {type: object, additionalProperties: false, required: [assignment], properties: {assignment: {type: string}, expire: {type: boolean}}}
+workflow: {id: arbitrary-probe, name: Probe}
+steps: []
+`);
+    git('init','--quiet');git('-c','user.name=Fixture','-c','user.email=fixture@example.test','add','.');git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','--quiet','-m','Fixture');
+    const request={schemaVersion:1,requestId:'hosted-probe',mode:'workflow',workflow:{repository:'owner/engine',commit:git('rev-parse','HEAD'),path:'.github/agent-workflows/probe.yml'},workspace:{handle:'fixture',ref:'ws-'+'b'.repeat(32)},sources:[],inputs:{assignment:'Inspect'},policy:{capabilities:['execute-tests'],timeoutSeconds:1}};
+    const prepare=(input:unknown=request)=>prepareHosted(input,root,'owner/engine',['execute-tests']);
+    const prepared=await prepare();
+    for(const invalid of [{...request,inputs:{assignment:2}},{...request,policy:{...request.policy,capabilities:[]}},{...request,workflow:{...request.workflow,repository:'foreign/engine'}}]) await assert.rejects(prepare(invalid));
+    const result=await executeHosted(prepared);
+    assert(result.execution>0 && result.execution<=1000);assert(result.finalization<result.execution);assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
+    await assert.rejects(executeHosted(await prepare({...request,inputs:{assignment:'Inspect',expire:true}})),/execution deadline exceeded/);
+    assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
+    await writeFile(join(root,'.github/agent-workflows/probe.ts'),'throw Error("dirty code")');
+    await assert.rejects(prepare(),/tracked edits/);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
