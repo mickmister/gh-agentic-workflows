@@ -43,6 +43,20 @@ export function transientFailure(error: string): boolean {
 }
 export type RetryObservation = { state: "waiting-provider" | "retrying" | "recovered" | "exhausted" | "cancelled" | "not-retryable"; failures: number; delayMs?: number; elapsedMs: number };
 export type RetryState = { schemaVersion: 1; observedAt: number; started: number | null; deadline: number | null; retryLimit: number; failures: number; notBefore: number; blocked: boolean };
+export function validateRetryState(value: unknown, now = Date.now()): RetryState {
+  const state = value as RetryState;
+  assert(state && typeof state === "object" && !Array.isArray(state) &&
+    Object.keys(state).sort().join() === "blocked,deadline,failures,notBefore,observedAt,retryLimit,schemaVersion,started" && state.schemaVersion === 1,
+  "Invalid inference recovery state");
+  const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  assert(time(state.observedAt) && state.observedAt <= now && time(state.notBefore) &&
+    time(state.failures) && state.failures <= retryDefaults.maxRetries + 1 && time(state.retryLimit) && state.retryLimit > 0 &&
+    state.retryLimit <= retryDefaults.maxRetries && typeof state.blocked === "boolean", "Invalid inference recovery counters or clock");
+  assert(state.started === null && state.deadline === null && state.failures === 0 && state.notBefore === 0 ||
+    time(state.started) && time(state.deadline) && state.started <= state.observedAt && state.deadline > state.started &&
+    state.deadline - state.started <= retryDefaults.budgetMs && state.failures > 0, "Invalid inference recovery episode");
+  return state;
+}
 /** This gate never dispatches or retries anything. Pi owns retry selection and
  * session projection; the gate only delays its next request or aborts its budget. */
 export class InferenceRetryGate {
@@ -68,19 +82,10 @@ export class InferenceRetryGate {
       failures: this.failures, notBefore: this.notBefore, blocked: this.blocked };
   }
   restore(value: unknown) {
-    const state = value as RetryState;
-    assert(state && typeof state === "object" && !Array.isArray(state) &&
-      Object.keys(state).sort().join() === "blocked,deadline,failures,notBefore,observedAt,retryLimit,schemaVersion,started" && state.schemaVersion === 1,
-    "Invalid inference recovery state");
-    const time = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-    assert(time(state.observedAt) && state.observedAt <= this.clock() && time(state.notBefore) &&
-      time(state.failures) && state.failures <= retryDefaults.maxRetries + 1 && time(state.retryLimit) && state.retryLimit > 0 &&
-      state.retryLimit <= retryDefaults.maxRetries && typeof state.blocked === "boolean", "Invalid inference recovery counters or clock");
-    assert(state.started === null && state.deadline === null && state.failures === 0 && state.notBefore === 0 ||
-      time(state.started) && time(state.deadline) && state.started <= state.observedAt && state.deadline > state.started &&
-      state.deadline - state.started <= retryDefaults.budgetMs && state.failures > 0, "Invalid inference recovery episode");
+    const state = validateRetryState(value, this.clock());
     assert(this.started === undefined && this.failures === 0 && !this.blocked, "Cannot replace an active inference recovery episode");
-    this.started = state.started ?? undefined; this.deadline = state.deadline ?? undefined;
+    this.started = state.started ?? undefined;
+    this.deadline = state.deadline === null ? undefined : Math.min(state.deadline, state.started! + this.policy.budgetMs);
     this.retryLimit = Math.min(this.policy.maxRetries, state.retryLimit);
     this.failures = state.failures; this.notBefore = state.notBefore; this.blocked = state.blocked;
   }
@@ -94,7 +99,8 @@ export class InferenceRetryGate {
     const hint = error.match(/["']?retry[_-]after["']?\s*[:=]\s*(\d+(?:\.\d+)?)/i)?.[1];
     const backoff = Math.min(this.policy.maxDelayMs, this.policy.baseDelayMs * 2 ** (this.failures - 1));
     const delayMs = Math.max(backoff, serverDelayMs, hint ? Number(hint) * 1000 : 0) + Math.floor(this.random() * this.policy.jitterMs);
-    this.notBefore = this.clock() + delayMs;
+    // Keep the full server minimum, rounded upward to restorable integer ms.
+    this.notBefore = Math.ceil(this.clock() + delayMs);
     const exhausted = this.failures > this.retryLimit || delayMs >= this.remainingMs;
     await this.observe({ state: exhausted ? "exhausted" : "waiting-provider", failures: this.failures, delayMs, elapsedMs: this.clock() - this.started });
     return true;

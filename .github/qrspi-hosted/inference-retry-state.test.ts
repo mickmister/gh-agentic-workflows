@@ -53,3 +53,22 @@ test("the native launcher rejects corrupt retained state before starting Pi, inc
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("fractional server hints round upward and survive persistence; invalid generated state cannot replace a valid episode", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "retry-fraction-")), scope = "c".repeat(64);
+  try {
+    const policy = retryPolicy('{"baseDelayMs":1,"maxDelayMs":1,"jitterMs":0}');
+    for (const headerHint of [false, true]) {
+      const gate = new InferenceRetryGate(policy, async () => {}, () => 1000, () => 0);
+      await gate.failed(headerHint ? "503: busy" : "503: retry_after: 1.2345", headerHint ? 1234.5 : 0);
+      assert.equal(gate.snapshot().notBefore, 2235);
+      await writeRetryState(dir, scope, gate.snapshot());
+      const waits: number[] = [];
+      const restored = new InferenceRetryGate(policy, async () => {}, () => 1000, () => 0, async ms => { waits.push(ms); });
+      restored.restore(await readRetryState(dir, scope));
+      await restored.beforeRequest(); assert.deepEqual(waits, [1235]);
+      await assert.rejects(writeRetryState(dir, scope, { ...gate.snapshot(), notBefore: 2234.5 }), /Invalid inference recovery/);
+      assert.deepEqual(await readRetryState(dir, scope), gate.snapshot());
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

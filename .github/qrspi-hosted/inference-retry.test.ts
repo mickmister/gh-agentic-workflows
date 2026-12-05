@@ -75,3 +75,17 @@ test("malformed or future-clock recovery state fails closed and cannot replace a
   await gate.failed("503: busy");
   assert.throws(() => gate.restore(state), /active inference recovery/);
 });
+
+test("tightening and persisting an episode survives a later relaxed restart", async () => {
+  let now = 1000;
+  const first = new InferenceRetryGate(retryPolicy(), async () => {}, () => now, () => 0);
+  await first.failed("503: busy");
+  const tightened = new InferenceRetryGate(retryPolicy('{"budgetMs":60000}'), async () => {}, () => now);
+  tightened.restore(first.snapshot());
+  assert.equal(tightened.snapshot().deadline, 61000);
+  now = 62000;
+  const relaxed = new InferenceRetryGate(retryPolicy(), async () => {}, () => now);
+  relaxed.restore(JSON.parse(JSON.stringify(tightened.snapshot())));
+  assert.equal(relaxed.remainingMs, -1000);
+  await assert.rejects(relaxed.beforeRequest(), /budget exhausted/);
+});
