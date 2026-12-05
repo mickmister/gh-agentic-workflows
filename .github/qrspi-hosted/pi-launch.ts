@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { modelPolicy } from "./pi.ts";
 import { configureInferenceRetry, InferenceRetryGate, retryPolicy } from "./inference-retry.ts";
-import { readRetryState } from "./inference-retry-state.ts";
+import { readRetryState, writeRetryState } from "./inference-retry-state.ts";
 // Native Spec Kit per-step --model takes precedence over the legacy default.
 const args = process.argv.slice(2), modelIndex = args.indexOf("--model");
 const model = modelIndex >= 0 ? args[modelIndex + 1] : process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
@@ -30,7 +30,11 @@ env.WORKFLOW_INFERENCE_RETRY_SCOPE = createHash("sha256").update(JSON.stringify(
 // Validate in the owning launcher too: an extension-load error must never let a
 // corrupt restored budget fall back to unguarded inference.
 const restoredRetry = await readRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE);
-if (restoredRetry !== undefined) new InferenceRetryGate(retryPolicy(), async () => {}).restore(restoredRetry);
+if (restoredRetry !== undefined) {
+  const gate = new InferenceRetryGate(retryPolicy(), async () => {});
+  gate.restore(restoredRetry);
+  await writeRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE, gate.snapshot());
+}
 for (const key of [
   "PATH",
   "HOME",

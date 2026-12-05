@@ -21,6 +21,8 @@ export async function readRetryState(dir: string, scope: string): Promise<RetryS
 }
 export async function writeRetryState(dir: string, scope: string, state: RetryState) {
   validateRetryState(state);
+  const previous = await readRetryState(dir, scope);
+  assert(!previous || state.observedAt >= previous.observedAt, "Inference recovery clock moved backward");
   const file = retryStateFile(dir, scope), temporary = `${file}.${randomUUID()}.tmp`;
   const text = JSON.stringify({ scope, state });
   assert(Buffer.byteLength(text) <= 4096, "Inference recovery state exceeds bound");

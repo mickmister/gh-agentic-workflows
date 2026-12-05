@@ -72,3 +72,23 @@ test("fractional server hints round upward and survive persistence; invalid gene
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("active-process clock rollback cannot overwrite evidence or hide the rollback on restart", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "retry-rollback-")), scope = "d".repeat(64);
+  let now = 80000;
+  try {
+    const gate = new InferenceRetryGate(retryPolicy(), async () => {}, () => now, () => 0);
+    await gate.failed("503: busy");
+    now = 100000;
+    const original = gate.snapshot(); await writeRetryState(dir, scope, original);
+    now = 90000;
+    assert.throws(() => gate.snapshot(), /clock moved backward/);
+    await assert.rejects(gate.beforeRequest(), /clock moved backward/);
+    await assert.rejects(gate.failed("503: busy"), /clock moved backward/);
+    await assert.rejects(gate.succeeded(), /clock moved backward/);
+    await assert.rejects(writeRetryState(dir, scope, { ...original, observedAt: now }), /clock moved backward/);
+    assert.deepEqual(await readRetryState(dir, scope), original);
+    const restarted = new InferenceRetryGate(retryPolicy(), async () => {}, () => 90001);
+    assert.throws(() => restarted.restore(original), /Invalid inference recovery counters or clock/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
