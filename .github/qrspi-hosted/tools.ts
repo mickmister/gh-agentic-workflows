@@ -1,16 +1,23 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { chmod } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { assert } from "./core.ts";
 import { boundedText } from "./bounds.ts";
 import { type ExecutionEvidence, type Operation } from "./execution.ts";
 import type { SessionIdentity } from "./session.ts";
 import { classify } from "./diagnostics.ts";
+import { ResultValidationError } from "../../packages/workflow-tools/src/agent-result.ts";
 
 export type ToolCall = { name: string; args: any; callId: string };
 
 /** Private Unix socket and per-turn capability for the scoped Pi extension. */
 export async function serveTools(socket: string, tools: { call(call: ToolCall): Promise<unknown> }, options: { evidence?: ExecutionEvidence; session?: SessionIdentity; names: readonly string[] }) {
+  // Unix socket addresses have a small byte limit independent of filesystem
+  // path limits. Native sessions may live in deeply nested private workspaces.
+  const socketDir = Buffer.byteLength(socket) > 100 ? await mkdtemp(join(tmpdir(), "workflow-tools-")) : undefined;
+  if (socketDir) socket = join(socketDir, "socket");
   const token = randomBytes(32).toString("hex");
   const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/tool" || req.headers.authorization !== `Bearer ${token}`) {
@@ -46,11 +53,22 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall): 
       } catch { /* Unavailable evidence never becomes tool success. */ }
       const reason = error instanceof SyntaxError ? "invalid-json" : error instanceof Error && error.message === "Tool not permitted" ? "tool-not-permitted" : "execution-error";
       res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "Tool failed validation or execution; no success may be inferred. Reconcile an uncertain dispatch rather than retrying it.",
-        reason, failure: classify(error), evidenceRetained, replayAuthorized: false }));
+        reason, failure: classify(error), evidenceRetained, replayAuthorized: false,
+        ...(error instanceof ResultValidationError ? { validationError: error.message.slice(0, 2000) } : {}) }));
     }
   });
   server.requestTimeout = 300000;
-  await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(socket, ok); });
-  await chmod(socket, 0o600);
-  return { socket, token, close: () => new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok())) };
+  try {
+    await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(socket, ok); });
+    await chmod(socket, 0o600);
+  } catch (error) {
+    if (server.listening) await new Promise<void>(ok => server.close(() => ok()));
+    if (socketDir) await rm(socketDir, { recursive: true, force: true });
+    throw error;
+  }
+  let closing: Promise<void> | undefined;
+  return { socket, token, close: () => closing ??= (async () => {
+    await new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok()));
+    if (socketDir) await rm(socketDir, { recursive: true, force: true });
+  })() };
 }

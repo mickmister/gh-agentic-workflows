@@ -13,7 +13,7 @@ import type { ExecutionEvidence } from "./execution.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-export type WorkflowOptions = { reviewBase?: string; definition?: string; inputs?: Record<string, unknown>; timeoutMs?: number; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
+export type WorkflowOptions = { reviewBase?: string; definition?: string; inputs?: Record<string, unknown>; timeoutMs?: number; read?: (key: string) => Promise<unknown | undefined>; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
 export async function runDevelopment(home: string, request: DevelopmentRequest, sources: Sources, binding: Binding,
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
@@ -22,6 +22,7 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   const controller = new AbortController(), combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const development = new Development(request, sources, home, binding, executionId, evidence, save, combined, options.reviewBase);
   development.delivery = options.delivery;
+  development.readResult = options.read ?? options.delivery?.read;
   const dir = join(home, "engine"); await mkdir(join(dir, ".specify"), { recursive: true, mode: 0o700 });
   const yaml = options.definition ?? await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
   await writeFile(join(dir, "development.yml"), yaml, { mode: 0o600 });
@@ -31,6 +32,7 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     if (args.operation === "begin") return development.begin();
     if (args.operation === "review") return development.beginReview();
     if (args.operation === "allocate") return development.allocate(args.role as DevelopmentRole, args.model);
+    if (args.operation === "prepare-completion") return development.prepareCompletion(args.role as DevelopmentRole);
     if (args.operation === "complete") return development.complete(args.role as DevelopmentRole);
     if (args.operation === "freeze") return development.freeze();
     assert(args.operation === "assess", "Unknown development operation"); return development.assess();
@@ -71,7 +73,8 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
     return development.state;
   } catch (error) {
     failure = evidence.failureReason() ?? error; stop(); development.state.status = "uncertain";
-    try { await development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"); } catch {}
+    try { await development.progress(development.hasPendingResults ? "result-pending" : "execution-interrupted",
+      development.hasPendingResults ? "inspect-exact-session-result-pending" : "inspect-retained-evidence-no-blind-replay"); } catch {}
     throw failure;
   } finally {
     const attempt = async (action: () => Promise<unknown>) => { try { await action(); return true; } catch (error) { failure ??= evidence.failureReason() ?? error; return false; } };
@@ -89,7 +92,8 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
           effectsReference: "delivery/", publicationMayHaveOccurred: true,
           reason: "Execution finalization failure does not undo or authorize replay of retained source effects",
         }));
-        await attempt(() => development.progress("execution-interrupted", "inspect-retained-evidence-no-blind-replay"));
+        await attempt(() => development.progress(development.hasPendingResults ? "result-pending" : "execution-interrupted",
+          development.hasPendingResults ? "inspect-exact-session-result-pending" : "inspect-retained-evidence-no-blind-replay"));
         if (retained && status !== "uncertain") await attempt(saveEngine);
         throw failure;
       }

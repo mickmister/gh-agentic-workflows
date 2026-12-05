@@ -2,14 +2,22 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { InferenceRetryGate, retryAfterMs, retryPolicy } from "./inference-retry.ts";
+import { readRetryState, writeRetryState } from "./inference-retry-state.ts";
 
 export default async function(pi: ExtensionAPI) {
   const dir = process.env.PI_CODING_AGENT_DIR!;
   const policy = retryPolicy(await readFile(process.env.WORKFLOW_INFERENCE_RETRY_POLICY_FILE!, "utf8"));
+  const scope = process.env.WORKFLOW_INFERENCE_RETRY_SCOPE!;
+  let persistenceFailure: unknown;
   const gate = new InferenceRetryGate(policy, async value => {
     // Compact private diagnostics; no request payloads, headers, errors or secrets.
-    await appendFile(join(dir, "inference-retry.jsonl"), JSON.stringify({ timestamp: new Date().toISOString(), ...value }) + "\n", { mode: 0o600 });
+    try {
+      await writeRetryState(dir, scope, gate.snapshot());
+      await appendFile(join(dir, "inference-retry.jsonl"), JSON.stringify({ timestamp: new Date().toISOString(), ...value }) + "\n", { mode: 0o600 });
+    } catch (error) { persistenceFailure ??= error; throw error; }
   });
+  const restored = await readRetryState(dir, scope);
+  if (restored !== undefined) gate.restore(restored);
   let serverDelay = 0, timer: ReturnType<typeof setTimeout> | undefined;
   const clear = () => { clearTimeout(timer); timer = undefined; };
   pi.on("after_provider_response", event => { serverDelay = [408, 429, 500, 502, 503, 504, 529].includes(event.status) ? retryAfterMs(event.headers["retry-after"]) : 0; });
@@ -23,7 +31,7 @@ export default async function(pi: ExtensionAPI) {
     serverDelay = 0;
   });
   pi.on("before_provider_request", async (_event, ctx) => {
-    try { await gate.beforeRequest(ctx.signal); }
+    try { if (persistenceFailure) throw persistenceFailure; await gate.beforeRequest(ctx.signal); }
     catch (error) { ctx.abort(); throw error; }
   });
   pi.on("session_shutdown", clear);

@@ -13,11 +13,16 @@ import type { SessionIdentity, SessionRecord } from "./session.ts";
 import { loadPromptFiles } from "./prompt-files.ts";
 import { observePi } from "./live-session.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
+import { tmpdir } from "node:os";
+import { AgentResult, resultDigest, type SealedResult } from "../../packages/workflow-tools/src/agent-result.ts";
+import { verifyNative } from "./pi.ts";
 
 export async function specKitTurn(home: string, prompt: string, d: ToolDependencies, session: SessionIdentity,
   archive: (id: string, value: unknown) => Promise<unknown>, record: (value: SessionRecord) => Promise<unknown>, evidence: ExecutionEvidence,
   options: { signal?: AbortSignal; timeoutMs?: number; definition?: "workspace" | "worker" | "setup" | "development-review"; scopedTools?: Pick<WorkspaceTools, "call">;
-    persistResult?: (value: unknown) => Promise<void> } = {}) {
+    persistResult?: (value: unknown) => Promise<void>;
+    resultSubmission?: { schema: string; context: unknown; validate(payload: any): unknown;
+      read(): Promise<unknown | undefined>; write(value: SealedResult): Promise<unknown>; reserve(): Promise<unknown> } } = {}) {
   const timeoutMs = executionTimeoutMs(options.timeoutMs);
   const review = options.definition === "development-review";
   assert(!d.sources.writable && (!d.worker || options.definition === "worker" || options.definition === "setup" || review), "Spec Kit mini-workflows are source-disabled");
@@ -30,7 +35,8 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   await copyFile(join(home, "pi", "models.json"), join(dir, "models.json"));
   const canonical = options.definition === "workspace" || options.definition === "worker", name = options.definition ?? "goals-intake";
   // Canonical workers return methodology-owned report text, not host JSON.
-  if (options.definition !== "worker") prompt += `\n${finalResponseInstructions}\n`;
+  if (options.resultSubmission) prompt += '\nSubmit your workflow-owned JSON payload with agent_result_submit({key:"primary",payload:...}). Tagged prose is not submission. A receipt ends task-tool permission; then stop.\n';
+  else if (options.definition !== "worker") prompt += `\n${finalResponseInstructions}\n`;
   const definition = fileURLToPath(new URL(`../qrspi-spec-kit/${name}.yml`, import.meta.url));
   const yaml = await readFile(definition, "utf8"); await writeFile(join(dir, "goals-intake.yml"), yaml, { mode: 0o600 });
   await writeFile(join(dir, "prompt.txt"), (canonical || options.definition === "setup" || review ? "" : "This is the bounded Goals/intake slice. No worker delegation or downstream phase/source work is available in this slice.\n") + prompt, { mode: 0o600 });
@@ -44,7 +50,34 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   const cancel = () => controller.abort(options.signal?.reason ?? new Error("Spec Kit execution interrupted"));
   const interrupt = () => controller.abort(new Error("Spec Kit execution interrupted"));
   const tools = options.scopedTools ?? new WorkspaceTools({ ...d, allowUnlimitedCommands: d.allowUnlimitedCommands ?? true, signal: controller.signal, evidence, session, dispatch: canonical && !d.worker ? d.dispatch : undefined });
-  const bridge = await serveTools(join(dir, "socket"), tools, { names: canonical && !d.worker ? ["workspace_operation", "workspace_workers"] : ["workspace_operation"], evidence, session });
+  let completion = false, completionAttempted = false, completionSubmissions = 0;
+  const submission = options.resultSubmission ? new AgentResult({ invocation: session.id, session: session.id, occurrence: name,
+    contextDigest: await resultDigest({ session, promptDigest: createHash("sha256").update(prompt).digest("hex"), workflowDigest: createHash("sha256").update(yaml).digest("hex"), context: options.resultSubmission.context }),
+    schemaDigest: await resultDigest({ schema: options.resultSubmission.schema }) }, options.resultSubmission, options.resultSubmission.validate, controller.signal) : undefined;
+  let toolQueue: Promise<unknown> = Promise.resolve();
+  const serial = <T>(action: () => Promise<T>) => { const next = toolQueue.then(action); toolQueue = next.catch(() => {}); return next; };
+  const bridge = await serveTools(join(dir, "socket"), { call: call => serial(async () => {
+    controller.signal.throwIfAborted();
+    if (call.name === "agent_result_submit") {
+      assert(submission, "No registered result capability");
+      if (completion && !submission.effectsDenied) assert(++completionSubmissions <= 2, "Completion submission/correction allowance exhausted");
+      return submission.submit(call.args);
+    }
+    assert(!completion && !submission?.effectsDenied, "Result completion phase denies task tools");
+    return tools.call(call);
+  }) }, { names: [...(canonical && !d.worker ? ["workspace_operation", "workspace_workers"] : ["workspace_operation"]), ...(submission ? ["agent_result_submit"] : [])], evidence, session });
+  const controlDir = submission ? await mkdtemp(join(tmpdir(), "result-control-")) : undefined;
+  const resultBridge = submission ? await serveTools(join(controlDir!, "socket"), { call: call => serial(async () => {
+    controller.signal.throwIfAborted();
+    const sealed = await submission.read();
+    if (call.args.operation === "read") { assert(sealed, "Result pending: completion allowance exhausted"); return sealed; }
+    assert(call.args.operation === "prepare", "Unknown result control operation");
+    if (sealed) return { pending: false };
+    await stopNative.collect(); verifyNative(stopNative.capture.snapshot());
+    assert(!completionAttempted, "Result completion allowance exhausted"); completionAttempted = true; completion = true;
+    await options.resultSubmission!.reserve(); controller.signal.throwIfAborted();
+    return { pending: true, prompt: 'Your task stopped without a durable result receipt. Submit the result of work ALREADY performed using agent_result_submit with key:"primary". Preserve all findings, rejection and limitations. Task tools are denied. Do not repeat commands, edits, publication or tests. You have this one bounded completion follow-up and one schema correction.' };
+  }) }, { names: ["result_control"] }) : undefined;
   let closingBridge: Promise<void> | undefined;
   const closeBridge = () => closingBridge ??= bridge.close();
   const env: NodeJS.ProcessEnv = {};
@@ -53,7 +86,8 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   Object.assign(env, { PI_CODING_AGENT_DIR: dir, QRSPI_TOOL_SOCKET: bridge.socket, QRSPI_TOOL_TOKEN: bridge.token,
       WORKSPACE_AGENT_ROLE: canonical && !d.worker ? "orchestrator" : "worker", QRSPI_TURN_DIR: dir, QRSPI_PREPARATION: String(Boolean(d.preparation)), QRSPI_SETUP_AUTHOR: String(options.definition === "setup"), QRSPI_REVIEW_AUTHOR: String(review),
      QRSPI_STEP_RUNNER: fileURLToPath(new URL(canonical ? "spec-kit-file-step.ts" : "spec-kit-step.ts", import.meta.url)),
-     QRSPI_METHODOLOGY: resolve(d.methodology, ".."), QRSPI_SOURCE_SHA: session.sourceSha });
+      QRSPI_METHODOLOGY: resolve(d.methodology, ".."), QRSPI_SOURCE_SHA: session.sourceSha });
+  if (resultBridge) Object.assign(env, { WORKFLOW_RESULT_TOOL: "true", QRSPI_RESULT_SOCKET: resultBridge.socket, QRSPI_RESULT_TOKEN: resultBridge.token });
   if (canonical || review) {
     env.SPECKIT_INTEGRATION_PI_EXECUTABLE = env.QRSPI_STEP_RUNNER;
     await chmod(env.QRSPI_STEP_RUNNER!, 0o700);
@@ -132,6 +166,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
       catch (error) { failure ??= error; }
       await attempt(async () => { await finish?.(failure); });
       await attempt(closeBridge);
+      await attempt(async () => { await resultBridge?.close(); if (controlDir) await rm(controlDir, { recursive: true, force: true }); });
       const terminal = () => ({ ...session, nativeSessionIds: nativeSessionIds(stopNative.capture.snapshot()), status: failure ? "failed" as const : "completed" as const });
       const promptSources = (await Promise.all(["resume", "phase", "worker"].map(slot => readFile(join(dir, `${slot}-sources.json`), "utf8").then(JSON.parse).then(value => ({ slot, ...value })).catch(() => null)))).filter(Boolean);
       const archiveSession = () => archive(session.id, { role: session.role, session: terminal(), backend: "spec-kit", events: [], result: { status: terminal().status, miniWorkflow: result?.miniWorkflow }, promptSources, nativeRows: stopNative.capture.rows,

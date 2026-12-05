@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { assert } from "./core.ts";
 import { jsonOutput, verifyNative } from "./pi.ts";
 import { reviewDraft } from "./review-draft.ts";
+import { nativeResultTurn } from "./native-result-turn.ts";
 const dir = process.env.QRSPI_TURN_DIR!;
 assert(dir, "Missing scoped Spec Kit turn directory");
 const resultFile = join(dir, "result.json"), nativeFile = join(dir, "sessions", "session.jsonl");
@@ -26,6 +27,11 @@ export function validateIntake(value: any) {
   return value;
 }
 if (process.argv[2] === "run-pi" || process.env.QRSPI_REVIEW_AUTHOR === "true" && process.argv[2] === "-p" && process.argv[3] === "development-review") {
+  if (process.env.QRSPI_RESULT_SOCKET) {
+    const sealed = await nativeResultTurn(dir, readFileSync(join(dir, "prompt.txt"), "utf8"), nativeFile);
+    writeFileSync(resultFile, JSON.stringify(validateIntake(sealed.payload)), { mode: 0o600 });
+    console.log(JSON.stringify({ nativeVerified: true, resultRetained: true, receipt: sealed.receipt, phaseApproval: false }));
+  } else {
   const child = spawn(process.execPath, [fileURLToPath(new URL("pi-launch.ts", import.meta.url)), "--mode", "json", "--print", "--session", nativeFile], { stdio: ["pipe", "pipe", "pipe"], detached: true });
   writeFileSync(join(dir, "pi-process.json"), JSON.stringify({ pid: child.pid }), { mode: 0o600 });
   const stop = () => { try { process.kill(-child.pid!, "SIGTERM"); } catch {} };
@@ -45,6 +51,7 @@ if (process.argv[2] === "run-pi" || process.env.QRSPI_REVIEW_AUTHOR === "true" &
   const text = last.content.filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
   writeFileSync(resultFile, JSON.stringify(validateIntake(jsonOutput(text))), { mode: 0o600 });
   console.log(JSON.stringify({ nativeVerified: true, resultRetained: true, phaseApproval: false }));
+  }
 } else {
   assert(process.argv[2] === "validate", "Unknown Spec Kit execution adapter operation");
   validateIntake(JSON.parse(readFileSync(resultFile, "utf8")));

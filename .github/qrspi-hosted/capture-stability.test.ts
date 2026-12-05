@@ -90,9 +90,11 @@ test("validated worker rejection survives stdout failure without becoming an acc
   const dev = new Development({ schemaVersion: 2, process: "capture", thread: "capture", member: "app", task: "Review", acceptanceCriteria: ["Exact candidate"] },
     sources, home, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); }, new AbortController().signal, base);
   try {
+    dev.readResult = async key => saved.get(key);
     await dev.beginReview();
     const launch = await dev.allocate("reviewer-1");
     const result = { candidate: base, approval: "reject", summary: "Concrete defect", findings: ["Fix boundary"] };
+    await (dev as any).agents.get("reviewer-1").submission.submit({ key: "primary", payload: result });
     await writeFile(join(launch.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-session" },
       { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },
@@ -106,6 +108,7 @@ test("validated worker rejection survives stdout failure without becoming an acc
     assert.equal(dev.state.evaluations.length, 0);
     assert.equal(saved.get("cycles/1/capture-failure/reviewer-1.json").resultRecorded, true);
     const invalid = await dev.allocate("reviewer-2");
+    await assert.rejects((dev as any).agents.get("reviewer-2").submission.submit({ key: "primary", payload: { ...result, candidate: "f".repeat(40) } }), /current-candidate/);
     await writeFile(join(invalid.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-invalid" },
       { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify({ ...result, candidate: "f".repeat(40) })}</final-response>` }] } },
@@ -154,10 +157,12 @@ test("late session-span failure cannot retain an eligible approval or be masked 
     }, new AbortController().signal, base);
   const primary = Error("original terminal-span upload failed");
   try {
+    dev.readResult = async key => saved.get(key);
     await dev.beginReview();
     for (const role of ["reviewer-1", "reviewer-2", "tester"] as const) {
       const launch = await dev.allocate(role);
       const result = { candidate: base, approval: "approve", summary: "Candidate reviewed", findings: [] };
+      await (dev as any).agents.get(role).submission.submit({ key: "primary", payload: result });
       await writeFile(join(launch.dir, "sessions/session.jsonl"), [
         { type: "session", id: "native-" + role },
         { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },
@@ -203,9 +208,11 @@ for (const timing of ["before-complete", "concurrent"] as const) test(`shared st
   const dev = new Development({ schemaVersion: 2, process: "shared", thread: "capture", member: "app", task: "Review", acceptanceCriteria: ["Exact candidate"] },
     sources, home, binding, "1-1", evidence, async (key, value) => { saved.set(key, structuredClone(value)); }, new AbortController().signal, base);
   try {
+    dev.readResult = async key => saved.get(key);
     await dev.beginReview();
     const launch = await dev.allocate("reviewer-1");
     const result = { candidate: base, approval: "approve", summary: "Reviewed candidate", findings: [] };
+    await (dev as any).agents.get("reviewer-1").submission.submit({ key: "primary", payload: result });
     await writeFile(join(launch.dir, "sessions/session.jsonl"), [
       { type: "session", id: "native-shared" },
       { type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: `<final-response>${JSON.stringify(result)}</final-response>` }] } },

@@ -44,3 +44,34 @@ test("server hints beyond the budget fail without a premature request; waits abo
   await assert.rejects(permanent.beforeRequest(), /not retryable/);
   assert.equal(events.at(-1)?.state, "not-retryable");
 });
+
+test("restoration preserves outage time, server cooldown and original tightened retry limits", async () => {
+  let now = 1000;
+  const first = new InferenceRetryGate(retryPolicy('{"budgetMs":60000,"maxRetries":1}'), async () => {}, () => now, () => 0);
+  await first.failed("503: busy", 30000);
+  now += 10000;
+  const waits: number[] = [];
+  const restored = new InferenceRetryGate(retryPolicy(), async () => {}, () => now, () => 0, async ms => { waits.push(ms); now += ms; });
+  restored.restore(first.snapshot());
+  assert.equal(restored.remainingMs, 50000);
+  await restored.beforeRequest(); assert.deepEqual(waits, [20000]);
+  await restored.failed("503: busy");
+  await assert.rejects(restored.beforeRequest(), /budget exhausted/);
+  await restored.succeeded();
+  assert.equal(restored.snapshot().started, null);
+  const reset = new InferenceRetryGate(retryPolicy(), async () => {}, () => now);
+  reset.restore(restored.snapshot()); assert.equal(reset.remainingMs, 600000);
+  const expired = new InferenceRetryGate(retryPolicy(), async () => {}, () => 700000);
+  expired.restore(first.snapshot()); await assert.rejects(expired.beforeRequest(), /budget exhausted/);
+});
+
+test("malformed or future-clock recovery state fails closed and cannot replace an active episode", async () => {
+  const gate = new InferenceRetryGate(retryPolicy(), async () => {}, () => 1000, () => 0);
+  const state = gate.snapshot();
+  for (const invalid of [null, {}, { ...state, extra: true }, { ...state, observedAt: 1001 }, { ...state, failures: -1 },
+    { ...state, started: 100, deadline: 700000, failures: 1 }, { ...state, retryLimit: 99 }, { ...state, started: 100, failures: 1 }]) {
+    assert.throws(() => gate.restore(invalid), /Invalid inference recovery/);
+  }
+  await gate.failed("503: busy");
+  assert.throws(() => gate.restore(state), /active inference recovery/);
+});

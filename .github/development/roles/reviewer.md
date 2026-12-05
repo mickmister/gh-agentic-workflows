@@ -16,11 +16,11 @@ treat your read-only role alone as evidence that the candidate failed its checks
 
 Explicitly approve only if your review supports this candidate. Otherwise reject
 and record actionable findings. Missing evidence must be disclosed.
-Return exactly one `<final-response>` tag pair containing this JSON, without
-Markdown fences inside. Prose outside the tags is allowed. In JSON strings,
-encode literal `<` as `\u003c`; do not XML-escape the JSON.
+Submit this JSON shape as the `payload` of `agent_result_submit`, with
+`key:"primary"`. Correct field formatting without changing your verdict or losing
+findings. The durable receipt is the completion boundary; prose is not submission.
 
-<final-response>
+```json
 {"candidate":"exact supplied commit","approval":"approve or reject",
 "summary":"actual review and limitations","findings":["concrete findings"]}
-</final-response>
+```

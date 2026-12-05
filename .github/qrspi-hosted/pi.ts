@@ -98,7 +98,8 @@ export function observeNative(dir: string, evidence?: ExecutionEvidence, session
     clearInterval(timer); poll(); await chain; validateLocal();
     if (transportFailure) throw transportFailure;
   };
-  return Object.assign(stop, { capture, validateLocal });
+  const collectNow = async () => { poll(); await chain; validateLocal(); if (transportFailure) throw transportFailure; };
+  return Object.assign(stop, { capture, validateLocal, collect: collectNow });
 }
 export function verifyNative(lines: string[]) {
   const messages = lines.filter(Boolean).map(line => JSON.parse(line))

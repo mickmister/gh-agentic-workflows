@@ -24,3 +24,18 @@ candidate private until the complete replacement is qualified and released.
 The browser bundle uses the documented narrow Devframe 1.4.0 unused Node import
 annotation and fails on any surviving external import. This does not qualify raw
 unbundled browser imports, workerd execution or a deployed authenticated service.
+
+## Registered agent results
+
+`agent_result_submit({key,payload})` uses the dependency-free protocol and service
+in `src/agent-result.ts`. The trusted host binds invocation, session, occurrence,
+context and validator identity; these are not caller-controlled arguments. Payload
+semantics belong to that workflow's validator. Identical submissions return the
+same receipt; conflicting sealed intent and corrupt/foreign records fail closed.
+Task effects must be denied after sealing, including an uncertain write outcome.
+
+The service requires an already-authorized single owner and immutable persistence
+with readback. Its local serialization queue is not distributed admission or
+stale-worker fencing. The native development/review adapter consumes this same
+service and input schema. Generic graph registration, cross-job restoration and
+the released all-surface runtime binding remain separate acceptance work.

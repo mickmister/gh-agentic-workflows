@@ -141,7 +141,7 @@ async function agent() {
     result = await runDevelopment(home, { schemaVersion: 1, process, bead: binding.bead, member: "engine", baseCommit: sourceSha, task,
       acceptanceCriteria: ["Missing tool, ad-hoc use and declared use occur in the same implementer native session", "Only flake.nix changes; web keeps Node and adds probe; lockfile and probe are unchanged"],
       testCommands: [loopCommands.missing, ["nix", "develop", ".#web", "--no-update-lock-file", "--command", "node", "--version"]], publishCandidate: false },
-      sources, binding, `${run}-${attempt}`, evidence, save);
+      sources, binding, `${run}-${attempt}`, evidence, save, undefined, { read: async suffix => (await store.read(`${developmentKey}/${suffix}`))?.value });
   } finally { await evidence.close(); }
   assert.equal(result.status, "accepted");
   const cycle = result.cycle;
