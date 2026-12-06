@@ -1,7 +1,7 @@
 name: QRSPI runtime checks
 on:
   push:
-    paths: ['.github/qrspi-hosted/**', '.github/qrspi-spec-kit/**', '.github/development/**', '.github/workflows/qrspi-*.yml', '.github/workflows/development-*.yml', '.github/workflows/workspace-setup.yml']
+    paths: ['.github/qrspi-hosted/**', '.github/qrspi-spec-kit/**', '.github/development/**', 'packages/workflow-tools/**', '.github/workflows/qrspi-*.yml', '.github/workflows/development-*.yml', '.github/workflows/workspace-setup.yml']
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,10 @@ jobs:
           node-version: '22.23.4'
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/qrspi-hosted
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: packages/workflow-tools
+      - run: npm run check && npm test && npm run bundle
+        working-directory: packages/workflow-tools
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: '0.13.7'
