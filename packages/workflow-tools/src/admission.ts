@@ -10,6 +10,7 @@ const recovery = z.strictObject({
   owner: z.string().uuid(), fence: z.number().int().positive().safe(),
   occurrence: z.string().min(1).max(1000), contextDigest: hash, environmentDigest: hash,
   deadline: z.number().int().positive().safe(), continuations: z.number().int().min(0).max(2),
+  observedAt: z.number().int().nonnegative().safe(),
   state: z.enum(['active', 'quiesced', 'checkpointed']),
   checkpoint: hash.optional(), stoppedEvidence: hash.optional(),
 });
@@ -56,9 +57,10 @@ function recoveryTransition(before: Admission['recovery'], after: Admission['rec
     return;
   }
   if (!after || after.occurrence !== before.occurrence || after.contextDigest !== before.contextDigest
-    || after.environmentDigest !== before.environmentDigest || after.deadline > before.deadline) throw new Error('Recovery identity/budget cannot reset');
+    || after.environmentDigest !== before.environmentDigest || after.deadline > before.deadline
+    || after.observedAt < before.observedAt) throw new Error('Recovery identity/budget cannot reset');
   if (digest(before) === digest(after)) return;
-  const stable = { ...before, deadline: after.deadline };
+  const stable = { ...before, deadline: after.deadline, observedAt: after.observedAt };
   if (digest(stable) === digest(after)) return; // Deadline may only tighten.
   if (before.state === 'active' && after.state === 'quiesced' && after.stoppedEvidence
     && digest({ ...stable, state: 'quiesced', stoppedEvidence: after.stoppedEvidence }) === digest(after)) return;

@@ -158,3 +158,17 @@ test('checkpoint decoder rejects traversal, duplicate/missing coverage, file par
     assert.throws(() => decodeCheckpoint(JSON.stringify(value)));
   }
 });
+
+test('clock high-water survives fresh authority and cannot move backward across checkpoint I/O', async () => {
+  const f = fixture(), active = await f.active();
+  f.time(2000);
+  const stopped = await f.recovery.quiesce(active, f.owner, 1, digest('joined'));
+  assert.equal(stopped.value.recovery!.observedAt, 2000);
+  const fresh = new RecoveryAuthority(f.authority, f.store, () => 1500);
+  await assert.rejects(fresh.publish(stopped, f.owner, 1, f.bundle(stopped)), /clock moved backward/);
+  f.time(3000);
+  const read = f.store.readCheckpoint;
+  f.store.readCheckpoint = async (...args) => { const value = await read(...args); f.time(2500); return value; };
+  await assert.rejects(f.recovery.publish(stopped, f.owner, 1, f.bundle(stopped)), /clock moved backward/);
+  assert.equal((await f.store.read(active.value.receipt.id))!.value.recovery!.state, 'quiesced');
+});

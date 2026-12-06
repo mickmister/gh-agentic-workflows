@@ -71,6 +71,7 @@ export class RecoveryAuthority {
   readonly authority: AdmissionAuthority;
   readonly objects: CheckpointObjects;
   private now: () => number;
+  private observedAt = 0;
   constructor(authority: AdmissionAuthority, objects: CheckpointObjects, now = Date.now) {
     this.authority = authority; this.objects = objects; this.now = now;
   }
@@ -78,7 +79,9 @@ export class RecoveryAuthority {
     const state = current.value.recovery, now = this.now();
     if (!Number.isSafeInteger(now) || now < 0 || !state || now >= state.deadline || current.value.cancellationRequested
       || ['completed', 'failed', 'canceled'].includes(current.value.receipt.state)) throw new Error('Recovery canceled, terminal or expired');
-    return state;
+    if (now < Math.max(this.observedAt, state.observedAt)) throw new Error('Recovery clock moved backward');
+    this.observedAt = now;
+    return { ...state, observedAt: now };
   }
   private owned(current: Versioned, owner: string, fence: number) {
     const state = this.eligible(current);
@@ -94,9 +97,8 @@ export class RecoveryAuthority {
   }
   async begin(current: Versioned, input: { owner: string; occurrence: string; contextDigest: string; environmentDigest: string; deadline: number }) {
     if (current.value.recovery || current.value.phase !== 'acknowledged') throw new Error('Recovery already initialized or execution unacknowledged');
-    const candidate = { ...current, value: { ...current.value, recovery: { ...input, fence: 1, continuations: 0, state: 'active' as const } } };
-    this.eligible(candidate);
-    return this.authority.update(current, { recovery: candidate.value.recovery });
+    const candidate = { ...current, value: { ...current.value, recovery: { ...input, observedAt: this.now(), fence: 1, continuations: 0, state: 'active' as const } } };
+    return this.authority.update(current, { recovery: this.eligible(candidate) });
   }
   async quiesce(current: Versioned, owner: string, fence: number, stoppedEvidence: string) {
     const state = this.owned(current, owner, fence);
@@ -111,8 +113,8 @@ export class RecoveryAuthority {
     await this.objects.writeCheckpoint(value);
     const retained = await this.objects.readCheckpoint(value.execution, digest(value));
     if (!retained || digest(retained) !== digest(value)) throw new Error('Checkpoint readback mismatch');
-    this.owned(current, owner, fence); // Recheck wall-clock after object I/O; CAS checks ownership/cancellation.
-    return this.authority.update(current, { recovery: { ...state, state: 'checkpointed', checkpoint: digest(value) } });
+    const final = this.owned(current, owner, fence); // Recheck clock after I/O; CAS checks ownership/cancellation.
+    return this.authority.update(current, { recovery: { ...final, state: 'checkpointed', checkpoint: digest(value) } });
   }
   async claim(current: Versioned, owner: string) {
     z.string().uuid().parse(owner);
@@ -129,8 +131,8 @@ export class RecoveryAuthority {
     if (!session.endsWith('\n')) throw new Error('Incomplete native session');
     const rows = session.trimEnd().split('\n').map(line => JSON.parse(line));
     if (rows[0]?.type !== 'session' || rows[0]?.id !== value.session || rows.filter(row => row.type === 'session').length !== 1) throw new Error('Native session identity mismatch');
-    this.eligible(current);
-    const next = await this.authority.update(current, { recovery: { ...state, owner, fence: state.fence + 1,
+    const final = this.eligible(current);
+    const next = await this.authority.update(current, { recovery: { ...final, owner, fence: state.fence + 1,
       continuations: state.continuations + 1, state: 'active' } });
     return { current: next, checkpoint: value };
   }

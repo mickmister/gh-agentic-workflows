@@ -55,6 +55,8 @@ Only an explicitly stopped owner may publish a content-addressed checkpoint and
 release it. A conditional claim admits one next owner, advances its fence and
 consumes one of two continuations. There is no expired-lease takeover. Active,
 quiesced, canceled, expired, terminal and exhausted states cannot be claimed.
+Persisted observation high-water marks also reject clock rollback after restart;
+the original deadline and consumed continuation allowance cannot be reset.
 
 A checkpoint is one bounded generation covering `workspace`, `native`, `engine`,
 `definition`, `results`, `effects` and `environment`. It pins exact session and
