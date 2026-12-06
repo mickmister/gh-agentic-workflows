@@ -19,10 +19,14 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall): 
   const socketDir = Buffer.byteLength(socket) > 100 ? await mkdtemp(join(tmpdir(), "workflow-tools-")) : undefined;
   if (socketDir) socket = join(socketDir, "socket");
   const token = randomBytes(32).toString("hex");
+  let accepting = true, active = 0;
+  const drained = new Set<() => void>();
   const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/tool" || req.headers.authorization !== `Bearer ${token}`) {
       res.writeHead(403).end(); return;
     }
+    if (!accepting) { res.writeHead(403).end(); return; }
+    active++;
     let finish: ((error?: unknown) => Promise<void>) | undefined;
     try {
       let bytes = 0; const parts: Buffer[] = [];
@@ -55,6 +59,8 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall): 
       res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "Tool failed validation or execution; no success may be inferred. Reconcile an uncertain dispatch rather than retrying it.",
         reason, failure: classify(error), evidenceRetained, replayAuthorized: false,
         ...(error instanceof ResultValidationError ? { validationError: error.message.slice(0, 2000) } : {}) }));
+    } finally {
+      if (--active === 0) for (const done of drained) done();
     }
   });
   server.requestTimeout = 300000;
@@ -67,7 +73,23 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall): 
     throw error;
   }
   let closing: Promise<void> | undefined;
-  return { socket, token, close: () => closing ??= (async () => {
+  return { socket, token,
+    // Irreversible admission closure. Waiting includes request parsing, command
+    // completion and evidence flush. Aborting the wait never means it drained.
+    quiesce: async (signal?: AbortSignal) => {
+      accepting = false;
+      signal?.throwIfAborted();
+      if (!active) return;
+      let done!: () => void, abort!: () => void;
+      try {
+        await new Promise<void>((ok, fail) => {
+          done = ok; abort = () => fail(signal!.reason);
+          drained.add(done); signal?.addEventListener('abort', abort, { once: true });
+          if (signal?.aborted) abort();
+        });
+      } finally { drained.delete(done); signal?.removeEventListener('abort', abort); }
+    }, close: () => closing ??= (async () => {
+    accepting = false;
     await new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok()));
     if (socketDir) await rm(socketDir, { recursive: true, force: true });
   })() };
