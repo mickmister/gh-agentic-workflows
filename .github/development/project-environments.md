@@ -27,8 +27,8 @@ Neither makes a tool available automatically to other roles. Agents choose usefu
 dependencies; the host does not infer them from every installed package. Explain
 task-local installations rather than claiming they were durably recorded.
 
-Commands share a persistent private HOME within one role and cycle. Tester HOME
-is separate: reproduce setup from the candidate before required verification.
+Commands share a persistent private HOME within one role and cycle. Each evaluator's
+HOME is separate: reproduce setup from the candidate for checks you choose to run.
 Shell exports do not persist between commands. Explicitly enter the selected
 environment for each command, for example nix develop path:<bounded-flake>#<shell>
 --no-update-lock-file --command .... Do not rely on mutating the running agent's PATH.
@@ -47,7 +47,7 @@ command with a cleanup trap. Do not change host credentials or trusted cache key
 
 There is no central environment catalog, proposal API or default binding in S3.
 Inspect Git-owned setup through files and pinned workspace reads. Implementers
-edit assigned source; testers reproduce candidate setup; reviewers inspect only.
+edit assigned source; testers and reviewers can reproduce candidate setup and run commands.
 The retired area:environment operations are not supported. Report Git configuration
 or evaluation errors directly rather than selecting a different setup silently.
 

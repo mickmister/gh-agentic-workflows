@@ -39,6 +39,13 @@ test("native implementer repairs a rejected path before sealing, then freezes an
         assert(text.includes("receipt"));
         tool={name:"workspace_operation",args:{area:"files",operation:"write",args:{path:"forbidden-after-receipt",content:"must not be written"}}};
       }else assert.equal(round,4,"Repair must stay in the original native task turn");
+    }else if(role.startsWith("reviewer-")&&round===0){
+      assert(text.includes("execute/run")&&!text.includes("Disclose that you did\nnot execute checks"));
+      tool={name:"workspace_operation",args:{area:"execute",operation:"run",args:{argv:["bash","-lc",`set -eu; git log --oneline ${base}..HEAD; git diff ${base} HEAD -- ui/.env.example; git show HEAD:ui/.env.example`]}}};
+    }else if(role.startsWith("reviewer-")&&round===1){
+      assert(text.includes("EXPO_PUBLIC_MOCK_AI=true")&&text.includes("diff --git"),"Both reviewers can inspect real Git output through ordinary command execution");
+      const candidate=text.match(/"candidate":"([a-f0-9]{40})"/)?.[1];assert(candidate);
+      tool={name:"agent_result_submit",args:{key:"primary",payload:{candidate,approval:"approve",summary:`Independent ${role} inspected commits and source using Git CLI`,findings:[]}}};
     }else if(round===0){
       tool={name:"workspace_operation",args:{area:"files",operation:"read",args:{path:"ui/.env.example"}}};
     }else if(round===1){
@@ -67,5 +74,9 @@ test("native implementer repairs a rejected path before sealing, then freezes an
     assert.equal(localGit(cwd,["show",`${state.candidate}:ui/.env.example`]),"EXPO_PUBLIC_MOCK_AI=true");
     await assert.rejects(readFile(join(cwd,"forbidden-after-receipt")),{code:"ENOENT"});
     assert.equal(rounds.get("implementer"),5);
+    for(const role of ["reviewer-1","reviewer-2"]){
+      assert.equal(rounds.get(role),3);
+      assert.equal(localGit(sources.directory(sources.tasks.find(task=>task.id===`c1-${role}`)!),["rev-parse","HEAD"]),state.candidate);
+    }
   }finally{server.closeAllConnections();await new Promise<void>(ok=>server.close(()=>ok()));await evidence.close();process.env=previous;await rm(home,{recursive:true,force:true});}
 });
