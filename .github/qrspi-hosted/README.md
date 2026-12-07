@@ -65,6 +65,14 @@ Source credentials are scoped to the selected repository; storage credentials
 remain separate. Pi receives an allowlisted environment and per-session tool
 socket/token, not the host's App or S3 credentials.
 
+For GitHub document storage, the bootstrap Git credential helper obtains a current
+repository-scoped App token when Git asks for credentials, including after a long
+agent run. Storage tokens request only `contents:write`, separately from source
+publication permissions. Refresh failure does not fall back to the startup token.
+Explicit token-only environments without App configuration retain their supplied
+token behavior and must manage that token's lifetime themselves. This changes auth
+at use, not publication reconciliation or permission to replay a workflow.
+
 Preparation lets the designated orchestrator inspect/reuse/upsert a suitable setup.
 If needed, it requests the separate setup workflow through the existing capability.
 Setup definitions must be self-contained composites that satisfy structural checks;

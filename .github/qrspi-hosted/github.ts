@@ -40,7 +40,7 @@ export class GitHub {
     }
     return response.status === 204 ? undefined : response.json();
   }
-  async token(repository: string, access: "read" | "write" | "dispatch" | "inspect" | "pull-request" = "read", signal?: AbortSignal) {
+  async token(repository: string, access: "read" | "write" | "storage" | "dispatch" | "inspect" | "pull-request" = "read", signal?: AbortSignal) {
     signal?.throwIfAborted();
     assert(/^[\w.-]+\/[\w.-]+$/.test(repository), "Invalid GitHub repository");
     const key = `${repository}:${access}`, cached = this.tokens.get(key);
@@ -50,7 +50,7 @@ export class GitHub {
     const result = await this.api(`/app/installations/${installation.id}/access_tokens`, jwt, "POST", {
       repositories: [repository.split("/")[1]], permissions: access === "pull-request" ? { contents: "read", pull_requests: "write" }
         : access === "dispatch" || access === "inspect" ? { actions: access === "dispatch" ? "write" : "read", contents: "read" }
-        : access === "write" ? { contents: "write", workflows: "write" } : { contents: "read" },
+        : access === "write" ? { contents: "write", workflows: "write" } : access === "storage" ? { contents: "write" } : { contents: "read" },
     }, signal);
     signal?.throwIfAborted();
     assert(typeof result.token === "string" && Number.isFinite(Date.parse(result.expires_at)), "Invalid App token response");
