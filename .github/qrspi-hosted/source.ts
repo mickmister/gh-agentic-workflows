@@ -8,15 +8,20 @@ import { within, localGit, sourceDirectory, type Member } from "./workspace.ts";
 import type { GitHub } from "./github.ts";
 export type Task = { id: string; member: string; base: string; branch: string; commit?: string };
 export function taskId(value: string) { assert(/^[a-z0-9][a-z0-9-]{0,59}$/.test(value), "Invalid task identity"); return value; }
+function privatePath(name: string) {
+  return name.split("/").some((part, index, parts) => part === "node_modules" || part === ".env" ||
+    part.startsWith(".env.") && !(part === ".env.example" && index === parts.length - 1));
+}
 export function readable(root: string, name: string) {
-  assert(!name.split("/").some(p => p === ".env" || p.startsWith(".env.") || p === "node_modules"), "Private/generated path not exposed");
-  return within(root, name);
+  const target = within(root, name);
+  assert(!privatePath(name), `Private/generated path not exposed: ${JSON.stringify(name)}; .env.example files are allowed`);
+  return target;
 }
 export async function files(root: string, args: any, writable: boolean) {
   if (args.operation === "list") {
     const directory = args.path ? readable(root, args.path) : root;
     const entries = await readdir(directory, { withFileTypes: true });
-    return entries.filter(e => ![".git", "node_modules"].includes(e.name) && !e.name.startsWith(".env"))
+    return entries.filter(e => e.name !== ".git" && !privatePath(e.name))
       .slice(0, 500).map(e => ({ name: e.name, directory: e.isDirectory(), symlink: e.isSymbolicLink() }));
   }
   const file = readable(root, args.path);
