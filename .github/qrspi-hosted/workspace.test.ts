@@ -142,7 +142,7 @@ test("App auth scopes each repository independently and never puts token in URL"
   await github.token("owner/app"); await github.token("org/other", "write"); await github.token("owner/app");
   assert.equal(requests.length, 4);
   assert.deepEqual(JSON.parse(requests[1].init.body).permissions, { contents: "read" });
-  assert.deepEqual(JSON.parse(requests[3].init.body).permissions, { contents: "write" });
+  assert.deepEqual(JSON.parse(requests[3].init.body).permissions, { contents: "write", workflows: "write" });
   assert.deepEqual(JSON.parse(requests[3].init.body).repositories, ["other"]);
   assert(requests.every(r => !String(r.input).includes("scoped-test")));
 });

@@ -49,7 +49,8 @@ export class GitHub {
     const installation = await this.api(`/repos/${repository}/installation`, jwt, "GET", undefined, signal);
     const result = await this.api(`/app/installations/${installation.id}/access_tokens`, jwt, "POST", {
       repositories: [repository.split("/")[1]], permissions: access === "pull-request" ? { contents: "read", pull_requests: "write" }
-        : access === "dispatch" || access === "inspect" ? { actions: access === "dispatch" ? "write" : "read", contents: "read" } : { contents: access },
+        : access === "dispatch" || access === "inspect" ? { actions: access === "dispatch" ? "write" : "read", contents: "read" }
+        : access === "write" ? { contents: "write", workflows: "write" } : { contents: "read" },
     }, signal);
     signal?.throwIfAborted();
     assert(typeof result.token === "string" && Number.isFinite(Date.parse(result.expires_at)), "Invalid App token response");
