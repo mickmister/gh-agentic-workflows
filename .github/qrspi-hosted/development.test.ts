@@ -281,7 +281,11 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
             async (key, value) => { saved.set(key, structuredClone(value)); }, undefined, { read: async key => saved.get(key) }), error => error === uploadError);
           assert.equal(saved.get("engine.json").failure, uploadError.message);
-          assert.equal(saved.get("cycles/1/results/implementer.json").result.summary, "Implemented the fixture");
+          // The fatal upload can stop Spec Kit before complete() projects the
+          // answer into results/. Its sealed submission remains authoritative;
+          // assert retained validated work rather than a timing-dependent view.
+          const retained = saved.get("cycles/1/results/implementer.json")?.result ?? saved.get("cycles/1/submissions/implementer.json")?.payload;
+          assert.equal(retained?.summary, "Implemented the fixture");
           assert.equal(saved.get("progress.json").status, "uncertain");
           assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
           continue;

@@ -16,7 +16,7 @@ test("native result completion resumes exact sessions, denies task effects and p
   localGit(app, ["add", "."]); localGit(app, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "fixture"]);
   const candidate = localGit(app, ["rev-parse", "HEAD"]), marker = join(home, "verification-count");
   let failure: unknown, mode = "recover";
-  const rounds = new Map<string, number>(), schemas = new Map<string, string>();
+  const rounds = new Map<string, number>(), schemas = new Map<string, string>(), fieldCorrections = new Set<string>();
   const server = createServer((req, res) => { void (async () => {
     let body = ""; for await (const chunk of req) body += chunk;
     const payload = JSON.parse(body), text = JSON.stringify(payload.messages);
@@ -29,18 +29,32 @@ test("native result completion resumes exact sessions, denies task effects and p
     let tool: { name: string; args: any } | undefined, content = "Stopped without submission";
     if (role === "reviewer-1" && turn === 0) tool = { name: "agent_result_submit", args: { key: "primary", payload: result } };
     if (role === "tester" && turn === 0) tool = { name: "workspace_operation", args: { area: "verification", operation: "run", args: { commands: [[process.execPath, "-e", `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'checked\\n')`]] } } };
-    if (role === "tester" && turn === 1) content = JSON.stringify({ ...result, findings: [{ summary: "Known defect" }] });
-    if (completion && role !== "reviewer-1") {
-      const completionTurn = payload.messages.filter((m: any) => m.role === "assistant").length - (role === "tester" ? 2 : 1);
+    const malformed = { ...result, findings: [
+      { summary: "Known defect" }, { summary: "Missing integration evidence" },
+      { summary: "Unqualified external prerequisite" }, { summary: "Incomplete coverage" },
+    ] };
+    if (role === "tester" && turn === 1) tool = { name: "agent_result_submit", args: { key: "primary", payload: malformed } };
+    const hasReceipt = payload.messages.some((m: any) => m.role === "tool" && typeof m.content === "string" && m.content.includes('"receipt"'));
+    if (completion && role !== "reviewer-1" && !hasReceipt) {
+      const completionStart = payload.messages.findLastIndex((m: any) => m.role === "user" && JSON.stringify(m.content).includes("Your task turn stopped without a durable result receipt"));
+      const completionTurn = payload.messages.slice(completionStart + 1).filter((m: any) => m.role === "assistant").length;
       if (role === "tester" && completionTurn === 0) tool = { name: "workspace_operation", args: { area: "execute", operation: "run", args: { argv: [process.execPath, "-e", `require('node:fs').writeFileSync(${JSON.stringify(join(home, "forbidden"))}, 'bad')`] } } };
       else if (mode !== "exhaust" || role !== "reviewer-2") {
-        const attempted = payload.messages.some((m: any) => m.role === "assistant" && m.tool_calls?.some((call: any) => call.function?.name === "agent_result_submit"));
-        if (role === "tester" && attempted && !text.includes('"receipt"')) assert(text.includes("validationError"), "Correction receives workflow field feedback");
-        tool = { name: "agent_result_submit", args: { key: "primary", payload: role === "tester" && !attempted ? { ...result, findings: [{ summary: "Known defect" }] } : result } };
+        if (role === "tester") {
+          assert(JSON.stringify(payload.messages[completionStart]).includes("Evaluation findings[0]: expected string up to 4000 characters"), "Completion retains the actual task-turn field error");
+          assert(JSON.stringify(payload.messages[completionStart]).includes("findings is an array of at most 50 strings"), "Completion carries its mechanical contract independently of old context");
+          if (completionTurn > 1) {
+            const lastTool = payload.messages.findLast((m: any) => m.role === "tool");
+            assert(JSON.stringify(lastTool).includes("Evaluation findings[0]: expected string up to 4000 characters"), "Correction follows precise feedback, not an unrelated-field guess");
+            fieldCorrections.add(key);
+          }
+        }
+        const corrected = { ...result, findings: malformed.findings.map(finding => finding.summary) };
+        tool = { name: "agent_result_submit", args: { key: "primary", payload: role === "tester" && completionTurn === 1 ? malformed : role === "tester" ? corrected : result } };
       }
     }
     // A result tool call already present in this session needs only a normal stop.
-    if (payload.messages.some((m: any) => m.role === "tool" && typeof m.content === "string" && m.content.includes('"receipt"'))) tool = undefined;
+    if (hasReceipt) tool = undefined;
     const delta = tool ? { role: "assistant", content: "", tool_calls: [{ index: 0, id: `${role}-${turn}`, type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] } : { role: "assistant", content };
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.end(`data: ${JSON.stringify({ id: "fixture", choices: [{ index: 0, delta, finish_reason: tool ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
@@ -62,9 +76,13 @@ test("native result completion resumes exact sessions, denies task effects and p
           assert.equal(rounds.get("exhaust-reviewer-2"), 2, "No third completion turn");
           assert.equal(saved.get("progress.json").currentStep, "result-pending");
         } else {
-          const state = await run(); assert.equal(state.status, "exhausted");
-          assert.equal(state.evaluations.find(e => e.role === "tester")?.approval, "reject");
-          assert.equal(saved.get("cycles/1/result-pending/tester.json").completionAttempts, 1);
+           const state = await run(); assert.equal(state.status, "exhausted");
+           assert.equal(state.evaluations.find(e => e.role === "tester")?.approval, "reject");
+           assert.deepEqual(state.evaluations.find(e => e.role === "tester")?.findings,
+             ["Known defect", "Missing integration evidence", "Unqualified external prerequisite", "Incomplete coverage"]);
+           assert(fieldCorrections.has("recover-tester"), "Actual native flow corrected four object findings using field feedback");
+           assert.equal(saved.get("cycles/1/result-pending/tester.json").completionAttempts, 1);
+           assert.equal(saved.get("cycles/1/result-pending/tester.json").validationError, "Evaluation findings[0]: expected string up to 4000 characters");
           for (const role of ["reviewer-1", "reviewer-2", "tester"]) {
             const native = saved.get(`cycles/1/native/${role}.json`);
             assert.equal(native.session.nativeSessionIds.length, 1);
