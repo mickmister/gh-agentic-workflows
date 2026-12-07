@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -32,5 +32,21 @@ steps: []
     assert.equal(process.env.WORKFLOW_EXECUTION_DEADLINE,undefined);
     await writeFile(join(root,'.github/agent-workflows/probe.ts'),'throw Error("dirty code")');
     await assert.rejects(prepare(),/tracked edits/);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('built-in hosted development accepts only its two-reviewer assignment contract',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'hosted-development-roster-'));
+  const git=(...args:string[])=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+  try {
+    await mkdir(join(root,'.github/agent-workflows'),{recursive:true});
+    await mkdir(join(root,'.github/qrspi-spec-kit'),{recursive:true});
+    await writeFile(join(root,'.github/agent-workflows/development-host.ts'),'export async function run(){throw Error("validation must not dispatch");}');
+    await writeFile(join(root,'.github/qrspi-spec-kit/development.yml'),await readFile(new URL('../qrspi-spec-kit/development.yml',import.meta.url),'utf8'));
+    git('init','--quiet');git('add','.');git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','--quiet','-m','Fixture');
+    const request={schemaVersion:1,requestId:'development-roster',mode:'workflow',workflow:{repository:'owner/engine',commit:git('rev-parse','HEAD'),path:'.github/qrspi-spec-kit/development.yml'},workspace:{handle:'fixture',ref:'ws-'+'b'.repeat(32)},sources:[],inputs:{assignment:{reviewers:2}},policy:{capabilities:['pi-native','execute-tests'],timeoutSeconds:60}};
+    await prepareHosted(request,root,'owner/engine',['pi-native','execute-tests']);
+    await prepareHosted({...request,inputs:{assignment:{}}},root,'owner/engine',['pi-native','execute-tests']);
+    for(const reviewers of [1,3,'2']) await assert.rejects(prepareHosted({...request,inputs:{assignment:{reviewers}}},root,'owner/engine',['pi-native','execute-tests']),/inputs do not match/);
   } finally {await rm(root,{recursive:true,force:true});}
 });

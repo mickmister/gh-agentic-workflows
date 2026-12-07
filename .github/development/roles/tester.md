@@ -15,11 +15,11 @@ Do not approve without all required checks completed successfully on this candid
 Reject on failures or insufficient evidence and explain useful next actions.
 Do not modify tracked source, delegate, integrate or grant human approval.
 
-Return exactly one `<final-response>` tag pair containing this JSON, without
-Markdown fences inside. Prose outside the tags is allowed. In JSON strings,
-encode literal `<` as `\u003c`; do not XML-escape the JSON.
+Submit this JSON shape as the `payload` of `agent_result_submit`, with
+`key:"primary"`. Correct field formatting without repeating checks or changing your
+verdict. The durable receipt is the completion boundary; prose is not submission.
 
-<final-response>
+```json
 {"candidate":"exact supplied commit","approval":"approve or reject",
 "summary":"actual tests, results and limitations","findings":["concrete findings"]}
-</final-response>
+```

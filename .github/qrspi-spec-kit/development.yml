@@ -7,11 +7,14 @@ x-host:
     additionalProperties: false
     required: [assignment]
     properties:
-      assignment: {type: object}
+      assignment:
+        type: object
+        properties:
+          reviewers: {type: integer, const: 2}
 workflow:
   id: implement-review-test
-  name: Implement then configured reviewers and tester
-  version: 0.1.0
+  name: One implementer, two reviewers and one tester
+  version: 0.1.1
 inputs:
   implementer_model:
     type: string
@@ -52,7 +55,7 @@ steps:
           - id: evaluators
             type: fan-out
             items: '{{ inputs.agents | from_json }}'
-            max_concurrency: 4
+            max_concurrency: 3
             step:
               id: evaluate
               type: prompt

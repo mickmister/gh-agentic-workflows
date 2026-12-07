@@ -23,7 +23,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
   const server = createServer(async (req, res) => {
     let body = ""; for await (const part of req) body += part;
     const payload = JSON.parse(body);
-    assert.equal(payload.tools.length, 1); assert.equal(payload.tools[0].function.name, "workspace_operation");
+    assert.equal(payload.tools.length, mode === "author" ? 2 : 1); assert.equal(payload.tools[0].function.name, "workspace_operation");
     const turn = round++;
     if (mode === "cancel") { setTimeout(() => cancellation.abort(new Error("Cancel direct Pi fixture")), 50); return; }
     if (mode === "timeout") return;
@@ -37,6 +37,11 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
       : mode === "setup" ? JSON.stringify({ action: "name: fixture\nruns:\n  using: composite\n  steps: []\n", reason: "Scoped setup fixture" }) : '{"done":true}' };
     // Exercise the actual report-author adapter, not just the parser helper.
     if (mode === "author" && finish === "stop") delta.content = `<final-response>${delta.content}\n</final-response\nReport complete.`;
+    if (mode === "author" && turn === 1) {
+      finish = "tool_calls";
+      delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: "submit-draft", type: "function", function: {
+        name: "agent_result_submit", arguments: JSON.stringify({ key: "primary", payload: { title: "Delivered fixture", purpose: "Review exact changes", question: "Any findings?", body: "# Changes\n\nEvidence read; deeper analysis pending." } }) } }] };
+    }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }]) {
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "test-model", ...chunk })}\n\n`);
@@ -97,11 +102,12 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     const state: DevelopmentProgress = { schemaVersion: 1, methodology: "implement-review-test", binding, executionId: "1-1", status: "accepted", cycle: 1, maxCycles: 4,
       currentStep: "deliver", nextStep: "review", candidate: "b".repeat(40), evaluations: [], history: [] };
     const saved = new Map<string, any>();
+    const readEvidence = async (name: string) => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : saved.get(name);
     const authored = await authorDevelopmentReview({ home, docs: {} as any, request, state,
       delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence,
-      read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+      read: readEvidence,
       save: async (name, value) => { saved.set(name, value); } });
-    assert.equal(authored.title, "Delivered fixture"); assert.equal(round, 2);
+    assert.equal(authored.title, "Delivered fixture"); assert.equal(round, 3);
     assert.equal(saved.get("review-author/native.json").native.map((line: string) => JSON.parse(line))
       .filter((row: any) => row.message?.role === "assistant").at(-1).message.content
       .filter((part: any) => part.type === "text").map((part: any) => part.text).join("").includes("</final-response>"), false);
@@ -109,7 +115,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     round = 0; saved.clear();
     await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state,
       delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence,
-      read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+      read: readEvidence,
       save: async (name, value) => {
         saved.set(name, value);
         if (name === "review-author/draft.json") {
@@ -118,7 +124,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
           writeFileSync(join(home, dir, "archive-too-large.log"), "x".repeat(2_000_001));
         }
       } }), /Bound exceeded: native evidence/);
-    assert.equal(round, 2, "Archive failure must not replay inference");
+    assert.equal(round, 3, "Archive failure must not replay inference");
     assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
     assert.equal(saved.get("review-author/session-failed.json").status, "failed");
     assert.equal(saved.get("review-author/native.json").session.status, "failed");
@@ -129,7 +135,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     try {
       await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state: { ...state, executionId: "2-1" },
         delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence: unavailable,
-        read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+        read: readEvidence,
         save: async (name, value) => {
           saved.set(name, value);
           if (name === "review-author/draft.json") {
@@ -138,7 +144,7 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
             appendFileSync(join(home, dir, "pi-events.log"), JSON.stringify({ type: "fixture_stdout_upload_failure" }) + "\n");
           }
         } }), error => error === uploadError);
-      assert.equal(round, 2, "Failed stdout publication must not replay inference");
+      assert.equal(round, 3, "Failed stdout publication must not replay inference");
       assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
       assert.equal(saved.get("review-author/session-failed.json").status, "failed");
       assert.equal(saved.get("review-author/native.json").failure, uploadError.message);
@@ -165,14 +171,14 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     try {
       await assert.rejects(authorDevelopmentReview({ home, docs: {} as any, request, state: { ...state, executionId: "3-1" },
         delivery: { status: "blocked", reason: "fixture", receipts: [] }, evidence: early,
-        read: async name => name === "source-vector.json" ? { members: [{ repository: "owner/repo", commit: "a".repeat(40) }] } : undefined,
+        read: readEvidence,
         save: async (name, value) => { saved.set(name, value); } }), error => error === earlyError);
       assert(failedBeforePersist, "Failure must precede the persistence callback with a real local result already present");
       assert.equal(saved.get("review-author/draft.json").title, "Delivered fixture");
       assert.equal(saved.get("review-author/session-failed.json").status, "failed");
       assert.equal(saved.get("review-author/native.json").resultPersisted, true);
       assert.equal(saved.get("review-author/native.json").failure, earlyError.message);
-      assert.equal(round, 2, "Recovering a validated local draft must not replay inference");
+      assert.equal(round, 3, "Recovering a validated local draft must not replay inference");
     } finally {
       await early.close().catch(() => {});
       if (previousSpecify === undefined) delete process.env.QRSPI_SPECIFY; else process.env.QRSPI_SPECIFY = previousSpecify;
@@ -220,10 +226,13 @@ test("actual pinned Spec Kit YAML runs direct Pi with scoped tools, rejects inva
     await assert.rejects(run(), /Spec Kit workflow failed/); assert.equal(round, 1, "invalid native final output must not be replayed");
     assert.equal(records.at(-1).status, "failed");
     mode = "timeout"; round = 0;
-    await assert.rejects(run(undefined, 5000), /Spec Kit outer execution deadline exceeded \(5000 ms\)/);
+    // Native startup exceeded five seconds on this runner. Preserve the actual
+    // quiet-inference timeout assertion with startup headroom, rather than allow
+    // a timeout before the synthetic provider has even been reached.
+    await assert.rejects(run(undefined, 15000), /Spec Kit outer execution deadline exceeded \(15000 ms\)/);
     assert(round > 0, "Actual pinned engine must reach quiet inference before outer timeout");
     assert.equal(records.at(-1).status, "failed");
-    assert.equal(archives.at(-1).executionPolicy.timeoutMs, 5000);
+    assert.equal(archives.at(-1).executionPolicy.timeoutMs, 15000);
     mode = "cancel"; round = 0;
     await assert.rejects(run(cancellation.signal), /Cancel direct Pi fixture/);
     assert.equal(records.at(-1).status, "failed");

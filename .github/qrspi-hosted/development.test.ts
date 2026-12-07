@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { parse, stringify } from "yaml";
 import { resolve, join } from "node:path";
 import { developmentRequest, evaluation, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
@@ -49,6 +50,13 @@ test("new standalone work captures resolved branches instead of requiring an obs
   assert.equal(resolveDevelopmentRequest(developmentRequest({ ...request, baseCommit: "a".repeat(40) }), members).baseCommit, "a".repeat(40), "Historical explicit input remains readable");
 });
 
+test("built-in development refuses a third reviewer before setup; another graph can own a different roster", async () => {
+  const request = developmentRequest({ schemaVersion: 2, process: "roster", thread: "conversation", member: "app", task: "Fix source", acceptanceCriteria: ["Checks pass"], reviewers: 3 });
+  // No source or evidence services are supplied: rejection must precede setup,
+  // native execution and every effect-capable allocation.
+  await assert.rejects(runDevelopment("unused", request, undefined as any, undefined as any, "1-1", undefined as any, async () => {}), /violates selected workflow contract/);
+});
+
 test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 600000 }, async () => {
   await mkdir(".test-state", { recursive: true });
   const home = await mkdtemp(resolve(".test-state/development-")), previous = { ...process.env };
@@ -63,6 +71,11 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
     const role = text.match(/Assigned role: (implementer|reviewer-[123]|tester)/)?.[1];
     assert(role); cycle = Number(text.match(/"cycle":(\d+)/)?.[1]); assert(cycle > 0);
     const key = `${mode}-${cycle}-${role}`, round = rounds.get(key) ?? 0; rounds.set(key, round + 1);
+    if (payload.messages.some((m: any) => m.role === "tool" && String(m.content).includes('"receipt"'))) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ id: "submitted", choices: [{ index: 0, delta: { role: "assistant", content: "Result submitted." }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
     if (role === "implementer" && round === 0) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       const delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `environment-${cycle}-${round}`, type: "function", function: {
@@ -141,10 +154,10 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
       delta = { role: "assistant", content: JSON.stringify({ candidate, approval: approve ? "approve" : "reject", summary: `Independent ${role}`, findings: approve ? [] : ["Fixture requires another pass"] }) };
     }
     if (finish === "stop") {
-      assert(text.includes("<final-response>"), "Production role prompt requires tagged JSON");
-      delta.content = mode === "standalone-three-rejected" && role === "reviewer-3"
-        ? `<final-response>${delta.content}`
-        : `The fixture completed its work.\n<final-response>${delta.content}</final-response>\nSee retained command evidence.`;
+      assert(text.includes("agent_result_submit"), "Production role prompt requires explicit submission");
+      finish = "tool_calls";
+      delta = { role: "assistant", content: "", tool_calls: [{ index: 0, id: `submit-${cycle}-${role}`, type: "function", function: {
+        name: "agent_result_submit", arguments: JSON.stringify({ key: "primary", payload: JSON.parse(delta.content) }) } }] };
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: finish }] }])
@@ -266,14 +279,23 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         }
         if (mode === "upload-failure") {
           await assert.rejects(runDevelopment(directory, request, sources, binding, "1-1", evidence,
-            async (key, value) => { saved.set(key, structuredClone(value)); }), error => error === uploadError);
+            async (key, value) => { saved.set(key, structuredClone(value)); }, undefined, { read: async key => saved.get(key) }), error => error === uploadError);
           assert.equal(saved.get("engine.json").failure, uploadError.message);
           assert.equal(saved.get("cycles/1/results/implementer.json").result.summary, "Implemented the fixture");
           assert.equal(saved.get("progress.json").status, "uncertain");
           assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
           continue;
         }
-        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, (mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async key => saved.get(key) } } : {}).catch(error=>{
+        // Three-reviewer coverage remains an explicit alternative graph, rather
+        // than an override of the built-in four-agent workflow.
+        const customGraph = mode.startsWith("standalone-three") ? parse(await readFile(new URL("../qrspi-spec-kit/development.yml", import.meta.url), "utf8")) : undefined;
+        if (customGraph) {
+          customGraph["x-host"].inputSchema.properties.assignment.properties.reviewers.const = 3;
+          customGraph.steps[0].steps[0].steps.find((step: any) => step.id === "evaluators").max_concurrency = 4;
+        }
+        const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, { read: async key => saved.get(key),
+          ...(customGraph ? { definition: stringify(customGraph) } : {}),
+          ...((mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async (key: string) => saved.get(key) } } : {}) }).catch(error=>{
           const engine=saved.get("engine.json");
           throw new Error(`Native fixture ${mode} failed: ${engine?.output?.slice(-4000)} ${engine?.stderr?.slice(-2000)}`,{cause:error});
         });
@@ -305,7 +327,7 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
         assert.equal(result.cycle, mode === "standalone" || mode === "standalone-three" ? 1 : mode === "retry" ? 2 : 6); assert.equal(maximum, count);
         assert.equal(result.evaluations.length, count); assert.equal(new Set(result.evaluations.map(e => e.sessionId)).size, count);
         if (mode === "standalone-three-rejected") {
-          assert.equal(result.evaluations.find(e => e.role === "reviewer-3")?.approval, "reject", "Missing-close rejection settles without becoming approval");
+          assert.equal(result.evaluations.find(e => e.role === "reviewer-3")?.approval, "reject", "Receipt-backed rejection never becomes approval");
           assert.equal(saved.has("delivery.json"), false);
         }
         assert(result.history.every(h => h.evaluations.every(e => e.candidate === h.candidate) && h.testsPassed === (!["failed-tests", "standalone-no-checks", "standalone-failed-checks"].includes(mode))));

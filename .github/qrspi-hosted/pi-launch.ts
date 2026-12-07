@@ -4,8 +4,10 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { modelPolicy } from "./pi.ts";
-import { configureInferenceRetry } from "./inference-retry.ts";
+import { configureInferenceRetry, InferenceRetryGate, retryPolicy } from "./inference-retry.ts";
+import { readRetryState, writeRetryState } from "./inference-retry-state.ts";
 // Native Spec Kit per-step --model takes precedence over the legacy default.
 const args = process.argv.slice(2), modelIndex = args.indexOf("--model");
 const model = modelIndex >= 0 ? args[modelIndex + 1] : process.env.WORKFLOW_MODEL ?? process.env.QRSPI_MODEL;
@@ -20,6 +22,19 @@ if (!config.providers.hosted.models.some((entry: any) => entry.id === model)) {
 }
 const env: NodeJS.ProcessEnv = {};
 env.WORKFLOW_INFERENCE_RETRY_POLICY_FILE = retryFile;
+// Scope is host-derived and private; never retain credentials or endpoint text.
+env.WORKFLOW_INFERENCE_RETRY_SCOPE = createHash("sha256").update(JSON.stringify([
+  process.env.INFERENCE_BASE_URL, model, process.env.INFERENCE_API_KEY,
+  process.env.CF_ACCESS_CLIENT_ID, process.env.CF_ACCESS_CLIENT_SECRET,
+])).digest("hex");
+// Validate in the owning launcher too: an extension-load error must never let a
+// corrupt restored budget fall back to unguarded inference.
+const restoredRetry = await readRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE);
+if (restoredRetry !== undefined) {
+  const gate = new InferenceRetryGate(retryPolicy(), async () => {});
+  gate.restore(restoredRetry);
+  await writeRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE, gate.snapshot());
+}
 for (const key of [
   "PATH",
   "HOME",
@@ -31,6 +46,7 @@ for (const key of [
   "QRSPI_TOOL_SOCKET",
   "QRSPI_TOOL_TOKEN",
   "WORKSPACE_AGENT_ROLE",
+  "WORKFLOW_RESULT_TOOL",
 ])
   if (process.env[key]) env[key] = process.env[key];
 const nativePolicy = process.env.WORKFLOW_NATIVE_POLICY;
@@ -67,5 +83,11 @@ const child = spawn(
   ],
   { stdio: "inherit", env },
 );
-child.on("exit", (code) => process.exit(code ?? 1));
+// Keep the wrapper alive until the native child is stopped; otherwise a bounded
+// completion timeout could orphan inference after killing only this wrapper.
+let killTimer: ReturnType<typeof setTimeout> | undefined;
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => {
+  child.kill(signal); killTimer ??= setTimeout(() => child.kill("SIGKILL"), 3000);
+});
+child.on("exit", (code) => { clearTimeout(killTimer); process.exit(code ?? 1); });
 child.on("error", () => process.exit(1));

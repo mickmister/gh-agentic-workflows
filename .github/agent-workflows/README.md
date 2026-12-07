@@ -39,12 +39,12 @@ New graphs/role focuses should primarily be YAML and prompts. A new resource
 capability, such as bundle feedback submission, needs host code once; hundreds of
 workflows should not require hundreds of copied launchers or Actions files.
 
-The development request accepts `reviewers: 3` to run three independent source
-reviewers plus the tester after implementation. Omit it (or use `2`) for the
-existing two-reviewer configuration. The same Spec Kit graph, Pi launcher and
-candidate/evidence adapters handle both; all configured approvals and successful
-required tester checks are necessary. Adding this role does not add an engine or
-copy an Actions workflow. The buildable target CLI contract is in
+The built-in development workflow runs exactly **one implementer, two independent
+reviewers and one tester**. Omit `reviewers` or use `2`; its YAML-owned assignment
+schema rejects a third-reviewer override before agent setup. The three evaluators
+can run concurrently after implementation. Other explicitly authored definitions
+may declare a different roster using the shared adapter; their required approvals
+and successful tester checks remain enforced. The buildable target CLI contract is in
 [`docs/workflow-cli-spec.md`](../../docs/workflow-cli-spec.md).
 
 Delivery consumes the same configured evaluator set as the development methodology;

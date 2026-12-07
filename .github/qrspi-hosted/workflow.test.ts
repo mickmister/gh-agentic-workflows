@@ -117,7 +117,7 @@ test("callable development workflow uses the sole pinned engine and authenticate
   assert(integration.steps.some((step: any) => step.id === "destination" && step.strict && step.run.endsWith("destination")));
   const loop = integration.steps.find((step: any) => step.id === "cycles"); assert.equal(loop.type, "do-while"); assert.equal(loop.max_iterations, 6);
   const fan = loop.steps.find((s: any) => s.type === "fan-out");
-  assert.equal(fan.max_concurrency, 4); assert.equal(fan.items, "{{ inputs.agents | from_json }}");
+  assert.equal(fan.max_concurrency, 3); assert.equal(fan.items, "{{ inputs.agents | from_json }}");
   assert.deepEqual(JSON.parse(graph.inputs.agents.default).map((agent: any) => agent.role), ["reviewer-1", "reviewer-2", "tester"]);
   assert.equal(fan.step.model, "{{ item.model }}");
   assert.equal(fan.step.integration, "pi");

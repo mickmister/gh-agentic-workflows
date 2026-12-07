@@ -103,6 +103,29 @@ admissions/evidence and must not be used for general uncertain-effects recovery.
 Human-boundary continuation restores the durable workspace checkpoint, not an
 orphaned engine `running` state. Native session resume is not implied.
 
+### Receipt-backed development results
+
+Development and review roles submit workflow-validated JSON through
+`agent_result_submit`. The shared service binds the invocation/context and stores
+an immutable primary record in `cycles/<cycle>/submissions/<role>.json`, verifies
+readback and returns its receipt. Tagged prose is not an alternate completion path
+for these roles. Historical parsers and other unmigrated callers remain separate.
+Implementer submissions identify the pre-freeze context; the later frozen candidate
+is recorded separately, not represented as already known at submission.
+
+After normal native exit without a receipt, the host reserves one result-only
+follow-up on the explicit original session file. Task tools are denied by the host,
+including commands, source edits, dispatch and publication. Provider-facing tool
+schemas remain unchanged. The follow-up permits one submission and one schema
+correction, within a 120-second local ceiling and the original execution deadline.
+Missing submission after that remains pending and cannot grant approval. No test,
+implementation or delivery replay is performed to repair result formatting.
+
+This is same-run result recovery. It does not establish mutable workspace restore,
+fresh-runner continuation, distributed admission, deferred interviews or full
+generic-workflow migration. Evidence finalization and required-check acceptance
+remain independent of a valid submitted result.
+
 ### Transient inference outages
 
 `pi-launch.ts` configures the pinned Pi's existing agent-level retry loop. The
@@ -136,6 +159,16 @@ not workflow input and cannot raise the compiled ceilings. Per-session private
 waiting/retrying/recovered/exhausted/cancelled/non-retryable observations without
 request bodies, headers or raw errors; original failures remain in native history.
 These observations do not attest billing or successful source delivery.
+
+The launcher and extension validate a private `inference-retry-state-<scope>.json`
+before inference. Its host-derived scope binds the endpoint, selected model and
+credential domain without retaining credential text. Atomic local replacement,
+filesystem flush and readback preserve episode start/deadline, retry count, server
+cooldown and the original retry ceiling across process restarts in that native
+directory. A restarted process cannot widen an ongoing episode by relaxing policy;
+successful inference resets the episode. Corrupt state, backward clocks and failed
+persistence fail closed. This file must travel with the exact native checkpoint;
+local retention does not establish remote checkpoint publication or restore.
 
 This is live-session resilience, not a distributed provider circuit breaker or
 automatic cross-job restore. After exhaustion or runner loss, retain the candidate,

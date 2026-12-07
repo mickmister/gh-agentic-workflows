@@ -100,7 +100,7 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     await save("nix-cache.json", cacheReceipt);
     const sources = new Sources(workspace.root, home, workspace.members, github, !options.reviewBase, request.process);
     await save("source-vector.json", { members: workspace.members, manifest: workspace.manifest, request: resolvedRequest });
-    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { definition: options.definition, reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
+    const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { read, definition: options.definition, reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
     await evidence.flush();
     assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();

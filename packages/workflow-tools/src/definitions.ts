@@ -1,6 +1,7 @@
 import { createDefineWrapperWithContext, RpcFunctionsCollectorBase } from 'devframe/rpc';
 import { z } from 'zod';
 import { name, pin, path, commit, repository, jsonObject, intent, descriptor, resolved, receipt, handle } from './contracts.ts';
+import { agentResultInput, agentResultDescription, ResultValidationError } from './agent-result.ts';
 
 export class CapabilityError extends Error {}
 export type Invocation = {
@@ -40,6 +41,9 @@ const draft = z.strictObject({ workspace: name, repo: name, branch: z.string().m
 
 /** The sole capability/schema definitions. Adapters project these, never copy them. */
 export const definitions = [
+  capability('agent_result_submit', agentResultDescription,
+    z.fromJSONSchema({ ...agentResultInput, required: [...agentResultInput.required] }) as z.ZodObject,
+    z.strictObject({ receipt: z.strictObject({ id: z.string(), invocation: z.string(), session: z.string(), occurrence: z.string(), contextDigest: z.string(), schemaDigest: z.string(), payloadDigest: z.string() }) }), 'action'),
   capability('workflow_list', 'Discover authorized deployment-owned workflows, exact definitions and full input/output schemas.',
     z.strictObject({ workspace: name }), z.strictObject({ workflows: z.array(descriptor) }), 'read'),
   capability('workflow_describe', 'Describe one authorized workflow and its exact pinned resource/effect contract.', selected, descriptor, 'read'),
@@ -86,7 +90,7 @@ export async function invoke(context: Invocation, tool: string, raw: unknown): P
   return jsonObject.parse(await handler(raw));
 }
 export function failure(error: unknown) {
-  return { content: [{ type: 'text' as const, text: error instanceof CapabilityError ? error.message
+  return { content: [{ type: 'text' as const, text: error instanceof CapabilityError || error instanceof ResultValidationError ? error.message
     : error instanceof Error && error.name === 'AbortError' ? 'Invocation cancelled; inspect retained effects before any retry'
       : 'Capability failed; inspect authorized host evidence before retrying' }], isError: true as const };
 }
