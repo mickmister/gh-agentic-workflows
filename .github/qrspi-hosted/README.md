@@ -362,3 +362,30 @@ passed in that broader selection.
 No live GitHub acceptance, cross-job S3 recovery, full CI or independent fresh-runner
 qualification was performed. Synthetic inference uses unverified compatibility
 model metadata defaults. No setup declarations or authority boundaries changed.
+
+
+### Cycle-4 bounded revision: missing readback is fail-closed
+
+Actual source revision base: `dcec0dadbaaa0671dbe2252af64a128c001ccc6b`,
+not the runtime/definition pin. All three cycle-3 evaluators identified the same
+unowned fixture blocker described above. Ownership has not expanded: the parent
+must authorize that fixture's owner to apply the readback/retention correction.
+This revision does not repair CI compatibility or weaken mandatory retention.
+
+The owned retention matrix now includes an explicit absent-readback capability
+case. It requires the concrete failure, zero pushes, no publication intent, no
+evaluator admission and no repeated freeze, while preserving the frozen identity.
+This protects the production requirement rather than accommodating an obsolete
+fixture. The exact exported repair contract and closure format remain as documented
+in the recovery-boundary section above; lane B integration is still outstanding.
+
+Cycle-4 checks used CI-native Node 22.23.4 and uv 0.13.7, both lock-pinned npm
+installs and frozen uv sync (Python 3.12.16, pinned Spec Kit/Pi). Hosted typechecking
+passed after correcting a test assertion's TypeScript overload. The required
+selection including all three native witnesses and the unowned retention fixture
+returned **57 passed, 1 failed**, exit 1, none skipped/cancelled. The sole failure
+remains `development-retention.test.ts:49`: missing durable readback, before its
+later loop cases. No live GitHub acceptance, cross-job private-S3 recovery, full CI
+or independent fresh-runner qualification was performed. Synthetic inference still
+uses unverified compatibility model metadata defaults. Setup declarations and
+production authority boundaries are unchanged.
