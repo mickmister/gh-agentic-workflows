@@ -1,3 +1,4 @@
+import { retainCandidate } from "./candidate-retention.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
 import { randomUUID } from "node:crypto";
 import { sourceChanges } from "./run-changes.ts";
@@ -74,6 +75,7 @@ export type DevelopmentProgress = {
   updatedAt?: string; roles?: { role: DevelopmentRole; status: "running" | "completed" | "result-recorded" | "result-pending" | "failed" }[];
   integration?: { round: number; maxRounds: number; originalCandidate: string; candidate: string; destination: string; sessionMode: "fresh"; priorSessionId?: string; sessionId?: string; conflicts: string[] };
   destination?: string; repairCycle?: number;
+  candidateRetention?: { reference: string; digest: string; candidate: string; executionId: string };
   evaluations: Evaluation[]; history: { cycle: number; candidate: string; evaluations: Evaluation[]; testsPassed: boolean; verification?: { commands: string[][]; outcomes: { commandId: string; exitCode: number | null; outcome: string }[]; reference: string } }[];
 };
 type Agent = { role: DevelopmentRole; task: Task; dir: string; socketDir: string; session: SessionIdentity;
@@ -132,7 +134,7 @@ export class Development {
       this.pendingIntegration = false;
       await this.save(`integration/${integration.round}/handoff.json`, structuredClone(integration));
     }
-    this.state.candidate = undefined; this.candidateTask = undefined;
+    this.state.candidate = undefined; this.state.candidateRetention = undefined; this.candidateTask = undefined;
     await this.progress("implement", "freeze-candidate");
     return { cycle: this.state.cycle };
   }
@@ -379,6 +381,13 @@ export class Development {
     await this.save(`cycles/${this.state.cycle}/changes.json`, sourceChanges(cwd, member.repository, this.request.baseCommit, candidate));
     const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
     this.state.candidate = candidate; // A failed freeze must not replay publication.
+    assert(this.readResult, "Candidate retention requires durable readback capability");
+    const retained = await retainCandidate(cwd, agent.dir, { repository: member.repository,
+      base: this.request.baseCommit, candidate, executionId: this.executionId, sourceVector: this.sources.members },
+      this.save, this.readResult, `cycles/${this.state.cycle}/candidate-bundle.json`, this.signal);
+    this.state.candidateRetention = { reference: retained.reference, digest: retained.digest, candidate, executionId: this.executionId };
+    await this.save(`cycles/${this.state.cycle}/candidate-retention.json`, this.state.candidateRetention);
+    await this.progress("candidate-retained", "publish-candidate-or-evaluate");
     const publish = this.request.publishCandidate === true;
     if (publish) {
       const intent = { binding: this.state.binding, executionId: this.executionId, candidate, base: this.request.baseCommit,
@@ -388,11 +397,6 @@ export class Development {
       await this.sources.call({ operation: "publish", task: agent.task.id, expectedCommit: candidate }, this.signal);
       await this.save(`cycles/${this.state.cycle}/candidate-publication.json`, { ...intent, verified: true });
       this.signal.throwIfAborted();
-    } else if (candidate !== this.request.baseCommit) {
-      const bundle = join(agent.dir, "candidate.bundle");
-      localGit(cwd, ["bundle", "create", bundle, agent.task.branch, `^${this.request.baseCommit}`]);
-      assert((await stat(bundle)).size <= 8_000_000, "Candidate bundle exceeds bound");
-      await this.save(`cycles/${this.state.cycle}/candidate-bundle.json`, { base: this.request.baseCommit, candidate, bundleBase64: (await readFile(bundle)).toString("base64") });
     }
     await this.save(`cycles/${this.state.cycle}/candidate.json`, { candidate, base: this.request.baseCommit, branch: publish ? agent.task.branch : null, summary: agent.result.summary });
     await this.save(`cycles/${this.state.cycle}/environment.json`, { candidate, selectedMember: agent.task.member,

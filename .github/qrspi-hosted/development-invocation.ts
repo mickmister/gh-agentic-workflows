@@ -24,9 +24,14 @@ export async function retainDevelopmentInvocationFailure(binding: DevelopmentBin
   const own = progress?.executionId === executionId && progress.binding && digest(progress.binding) === digest(binding);
   await Promise.allSettled([
     save("invocation-finalization-failure.json", { binding, executionId, status: "uncertain", candidate: own ? progress.candidate : undefined,
+      candidateRetention: own ? progress.candidateRetention : undefined,
       retainedDelivery: delivery ?? null, effectsReference: "delivery/", publicationMayHaveOccurred: true,
       supersedesProvisionalResult: "result.json", admissionNotCompletionProof: true }),
     ...(own ? [save("progress.json", { ...progress, status: "uncertain", currentStep: "invocation-finalization-failed",
       nextStep: "inspect-retained-effects-no-blind-replay", updatedAt: new Date().toISOString() })] : []),
   ]);
 }
+
+// Maintained host recovery boundary: prepare only; the caller separately admits
+// execution under this new identity. No scheduler or native RUNNING restoration.
+export { prepareRepair, type RepairInput, type RepairContext, type RepairAuthorization } from "./repair-invocation.ts";

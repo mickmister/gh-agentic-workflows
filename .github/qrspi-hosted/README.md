@@ -210,3 +210,106 @@ Real pinned-engine tests use synthetic inference and actual scoped tools/native
 capture. Some production protocol checks need `GITHUB_ULTIMATE_ROOT` pointing to
 the compatible dependency checkout; CI provisions its pinned revision. Local tests
 are not human-review, live-inference or whole-system FizzBee conformance evidence.
+
+## Candidate preservation and fresh repair (lane A)
+
+`Development.freeze()` now requires the host's private `read` capability. It
+retains and reads back `cycles/<cycle>/candidate-bundle.json` **before** the
+candidate-publication intent/push, including when `publishCandidate` is false.
+Retention failure blocks publication; a failed freeze cannot be replayed. The
+compact `candidate-retention.json` and progress `candidateRetention` contain the
+reference, object digest, candidate and execution identity. Invocation failure
+retains that recovery reference independently of inference/report authorship.
+
+The exported `CandidateClosure` format in `candidate-retention.ts` is:
+
+- `schemaVersion: 1`, `format: "git-bundle-v2"`;
+- `repository`, exact `base` and `candidate`, `executionId`, `sourceVector` (the
+  captured workspace `Member[]`, not the runtime definition SHA);
+- `sha256` of bundle bytes and canonical `bundleBase64`.
+
+The private object is immutable through the existing create-only save boundary;
+its readback and whole-object digest bind metadata and bytes. The bundle includes
+**full ancestry**, not a delta requiring an independently fetched base. Existing
+8 MB bundle / 32 MB private-object bounds remain. Large histories fail closed,
+not by substituting another candidate. `materializeCandidate(closure, emptyRepo,
+privateScratch)` verifies digest, bundle, exact commit and base ancestry before
+detached checkout. Never publish bundles through Documents or Actions artifacts.
+
+`GitHub` accepts a third constructor argument `(diagnostic, signal) => Promise`.
+Development wires this to private `git-diagnostics/<id>.json`. Records retain
+status/signal, byte counts and bounded (32,000-character) stdout/stderr tails;
+known host/minted tokens and authorization/header forms are redacted **before**
+truncation/persistence. Transport output retains the existing 8 MB per-stream
+ceiling, 180-second transport deadline and process-group cancellation. Evidence
+writes receive a separate 30-second cancellation signal. Public transport errors
+contain only a diagnostic identity/status, never raw stderr. No text classifier
+infers credentials, scope or methodology from Git prose.
+
+`observeCandidatePublication(github, directory, originalIntent, signal)` performs
+only `ls-remote` for the retained exact repository/branch/commit. It returns
+`verified`, `conflict` or `uncertain`. A positive exact match can settle the
+original effect journal through its existing authority. Missing/inaccessible
+observations **do not** authorize another push or a replacement implementation.
+
+### Recovery-boundary contract for the parent / lane B
+
+`development-invocation.ts` re-exports
+`prepareRepair(input: RepairInput, context: RepairContext): Promise<RepairAuthorization>`.
+It prepares, but **does not dispatch**, a fresh invocation. There is no YAML
+stage, scheduler, result unsealing or native RUNNING-state restoration.
+
+`RepairInput` binds original execution admission ID, failed occurrence, stable
+repair key, authenticated actor/workspace and exact private references named
+`candidate`, `source`, `context`, `environment`, `result`, `failure`.
+`RepairContext` supplies the existing `AdmissionAuthority` / `RecoveryAuthority`,
+authenticated actor/workspace, live owner/fence, cancellation signal and a trusted
+`inspect(input)` capability. Inspection must read/verify those exact objects and
+return their references, context/environment/source-vector/candidate digests,
+explicit allowed task capabilities, stopped-writer evidence, repair permission,
+and effect state (`known-unsent`, `reconciled`, `unknown`, `conflict`). Unknown or
+conflicting effects deny preparation. Source/effect interpretation remains with
+the authorized agent and trusted caller; the seam does not classify diagnostics.
+The caller must have stopped/joined the original writer and closed tool admission.
+
+The seam revalidates recovery ownership/cancellation after inspection and fences
+the observation with a conditional authority update. It then retains provenance
+inside a new conditional admission's resolved intent, not a second database.
+Sequential identical requests return the same invocation/result identity; changed
+intent conflicts. Concurrent original-owner updates can cause stale-version denial
+and require read-only reconciliation. Preparing authorization is not dispatch
+permission after cancellation: the maintained host must check current admission,
+owner and cancellation at the dispatch/tool boundary, enforcing the returned
+capabilities. The original sealed result/verdicts remain history. Changed source
+must produce a new candidate and fresh independent review/test.
+
+**Integration requirement:** lane B must bind authenticated host inspection,
+conditional admission storage, source-effect reconciliation and fresh execution to
+this seam. PrivateStore's check-before-PUT is not an atomic `ConditionalRecords`
+implementation and must not be passed as one. No production dispatch/recovery route
+is silently added here. The native witness exercises the seam with conditional
+in-memory authority, isolated real Git and actual pinned Spec Kit/Pi plus loopback
+synthetic inference: first publication fails after sealing; a new invocation reads
+the restored candidate and concrete failure, repairs and seals a different result,
+then obtains fresh reviewer-1/reviewer-2/tester observations. It is not live GitHub
+acceptance, cross-job private-S3 recovery or independent deployment qualification.
+
+### Lane A operator checks and known fixture mismatch
+
+Use the frozen toolchain commands above, plus
+`npm ci --prefix packages/workflow-tools --ignore-scripts --no-audit --no-fund`
+for the existing shared authority package's lock-pinned `zod` dependency. No source
+setup migration is required. Optional source search used task-local
+`nix shell github:NixOS/nixpkgs/b6018f87da91d19d0ab4cf979885689b469cdd41#ripgrep --command rg ...`.
+This does not install a project toolchain or qualify a fresh runner.
+
+Run the owned `candidate-retention`, `github-diagnostics`, `repair-invocation` and
+`repair-invocation-native` tests with the pinned executable, as well as the existing
+permissions/cancellation/result-completion/source-path-repair/development-delivery
+checks. `WORKFLOW_SPECIFY="$PWD/.github/qrspi-spec-kit/.venv/bin/specify"` selects it.
+The existing **unowned** `development-retention.test.ts` fixture asserts that a
+published candidate has *no* private bundle and supplies no readback capability;
+that contradicts the new retention requirement. Parent must update that fixture
+to supply `development.readResult` and expect retention on both publication modes.
+It is intentionally not weakened or edited outside this lane. The owned retention
+tests cover save/readback failures, rejected publication and lost acknowledgements.
