@@ -67,3 +67,25 @@ test("discovery and report evidence keep the verdict separate from finalization 
   const page: any = await tools.call({args: {area: "evidence", operation: "read", args: {name: "primary-outcome.json"}}});
   assert.equal(JSON.parse(page.text).state.status, "exhausted");
 });
+
+test("production finalization saves cannot race and erase one another's inventory fields", async () => {
+  const f = fixture();
+  await f.save("progress.json", f.state);
+  await retainDevelopmentOutcome(f.state, f.delivery, f.contract, f.read, f.save);
+  await f.save("index", {result: {status: "exhausted"}});
+  const store = {read: async (key: string) => {
+    // Capture before yielding, reproducing the independent index read snapshots
+    // used by concurrent finalization/progress saves in the previous boundary.
+    const value = structuredClone(f.objects.get(key));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return {value};
+  }, put: async (key: string, value: unknown) => f.save(key, value)};
+  await retainDevelopmentInvocationFailure(binding, "1-1", f.read, async (key, value) => {
+    await f.save(key, value);
+    await updateRunIndex(store as any, "index", key, value);
+  });
+  const index = f.objects.get("index");
+  assert.equal(index.result.status, "exhausted");
+  assert.equal(index.finalization.reporting, "incomplete");
+  assert.equal(index.progress.currentStep, "reporting-finalization-failed");
+});
