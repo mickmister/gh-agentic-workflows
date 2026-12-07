@@ -164,7 +164,7 @@ export class Development {
         inspection: 'Use area:"workspace", operation:"members" or operation:"list"/"read", args:{member,path,offset?} for pinned workspace source. Use area:"files" for your assigned worktree, including current edits. Only an implementer may edit the selected member; sibling inspection does not authorize cross-repository changes.' },
       ...(this.request.schemaVersion === 1 ? { testCommands: this.request.testCommands } : { verification: "Inspect project scripts, CI and acceptance criteria. Tester must declare and run nonempty required checks with area: verification, operation: run, args: {commands: [[executable, ...arguments], ...]}. Exploratory commands alone do not count. Reuse project-owned setup; discover/provision dependencies in this job using Nix or justified conventional setup." }),
       diff: role === "implementer" ? undefined : { summary: localGit(cwd, ["diff", "--stat", this.reviewBase ?? this.request.baseCommit, this.state.candidate!, "--"]),
-        inspection: 'Read the full pinned comparison with area:"evidence", operation:"diff", args:{offset:0}; follow nextOffset until null. The summary is not the full diff.' } };
+        inspection: 'Use execute/run for Git CLI and other review commands in your candidate worktree. Choose useful file, commit and diff views against the supplied base and candidate. files and evidence/diff are also available; a diff summary alone is insufficient.' } };
     const submissionPath = `cycles/${this.state.cycle}/submissions/${role}.json`;
     const readResult = this.readResult;
     assert(readResult, "Durable result readback capability required");
@@ -215,7 +215,7 @@ export class Development {
         }
         return { candidate: this.state.candidate, results };
       }
-      if (area === "help" || area === "assignment") return { role, assignment, capabilities: ["assignment", "workspace members/list/read", "files list/read", ...(role === "implementer" ? ["files write", "execute run"] : ["evidence diff/implementation", ...(role === "tester" ? ["execute run", ...(this.request.schemaVersion === 2 ? ["verification run"] : [])] : [])])] };
+      if (area === "help" || area === "assignment") return { role, assignment, capabilities: ["assignment", "workspace members/list/read", "files list/read", "execute run", ...(role === "implementer" ? ["files write"] : ["evidence diff/implementation", ...(role === "tester" && this.request.schemaVersion === 2 ? ["verification run"] : [])])] };
       if (area === "workspace") return workspaceSource(this.sources, task, operation, args);
       if (area === "evidence") {
         if (operation === "diff") {
@@ -234,7 +234,7 @@ export class Development {
           }), nextOffset: offset + 3 < implementer.commands.length ? offset + 3 : null };
       }
       if (area === "files") return files(cwd, { ...args, operation }, role === "implementer");
-      assert(area === "execute" && operation === "run" && (role === "implementer" || role === "tester"), "Role capability does not permit this operation");
+      assert(area === "execute" && operation === "run", "Role capability does not permit this operation");
       return runCommand(args.argv, "shell", args.seconds);
     };
     const tools = { call: (call: { name: string; args: any; callId: string }) => {
