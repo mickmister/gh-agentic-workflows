@@ -95,3 +95,92 @@ conditional semantics; it is not a live R2 qualification. Production dispatch an
 all effect writers have not cut over. Supported killed-running recovery, scheduled
 wakes, aggregate provider budgets, source attachment, custom graph/goal/interview
 witnesses and full mutable-agent hosted acceptance remain open.
+
+## Authorized lifecycle binding (Lane B)
+
+`src/runtime-services.ts` implements the lifecycle once behind the shared
+Devframe definitions. `.github/qrspi-hosted/devframe-host.ts` supplies
+`createDevframeHost`: an authenticated installation passes its Actions config,
+explicit R2 authority configuration, pinned deployment/runtime/source vector,
+workspace authorization and source-context validator. The returned `call`,
+`stdio`, `pi` and `mcp` entries use the same trusted `ContextFactory`. Neither tool
+arguments nor a caller-supplied actor field can select services or transport.
+The default transport uses the existing GitHub API/Actions provider and bounded
+pinned Git blob reader. No local `Runs` files are execution authority.
+
+Admission uses R2 create-only/ETag replacement, not PrivateStore cache writes or
+local locks. Records retain `known-unsent`, `attempted`, `acknowledged` dispatch
+phases and the admission timestamp used for provider correlation. Only the CAS
+winner changes unsent to attempted and sends a launch POST. An attempted record,
+including a crash before POST or a lost acknowledgement, reconciles read-only:
+there is deliberately no automatic redispatch. Unknown conditional-write results
+fail closed. Same actor/workspace/key with different resolved intent conflicts.
+The complete vector, runtime pin, definition pin and provider run/attempt are
+separate receipt fields. Status/evidence project compact provider observations;
+a successful job is never methodology acceptance. Accepted candidate and delivered
+source remain whatever exact compact observation the workflow actually authored,
+not conclusions synthesized by this adapter.
+
+Cancellation request intent is sticky. `cancellationDelivery` separately retains
+attempted/confirmed delivery. An interrupted delivery is inspected read-only;
+only a trusted `retry-safe` proof of no sent effect permits another attempt. The
+Actions adapter currently confirms when the correlated execution is terminal;
+it leaves active ambiguous delivery uncertain rather than repeatedly POSTing.
+This is not rollback. Wait deadlines abort observation only, including stalled
+observations, never provider execution. Status observations do not mutate the
+admission head, preventing late reads overwriting cancellation/dispatch authority.
+Legacy records without a retained admission time cannot dispatch through this
+binding and need an explicit migration.
+
+### Continuation and post-seal repair seam
+
+The trusted optional `ContinuationAdapter` is the exact integration seam:
+
+1. `validateResponse(record, locator, context)` verifies an immutable submitted
+   response and returns `{locator, revision, digest}`. This is not a human decision.
+2. `prepareRepair(record, response, context)` is A's authorization callback; it
+   returns `{invocation, resultIdentity, retainedState, provenance}` for a fresh
+   explicitly authorized invocation, retaining prior results/verdicts.
+3. `continueAuthorized(record, response, authorization, context)` consumes that
+   authorization without reopening sealed task effects, and returns the retained
+   lifecycle handle. It must enforce immutable response and authorization bindings;
+   no boolean approval or native RUNNING relabeling is supported.
+
+Without this adapter `workflow_continue` explicitly fails. Typed fixtures exercise
+callback ordering, but production A integration and end-to-end continuation
+qualification remain pending. This lane does not edit A's repair modules.
+
+### Installation migration and qualification limits
+
+Parent integration must wire the authenticated installation entry to
+`createDevframeHost` and validate its exact resulting candidate. Existing
+`workflow.ts`/operation callers are not silently redirected in this lane. The
+current Actions request protocol couples runtime and definition commits; the new
+binding rejects split releases explicitly. Supporting split releases requires an
+A/input-validation-owned change to the request/dispatch pin interface in
+`workflow-contract.ts`, `workflow-actions.ts`, `workflow-host.ts` and the process
+workflow YAML before removing that rejection. Source-vector validation must bind
+the supplied frozen vector to the installation's trusted workspace context using
+`validateSources`; a no-op callback is not a qualified production installation.
+The existing catalog must satisfy `loadDeployment`'s full metadata/resource
+closure contract; this lane does not change deployment YAML.
+
+Verification uses Node >=22.19 and the existing npm lockfiles:
+
+```sh
+npm ci --prefix packages/workflow-tools --ignore-scripts --no-audit --no-fund
+npm run check --prefix packages/workflow-tools
+npm test --prefix packages/workflow-tools
+npm run bundle --prefix packages/workflow-tools
+npm ci --prefix .github/qrspi-hosted --ignore-scripts --no-audit --no-fund
+uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
+npm run check --prefix .github/qrspi-hosted
+(cd .github/qrspi-hosted && node --experimental-strip-types --test workflow-services.test.ts workflow-actions.test.ts workflow-operation.test.ts workflow-cli.test.ts r2-records.test.ts)
+```
+
+The frozen uv setup is the existing project convention, not a new Python host
+implementation. Lifecycle production-adapter fixtures use mocked Actions and a
+loopback conditional S3 wire server, not live launches or fresh-runner/cloud R2
+qualification. Optional search tooling was exercised with
+`nix shell github:NixOS/nixpkgs/b6018f87da91d19d0ab4cf979885689b469cdd41#ripgrep --command rg ...`
+(the existing runner fixture pin); it is not a runtime dependency.

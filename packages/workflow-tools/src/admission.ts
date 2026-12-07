@@ -17,7 +17,7 @@ const recovery = z.strictObject({
 const stored = z.strictObject({
   version: z.literal(1), generation: z.string().uuid(), actor: z.string().min(1).max(200),
   digest: hash, phase: z.enum(['known-unsent', 'attempted', 'acknowledged']),
-  receipt, cancellationRequested: z.boolean(), recovery: recovery.optional(),
+  receipt, admittedAt: z.string().datetime().optional(), cancellationDelivery: z.enum(['attempted', 'confirmed']).optional(), cancellationRequested: z.boolean(), recovery: recovery.optional(),
 });
 export type Admission = z.infer<typeof stored>;
 export type Versioned = { value: Admission; version: string };
@@ -41,6 +41,7 @@ export function decodeRecord(text: string): Admission {
   const { workspace, key } = value.receipt.resolved.intent;
   if (value.receipt.workspace !== workspace || value.receipt.id !== digest([workspace, value.actor, key])
     || value.digest !== digest(value.receipt.resolved)) throw new Error('Stored admission identity mismatch');
+  if (value.cancellationDelivery && !value.cancellationRequested) throw new Error('Cancellation delivery without intent');
   if (value.recovery && (value.recovery.fence !== value.recovery.continuations + 1 || value.phase !== 'acknowledged'
     || value.recovery.state !== 'active' && !value.recovery.stoppedEvidence
     || value.recovery.state === 'checkpointed' && !value.recovery.checkpoint)) throw new Error('Invalid recovery lifecycle');
@@ -77,7 +78,7 @@ export class AdmissionAuthority {
     const { workspace, key } = value.resolved.intent;
     const id = digest([workspace, actor, key]), normalized = digest(value.resolved);
     const candidate: Admission = { version: 1, generation: randomUUID(), actor, digest: normalized,
-      phase: 'known-unsent', receipt: receipt.parse({ ...value, id }), cancellationRequested: false };
+      phase: 'known-unsent', admittedAt: new Date().toISOString(), receipt: receipt.parse({ ...value, id }), cancellationRequested: false };
     encodeRecord(candidate);
     const created = await this.records.replace(id, null, candidate);
     const current = created ?? await this.records.read(id);
@@ -86,10 +87,12 @@ export class AdmissionAuthority {
     if (current.value.actor !== actor || current.value.digest !== normalized) throw new Error('Intent key conflict');
     return { current, created: !!created };
   }
-  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery'>>) {
+  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'cancellationDelivery' | 'recovery'>>) {
     const value = { ...current.value, ...patch, generation: randomUUID() };
     // Cancellation is sticky. Recovery transitions are owned by RecoveryAuthority.
     if (current.value.cancellationRequested && !value.cancellationRequested) throw new Error('Cancellation cannot be cleared');
+    if (current.value.cancellationDelivery === 'confirmed' && value.cancellationDelivery !== 'confirmed') throw new Error('Cancellation confirmation cannot regress');
+    if (value.cancellationDelivery && !value.cancellationRequested) throw new Error('Cancellation delivery requires intent');
     const phases = ['known-unsent', 'attempted', 'acknowledged'];
     if (phases.indexOf(value.phase) < phases.indexOf(current.value.phase)) throw new Error('Dispatch phase cannot regress');
     recoveryTransition(current.value.recovery, value.recovery);
