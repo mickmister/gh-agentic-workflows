@@ -99,7 +99,7 @@ export class GitHub {
         clearTimeout(timer); clearTimeout(killTimer); signal?.removeEventListener("abort", abort);
         const id = randomUUID();
         const secrets = [token, ...[...this.tokens.values()].map(value => value.token),
-          ...Object.entries(this.env).filter(([key]) => /TOKEN|SECRET|PASSWORD|PRIVATE_KEY|ACCESS_KEY|AUTHORIZATION/i.test(key)).map(([, value]) => value ?? "")];
+          ...Object.entries(this.env).filter(([key]) => /TOKEN|SECRET|PASSWORD|PRIVATE_KEY|API_KEY|ACCESS_KEY|AUTHORIZATION/i.test(key)).map(([, value]) => value ?? "")];
         const redact = (text: string) => redactGitDiagnostic(text, secrets);
         try {
           // Evidence I/O has its own short bound. On cancellation we still try to

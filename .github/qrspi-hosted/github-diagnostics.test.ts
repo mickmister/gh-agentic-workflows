@@ -21,10 +21,11 @@ test("actual rejected Git push retains useful bounded private stderr, compact er
   localGit(repo, ["init", "-qb", "main"]); localGit(remote, ["init", "--bare", "-q"]);
   await writeFile(join(repo, "file"), "candidate"); localGit(repo, ["add", "."]);
   localGit(repo, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "candidate"]);
-  const token = "minted-fixture-secret", host = "host-fixture-secret";
-  await writeFile(join(remote, "hooks/pre-receive"), `#!/bin/sh\necho 'workflow path rejected ${token} ${host}' >&2\necho 'AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}' >&2\nexit 1\n`, { mode: 0o700 });
+  const token = "minted-fixture-secret", host = "host-fixture-secret", apiKey = "inference/key+private";
+  const variants = [apiKey, encodeURIComponent(apiKey), Buffer.from(apiKey).toString("base64"), Buffer.from(`x-access-token:${apiKey}`).toString("base64")];
+  await writeFile(join(remote, "hooks/pre-receive"), `#!/bin/sh\necho 'workflow path rejected ${token} ${host} ${variants.join(" ")}' >&2\necho 'AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}' >&2\nexit 1\n`, { mode: 0o700 });
   const diagnostics: GitDiagnostic[] = [];
-  const github = new GitHub({ ...process.env, HOST_TOKEN: host }, fetch, async value => { diagnostics.push(value); });
+  const github = new GitHub({ ...process.env, HOST_TOKEN: host, INFERENCE_API_KEY: apiKey }, fetch, async value => { diagnostics.push(value); });
   github.token = async () => token;
   await assert.rejects(github.git(repo, ["push", remote, "HEAD:refs/heads/main"], "owner/repo", true), error => {
     assert(error instanceof Error); assert.match(error.message, /private diagnostic/);
@@ -33,5 +34,6 @@ test("actual rejected Git push retains useful bounded private stderr, compact er
   assert.equal(diagnostics.length, 1); assert.equal(diagnostics[0].status, 1);
   assert.match(diagnostics[0].stderr, /workflow path rejected/);
   assert(!JSON.stringify(diagnostics).includes(token)); assert(!JSON.stringify(diagnostics).includes(host));
+  for (const value of variants) assert(!JSON.stringify(diagnostics).includes(value));
   assert(diagnostics[0].stderr.length <= 32000);
 });

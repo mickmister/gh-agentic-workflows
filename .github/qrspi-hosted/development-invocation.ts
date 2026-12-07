@@ -34,4 +34,4 @@ export async function retainDevelopmentInvocationFailure(binding: DevelopmentBin
 
 // Maintained host recovery boundary: prepare only; the caller separately admits
 // execution under this new identity. No scheduler or native RUNNING restoration.
-export { prepareRepair, type RepairInput, type RepairContext, type RepairAuthorization } from "./repair-invocation.ts";
+export { prepareRepair, consumeRepair, withRepairInvocation, type RepairInput, type RepairContext, type RepairAuthorization } from "./repair-invocation.ts";

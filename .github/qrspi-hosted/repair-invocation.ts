@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { assert } from "./core.ts";
 import { AdmissionAuthority, digest } from "../../packages/workflow-tools/src/admission.ts";
 import { RecoveryAuthority } from "../../packages/workflow-tools/src/recovery.ts";
@@ -49,19 +50,72 @@ export async function prepareRepair(input: RepairInput, context: RepairContext):
   assert(evidence.capabilities.length > 0 && evidence.capabilities.length <= 32 &&
     evidence.capabilities.every(value => /^[a-zA-Z0-9][\w.-]{0,159}$/.test(value)), "Explicit repair task capabilities required");
   context.signal.throwIfAborted();
-  // Fence against ownership/cancellation changes during private inspection.
+  // Pin the original generation across private inspection and admission.
+  // Consumption must conditionally claim this generation before any execution.
   const refreshed = await context.recovery.assertActive(input.originalExecution, context.owner, context.fence);
   assert(refreshed.version === current.version, "Stale repair authority; reload without replay");
-  await context.authority.update(refreshed, {});
-  const provenance = { ...input, evidence, priorResultsImmutable: true, changedCandidateNeedsFreshReviewAndTest: true };
+
+  const provenance = { ...input, originalGeneration: refreshed.value.generation, owner: context.owner, fence: context.fence, evidence, priorResultsImmutable: true, changedCandidateNeedsFreshReviewAndTest: true };
   const original = current.value.receipt;
   const admitted = await context.authority.admit(context.actor, { ...original, id: "pending", state: "queued",
     provider: undefined, checkpoint: undefined, result: undefined,
     resolved: { ...original.resolved, intent: { ...original.resolved.intent, key: input.repairKey,
       input: { repair: provenance } } } });
   context.signal.throwIfAborted();
+  const after = await context.recovery.assertActive(input.originalExecution, context.owner, context.fence);
+  assert(after.version === refreshed.version, "Stale repair authority during admission; no dispatch permitted");
   const invocationId = admitted.current.value.receipt.id;
   assert(invocationId !== input.originalExecution && !admitted.current.value.cancellationRequested, "Repair identity canceled or not fresh");
   return { invocationId, resultIdentity: `${invocationId}/primary`, originalExecution: input.originalExecution,
     failedOccurrence: input.failedOccurrence, retained: input.retained, capabilities: evidence.capabilities };
+}
+
+/** Consume once at the maintained host boundary. The original-generation CAS is
+ * the repair claim. Authorization alone is never permission to execute. The
+ * returned guard must run before EVERY task tool (including result sealing).
+ * The host still owns stopping/joining in-flight work on cancellation. */
+export async function consumeRepair(authorization: RepairAuthorization, context: RepairContext) {
+  authorization = structuredClone(authorization);
+  assert(context.recovery.authority === context.authority, "Repair authorities must share the same conditional store");
+  context.signal.throwIfAborted();
+  const admitted = await context.authority.records.read(authorization.invocationId);
+  assert(admitted && admitted.value.phase === "known-unsent" && !admitted.value.cancellationRequested,
+    "Repair already consumed or canceled");
+  const provenance = admitted.value.receipt.resolved.intent.input.repair as any;
+  assert(provenance && admitted.value.actor === context.actor && admitted.value.receipt.workspace === context.workspace &&
+    digest(authorization) === digest({ invocationId: admitted.value.receipt.id,
+      resultIdentity: `${admitted.value.receipt.id}/primary`, originalExecution: provenance.originalExecution,
+      failedOccurrence: provenance.failedOccurrence, retained: provenance.retained, capabilities: provenance.evidence.capabilities }) &&
+    provenance.owner === context.owner && provenance.fence === context.fence, "Repair authorization binding mismatch");
+  const evidence = await context.inspect(provenance as RepairInput);
+  assert(digest(evidence) === digest(provenance.evidence), "Repair evidence changed before consumption");
+  const current = await context.recovery.assertActive(authorization.originalExecution, context.owner, context.fence);
+  assert(current.value.generation === provenance.originalGeneration, "Stale repair original generation");
+  // Single-original CAS: concurrent preparations cannot both consume authority.
+  const claimed = await context.authority.update(current, {});
+  const started = await context.authority.update(admitted, { phase: "attempted" });
+  const guard = async (capability: string) => {
+    context.signal.throwIfAborted();
+    assert(authorization.capabilities.includes(capability), `Repair capability denied: ${capability}`);
+    const original = await context.recovery.assertActive(authorization.originalExecution, context.owner, context.fence);
+    const repair = await context.authority.records.read(authorization.invocationId);
+    assert(original.version === claimed.version && repair?.version === started.version && !repair.value.cancellationRequested,
+      "Stale or canceled repair claim");
+  };
+  // Recheck after both writes: cancellation/ownership changes never return usable authority.
+  await guard(authorization.capabilities[0]);
+  return { authorization, guard };
+}
+
+const repairScope = new AsyncLocalStorage<{ invocationId: string; guard: (capability: string) => Promise<void> }>();
+/** Existing runtime only; not a scheduler. Scope propagates to native tool bridge. */
+export async function withRepairInvocation<T>(authorization: RepairAuthorization, context: RepairContext, run: () => Promise<T>) {
+  const consumed = await consumeRepair(authorization, context);
+  return repairScope.run({ invocationId: authorization.invocationId, guard: consumed.guard }, run);
+}
+export async function guardRepairTool(executionId: string, capability: string) {
+  const scope = repairScope.getStore();
+  if (!scope) return;
+  assert(scope.invocationId === executionId, "Repair invocation identity mismatch");
+  await scope.guard(capability);
 }

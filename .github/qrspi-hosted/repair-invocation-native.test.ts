@@ -5,9 +5,9 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
-import { AdmissionAuthority, type ConditionalRecords, type Versioned } from "../../packages/workflow-tools/src/admission.ts";
+import { AdmissionAuthority, digest, type ConditionalRecords, type Versioned } from "../../packages/workflow-tools/src/admission.ts";
 import { RecoveryAuthority } from "../../packages/workflow-tools/src/recovery.ts";
-import { prepareRepair } from "./development-invocation.ts";
+import { prepareRepair, withRepairInvocation } from "./development-invocation.ts";
 import { materializeCandidate } from "./candidate-retention.ts";
 import { runDevelopment } from "./development-run.ts";
 import { Sources } from "./source.ts";
@@ -39,8 +39,10 @@ test("pinned Spec Kit/Pi gives fresh authorized repair exact retained work and f
     policies: { standaloneResult: "receipt", onboardingStorage: "configured-store", workflowPublication: "explicit" },
   } })).current;
   original = await authority.update(original, { phase: "acknowledged" });
+  const contextObject = { execution: original.value.receipt.id, workspace: "fixture", task: "Implement preserved answer" };
+  const environmentObject = { execution: original.value.receipt.id, node: process.version, specKitCommit: "980b3d027f4bd7958c35f97f618d854b41320e3f" };
   const owner = randomUUID();
-  original = await recovery.begin(original, { owner, occurrence: "freeze/publication", contextDigest: "b".repeat(64), environmentDigest: "c".repeat(64), deadline: 10000 });
+  original = await recovery.begin(original, { owner, occurrence: "freeze/publication", contextDigest: digest(contextObject), environmentDigest: digest(environmentObject), deadline: 10000 });
   const originalId = original.value.receipt.id;
   const saved = new Map<string, any>(), repaired = new Map<string, any>(), rounds = new Map<string, number>();
   let phase = "original", failure: unknown, pushes = 0;
@@ -88,19 +90,45 @@ test("pinned Spec Kit/Pi gives fresh authorized repair exact retained work and f
   const input = { originalExecution: originalId, failedOccurrence: "freeze/publication", repairKey: "repair", actor: "github:1", workspace: "fixture", retained: {
     candidate: "cycles/1/candidate-bundle.json", source: "source-vector.json", context: "identity.json", environment: "environment.json", result: "cycles/1/submissions/implementer.json", failure: "git-diagnostics/rejected.json",
   } };
-  const authorization = await prepareRepair(input, { authority, recovery, actor: "github:1", workspace: "fixture", owner, fence: 1, signal: new AbortController().signal,
-    inspect: async () => ({ retained: input.retained, contextDigest: "b".repeat(64), environmentDigest: "c".repeat(64), sourceVectorDigest: "d".repeat(64), candidateDigest: closure.sha256,
-      // Fixture knows the source effect was rejected. Lost/unknown effects would deny.
-      effectState: "reconciled", stopped: true, repairAllowed: true, capabilities: ["files.write", "execute.run", "result.submit"] }) });
+  saved.set(input.retained.context, contextObject);
+  saved.set(input.retained.environment, environmentObject);
+  saved.set(input.retained.source, { execution: originalId, members });
+  saved.set(input.retained.failure, { execution: originalId, occurrence: input.failedOccurrence,
+    status: 1, stderr: "synthetic rejection: workflow file requires agent inspection", effectState: "reconciled" });
+  const expected = Object.fromEntries(Object.values(input.retained).map(key => [key, digest(saved.get(key))]));
+  const repairContext = { authority, recovery, actor: "github:1", workspace: "fixture", owner, fence: 1, signal: new AbortController().signal,
+    inspect: async (request: typeof input) => {
+      for (const key of Object.values(request.retained)) {
+        assert(saved.has(key), `Missing retained object: ${key}`);
+        assert.equal(digest(saved.get(key)), expected[key], `Tampered retained object: ${key}`);
+      }
+      const identity = saved.get(request.retained.context), env = saved.get(request.retained.environment),
+        source = saved.get(request.retained.source), diagnostic = saved.get(request.retained.failure), candidate = saved.get(request.retained.candidate);
+      for (const object of [identity, env, source, diagnostic]) assert.equal(object.execution, request.originalExecution);
+      assert.equal(candidate.executionId, request.originalExecution);
+      assert.deepEqual(candidate.sourceVector, source.members);
+      assert.equal(diagnostic.occurrence, request.failedOccurrence);
+      assert.deepEqual(saved.get(request.retained.result), oldSeal);
+      return { retained: request.retained, contextDigest: digest(identity), environmentDigest: digest(env), sourceVectorDigest: digest(source),
+        candidateDigest: digest(candidate), effectState: diagnostic.effectState as "reconciled", stopped: true, repairAllowed: true,
+        capabilities: ["files.read", "files.write", "execute.run", "result.submit"] };
+    } };
+  const diagnostic = saved.get(input.retained.failure);
+  saved.delete(input.retained.failure);
+  await assert.rejects(prepareRepair(input, repairContext), /Missing retained object/);
+  saved.set(input.retained.failure, { ...diagnostic, stderr: "tampered" });
+  await assert.rejects(prepareRepair(input, repairContext), /Tampered retained object/);
+  saved.set(input.retained.failure, diagnostic);
+  const authorization = await prepareRepair(input, repairContext);
   const restoreRoot = join(root, "restore"), app = join(restoreRoot, "app"); await mkdir(app, { recursive: true }); localGit(app, ["init", "-q"]);
   await materializeCandidate(closure, app, root); assert.equal(localGit(app, ["rev-parse", "HEAD"]), closure.candidate);
   phase = "repair";
   const repairHome = join(root, "second"), repairSources = new Sources(restoreRoot, repairHome, [{ ...members[0], commit: closure.candidate }], {} as any, true, "repair");
   const repairBinding = { ...binding, process: "repair" }, repairEvidence = new ExecutionEvidence(repairBinding, authorization.invocationId, async () => {}); t.after(() => repairEvidence.close());
-  const state = await runDevelopment(repairHome, { schemaVersion: 1, process: "repair", bead: "fixture", member: "app", baseCommit: closure.candidate,
-    task: `Authorized repair. Failure: synthetic rejection: workflow file requires agent inspection. Provenance: ${JSON.stringify(authorization)}`,
+  const state = await withRepairInvocation(authorization, repairContext, () => runDevelopment(repairHome, { schemaVersion: 1, process: "repair", bead: "fixture", member: "app", baseCommit: closure.candidate,
+    task: `Authorized repair. Failure: ${saved.get(authorization.retained.failure).stderr}. Context: ${JSON.stringify(saved.get(authorization.retained.context))}. Environment: ${JSON.stringify(saved.get(authorization.retained.environment))}. Provenance: ${JSON.stringify(authorization)}`,
     acceptanceCriteria: ["new candidate needs fresh independent review/test"], testCommands: [[process.execPath, "-e", "if(require('node:fs').readFileSync('answer','utf8')!=='authorized repaired implementation')process.exit(1)"]], publishCandidate: false },
-    repairSources, repairBinding, authorization.invocationId, repairEvidence, async (key, value) => { repaired.set(key, structuredClone(value)); }, undefined, { read: async key => repaired.get(key), timeoutMs: 120000 });
+    repairSources, repairBinding, authorization.invocationId, repairEvidence, async (key, value) => { repaired.set(key, structuredClone(value)); }, undefined, { read: async key => repaired.get(key), timeoutMs: 120000 }));
   if (failure) throw failure;
   assert.equal(state.status, "accepted"); assert.equal(state.evaluations.length, 3); assert.notEqual(state.candidate, closure.candidate);
   assert.deepEqual(saved.get("cycles/1/submissions/implementer.json"), oldSeal);

@@ -255,7 +255,8 @@ observations **do not** authorize another push or a replacement implementation.
 ### Recovery-boundary contract for the parent / lane B
 
 `development-invocation.ts` re-exports
-`prepareRepair(input: RepairInput, context: RepairContext): Promise<RepairAuthorization>`.
+`prepareRepair(input: RepairInput, context: RepairContext): Promise<RepairAuthorization>`,
+`consumeRepair(authorization, context)` and `withRepairInvocation(authorization, context, run)`.
 It prepares, but **does not dispatch**, a fresh invocation. There is no YAML
 stage, scheduler, result unsealing or native RUNNING-state restoration.
 
@@ -272,16 +273,24 @@ conflicting effects deny preparation. Source/effect interpretation remains with
 the authorized agent and trusted caller; the seam does not classify diagnostics.
 The caller must have stopped/joined the original writer and closed tool admission.
 
-The seam revalidates recovery ownership/cancellation after inspection and fences
-the observation with a conditional authority update. It then retains provenance
-inside a new conditional admission's resolved intent, not a second database.
-Sequential identical requests return the same invocation/result identity; changed
-intent conflicts. Concurrent original-owner updates can cause stale-version denial
-and require read-only reconciliation. Preparing authorization is not dispatch
-permission after cancellation: the maintained host must check current admission,
-owner and cancellation at the dispatch/tool boundary, enforcing the returned
-capabilities. The original sealed result/verdicts remain history. Changed source
-must produce a new candidate and fresh independent review/test.
+The seam pins the original generation across inspection and admission and
+revalidates ownership/cancellation after admission. The retained provenance includes
+that generation, owner and fence. Identical unconsumed requests converge; changed
+intent conflicts. An admission is **not executable authorization by itself**.
+`consumeRepair(authorization, context)` verifies the exact retained authorization,
+re-inspects evidence, then conditionally claims the original generation and marks
+the fresh admission attempted. Only one claim succeeds. A cancellation/owner change
+between writes denies usable authority; a failed or uncertain claim is not retried
+as execution. `withRepairInvocation(authorization, context, run)` consumes and
+scopes that guard around the existing runtime. `Development` checks the guard at
+each implementer tool, including result submission, against exact `area.operation`
+capabilities (for example `files.read`, `files.write`, `execute.run`, `result.submit`).
+The guard rechecks both original and repair records. Tool admission already passed
+before cancellation still requires the caller's existing stop/join cancellation
+boundary; these conditional records do not terminate subprocesses. The host must
+use this consumption boundary, not launch from the preparation object alone.
+The original sealed result/verdicts remain history. Changed source must produce a
+new candidate and fresh independent review/test.
 
 **Integration requirement:** lane B must bind authenticated host inspection,
 conditional admission storage, source-effect reconciliation and fresh execution to
@@ -289,8 +298,11 @@ this seam. PrivateStore's check-before-PUT is not an atomic `ConditionalRecords`
 implementation and must not be passed as one. No production dispatch/recovery route
 is silently added here. The native witness exercises the seam with conditional
 in-memory authority, isolated real Git and actual pinned Spec Kit/Pi plus loopback
-synthetic inference: first publication fails after sealing; a new invocation reads
-the restored candidate and concrete failure, repairs and seals a different result,
+synthetic inference: exact retained context/environment/source/failure/result objects
+are digest- and execution-checked (missing/tampered references deny preparation);
+first publication fails after sealing; a new invocation reads
+the restored candidate and concrete retained failure through a consumed,
+capability-guarded invocation, repairs and seals a different result,
 then obtains fresh reviewer-1/reviewer-2/tester observations. It is not live GitHub
 acceptance, cross-job private-S3 recovery or independent deployment qualification.
 
@@ -313,3 +325,9 @@ that contradicts the new retention requirement. Parent must update that fixture
 to supply `development.readResult` and expect retention on both publication modes.
 It is intentionally not weakened or edited outside this lane. The owned retention
 tests cover save/readback failures, rejected publication and lost acknowledgements.
+
+Cycle-2 revision base: `d5aed2b065ecc17df64d3b9cf5254288372dd258`, not the
+runtime/definition pin `412975dd1871a00e7bb9e4010847ec8b34200f2d`.
+Known-host credential redaction includes `API_KEY` names (including
+`INFERENCE_API_KEY`); the real-Git rejection fixture checks unlabeled raw,
+URL-encoded, base64 and minted-header variants before private persistence.

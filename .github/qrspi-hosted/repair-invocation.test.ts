@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { AdmissionAuthority, digest, type Versioned, type ConditionalRecords } from "../../packages/workflow-tools/src/admission.ts";
 import { RecoveryAuthority } from "../../packages/workflow-tools/src/recovery.ts";
-import { prepareRepair, type RepairContext, type RepairInput } from "./repair-invocation.ts";
+import { prepareRepair, consumeRepair, withRepairInvocation, guardRepairTool, type RepairContext, type RepairInput } from "./repair-invocation.ts";
 
 export async function repairFixture() {
   const rows = new Map<string, Versioned>(); let version = 0;
@@ -66,4 +66,67 @@ test("inspection-time cancellation and stale updates cannot admit repair", async
     return structuredClone(f.evidence);
   };
   await assert.rejects(prepareRepair(f.input, f.context)); assert.equal(f.rows.size, 1);
+});
+
+for (const change of ["cancel", "owner"]) test(`admission-time ${change} cannot produce usable repair`, async () => {
+  const f = await repairFixture();
+  const admit = f.context.authority.admit.bind(f.context.authority);
+  f.context.authority.admit = async (...args) => {
+    const result = await admit(...args);
+    const current = f.rows.get(f.input.originalExecution)!;
+    // Trusted store fixture injects an ownership transition between operations.
+    if (change === "cancel") await f.context.authority.update(current, { cancellationRequested: true });
+    else f.rows.set(f.input.originalExecution, { ...current, version: "changed", value: { ...current.value,
+      recovery: { ...current.value.recovery!, owner: randomUUID() } } });
+    return result;
+  };
+  await assert.rejects(prepareRepair(f.input, f.context));
+});
+
+test("consumption claims original generation once and enforces capability/cancellation on tools", async () => {
+  const f = await repairFixture(), authorization = await prepareRepair(f.input, f.context);
+  const consumed = await consumeRepair(authorization, f.context);
+  await assert.rejects(consumed.guard("files.read"), /capability denied/);
+  await consumed.guard("files.write");
+  await assert.rejects(consumeRepair(authorization, f.context));
+  await f.context.authority.update(f.rows.get(f.input.originalExecution)!, { cancellationRequested: true });
+  await assert.rejects(consumed.guard("result.submit"));
+});
+
+test("cancellation after preparation denies consumption", async () => {
+  const f = await repairFixture(), authorization = await prepareRepair(f.input, f.context);
+  await f.context.authority.update(f.rows.get(f.input.originalExecution)!, { cancellationRequested: true });
+  await assert.rejects(consumeRepair(authorization, f.context));
+});
+
+for (const change of ["cancel", "owner"]) test(`claim-time ${change} denies usable repair`, async () => {
+  const f = await repairFixture(), authorization = await prepareRepair(f.input, f.context);
+  const update = f.context.authority.update.bind(f.context.authority);
+  f.context.authority.update = async (...args) => {
+    const next = await update(...args);
+    if (next.value.receipt.id === authorization.invocationId) {
+      const original = f.rows.get(f.input.originalExecution)!;
+      if (change === "cancel") await update(original, { cancellationRequested: true });
+      else f.rows.set(f.input.originalExecution, { ...original, version: "changed", value: { ...original.value,
+        recovery: { ...original.value.recovery!, owner: randomUUID() } } });
+    }
+    return next;
+  };
+  await assert.rejects(consumeRepair(authorization, f.context));
+});
+
+test("changed evidence and expanded capabilities cannot consume retained authorization", async () => {
+  const f = await repairFixture(), authorization = await prepareRepair(f.input, f.context);
+  await assert.rejects(consumeRepair({ ...authorization, capabilities: [...authorization.capabilities, "files.read"] }, f.context), /binding mismatch/);
+  f.evidence.effectState = "unknown";
+  await assert.rejects(consumeRepair(authorization, f.context), /evidence changed/);
+});
+
+test("scoped runtime tool boundary denies undeclared repair effects", async () => {
+  const f = await repairFixture(), authorization = await prepareRepair(f.input, f.context);
+  await withRepairInvocation(authorization, f.context, async () => {
+    await guardRepairTool(authorization.invocationId, "files.write");
+    await assert.rejects(guardRepairTool(authorization.invocationId, "files.read"), /capability denied/);
+    await assert.rejects(guardRepairTool(f.input.originalExecution, "files.write"), /identity mismatch/);
+  });
 });

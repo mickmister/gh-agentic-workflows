@@ -1,3 +1,4 @@
+import { guardRepairTool } from "./repair-invocation.ts";
 import { retainCandidate } from "./candidate-retention.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
 import { randomUUID } from "node:crypto";
@@ -195,6 +196,8 @@ export class Development {
     let toolQueue: Promise<unknown> = Promise.resolve();
     const dispatch = async (call: { name: string; args: any; callId: string }) => {
       assert(++calls <= 1000, "Development tool budget exceeded"); this.signal.throwIfAborted();
+      if (role === "implementer") await guardRepairTool(this.executionId, call.name === "agent_result_submit" ? "result.submit" :
+        `${call.args.area}.${call.args.operation ?? "read"}`);
       if (call.name === "agent_result_submit") {
         const agent = this.agents.get(role)!;
         if (agent.phase === "completion" && !submission.effectsDenied) assert(++agent.completionSubmissions <= 2, "Result completion permits one submission and one correction");
