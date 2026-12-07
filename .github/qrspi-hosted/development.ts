@@ -276,6 +276,15 @@ export class Development {
   private validateResult(role: DevelopmentRole, sessionId: string, result: any) {
     if (role !== "implementer") return evaluation(result, role, sessionId, this.state.candidate!);
     assert(typeof result.summary === "string" && Array.isArray(result.paths) && result.paths.length <= 100 && result.paths.every((p: unknown) => typeof p === "string"), "Implementation requires explicit changed paths");
+    // Reject repairable path errors while the responsible agent still has task
+    // authority. AgentResult validates before sealing or attempting persistence.
+    const agent = this.agents.get(role)!;
+    for (const path of result.paths) {
+      try { readable(this.sources.directory(agent.task), path); }
+      catch (error) {
+        throw new Error(`Implementation path ${JSON.stringify(path).slice(0, 420)} cannot be frozen: ${error instanceof Error ? error.message : "Invalid path"}. Correct the worktree or declared paths before resubmitting.`);
+      }
+    }
     return { ...result, environment: environmentReport(result.environment, result.paths) };
   }
   /** Called only after the launcher has observed normal native exit. Capture stays

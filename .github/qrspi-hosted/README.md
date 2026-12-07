@@ -113,6 +113,16 @@ for these roles. Historical parsers and other unmigrated callers remain separate
 Implementer submissions identify the pre-freeze context; the later frozen candidate
 is recorded separately, not represented as already known at submission.
 
+Implementation paths are checked before the result is sealed. An invalid path
+returns its name and validation reason through the result tool, so the active
+implementer can repair its worktree or declared paths and resubmit the same key.
+Rejected validation creates no receipt and performs no Git staging or commit.
+This repair uses the existing task-tool allowance and execution deadline; it is
+not a new scheduler, post-seal task turn or permission to replay source effects.
+Freeze retains its final path check. The exact leaf name `.env.example` is allowed
+through source read/write/list and freeze; `.env`, other `.env.*`, `node_modules`,
+Git metadata, traversal and out-of-workspace symlinks remain excluded.
+
 After normal native exit without a receipt, the host reserves one result-only
 follow-up on the explicit original session file. Task tools are denied by the host,
 including commands, source edits, dispatch and publication. Provider-facing tool

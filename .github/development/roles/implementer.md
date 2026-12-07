@@ -16,6 +16,12 @@ same key. The durable receipt is the completion boundary; prose is not submissio
 ```
 Include every intended changed file. Leave no unrelated generated or temporary
 untracked files; use the private HOME for disposable files.
+The exact filename `.env.example` is allowed for source examples. Real `.env` and
+other `.env.*` files and `node_modules` paths remain excluded. Submission validates
+declared paths before issuing a receipt. If it rejects a path, inspect the named
+path and reason, repair your worktree or path list, and submit again with the same
+key. Task tools remain available until a receipt is issued, within the existing
+tool and execution budgets. Do not omit required source merely to bypass a check.
 
 Nix is installed before this agent starts. Inspect Git-owned Nix files, locks and
 existing project setup. Reuse pinned inputs. When a task exposes a missing tool,
