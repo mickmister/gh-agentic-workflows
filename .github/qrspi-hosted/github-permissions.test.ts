@@ -18,8 +18,11 @@ test("PR authority is repository-scoped and cached separately from contents-writ
   assert.equal(await github.token("owner/repo", "pull-request"), "private-token-2");
   assert.equal(await github.token("owner/repo", "pull-request"), "private-token-2");
   assert.equal(await github.token("owner/repo", "write"), "private-token-1");
+  assert.equal(await github.token("owner/repo", "storage"), "private-token-3");
+  assert.equal(await github.token("owner/repo", "storage"), "private-token-3");
   assert.deepEqual(issued, [
     { repositories: ["repo"], permissions: { contents: "write", workflows: "write" } },
     { repositories: ["repo"], permissions: { contents: "read", pull_requests: "write" } },
+    { repositories: ["repo"], permissions: { contents: "write" } },
   ]);
 });

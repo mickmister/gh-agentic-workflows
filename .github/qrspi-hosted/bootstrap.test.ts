@@ -6,8 +6,51 @@ import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { generateKeyPairSync } from "node:crypto";
 
 const exec = promisify(execFile);
+test("Git credential helper obtains storage-only App credentials at use after bootstrap expiry and never falls back on refresh failure", () => {
+  const temp = mkdtempSync(join(tmpdir(), "qrspi-refresh-"));
+  try {
+    const preload = join(temp, "fetch.mjs"), issued = join(temp, "issued.jsonl");
+    // Replace only the API transport in disposable helper subprocesses. GitHub
+    // signing, repository lookup, token request and credential protocol are real.
+    writeFileSync(preload, `import assert from 'node:assert/strict'; import {appendFileSync} from 'node:fs';
+Date.now = () => Number(process.env.FIXTURE_NOW);
+globalThis.fetch = async (url, init) => {
+  assert.equal(new URL(url).origin, 'https://api.github.com');
+  assert.match(init.headers.authorization, /^Bearer [^.]+\\.[^.]+\\.[^.]+$/);
+  if (new URL(url).pathname === '/repos/test/storage/installation') return Response.json({id: 42});
+  assert.equal(new URL(url).pathname, '/app/installations/42/access_tokens');
+  assert.equal(init.method, 'POST');
+  const body = JSON.parse(init.body);
+  assert.deepEqual(body, {repositories:['storage'], permissions:{contents:'write'}});
+  appendFileSync(process.env.FIXTURE_ISSUED, JSON.stringify({at:Date.now(),body})+'\\n');
+  if (process.env.FIXTURE_AUTH_FAILURE === 'true') return new Response('', {status:401});
+  return Response.json({token:'current-storage-'+Date.now(),expires_at:new Date(Date.now()+3600000).toISOString()});
+};\n`);
+    const {privateKey} = generateKeyPairSync("rsa", {modulusLength:2048});
+    const env = {...process.env, NUGS_STORAGE_URL:"https://github.com/test/storage.git", NUGS_STORAGE_TOKEN:"expired-bootstrap-token",
+      AGENT_APP_ID:"123", AGENT_APP_PRIVATE_KEY:privateKey.export({type:"pkcs8",format:"pem"}).toString(),
+      FIXTURE_ISSUED:issued, FIXTURE_NOW:"1800000000000"};
+    const get = (query: string, overrides: NodeJS.ProcessEnv = {}) => execFileSync(process.execPath,
+      ["--import",preload,"--experimental-strip-types",resolve("bootstrap.ts"),"credential","get"],
+      {env:{...env,...overrides},input:query,encoding:"utf8",timeout:10000,stdio:"pipe"});
+    const query = "protocol=https\nhost=github.com\npath=test/storage.git\n\n";
+    assert.equal(get(query), "username=x-access-token\npassword=current-storage-1800000000000\n\n");
+    assert.equal(get(query,{FIXTURE_NOW:"1800007200000"}), "username=x-access-token\npassword=current-storage-1800007200000\n\n");
+    assert.equal(readFileSync(issued,"utf8").trim().split("\n").length,2);
+    for (const other of [query.replace("github.com","other.invalid"),query.replace("storage.git","other.git"),query.replace("https","http")]) assert.equal(get(other),"");
+    assert.equal(readFileSync(issued,"utf8").trim().split("\n").length,2,"Mismatched target must not acquire or disclose credentials");
+    assert.throws(() => get(query,{FIXTURE_AUTH_FAILURE:"true"}), (error:any) => {
+      assert.equal(error.stdout.toString(),"");
+      assert(!error.stderr.toString().includes("expired-bootstrap-token"));
+      return true;
+    });
+    assert.throws(() => get(query,{AGENT_APP_PRIVATE_KEY:""}), (error:any) => error.stdout.toString()==="");
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+});
+
 test("production storage-target still rejects fixture HTTP, other hosts and embedded credentials", () => {
   const temp = mkdtempSync(join(tmpdir(), "qrspi-target-"));
   try {
@@ -93,6 +136,8 @@ test("published nugs discovers bootstrap HOME/.gitconfig through filtered Git en
       GITHUB_PATH: join(temp, "path"),
       NUGS_STORAGE_URL: remote,
       NUGS_STORAGE_TOKEN: token,
+      AGENT_APP_ID: "",
+      AGENT_APP_PRIVATE_KEY: "",
     };
     const source = join(temp, "source");
     execFileSync("git", ["init", "--quiet", source]);

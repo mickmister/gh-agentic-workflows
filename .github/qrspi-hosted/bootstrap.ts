@@ -8,6 +8,7 @@ import { resolve, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assert } from "./core.ts";
+import { GitHub } from "./github.ts";
 const operation = process.argv[2];
 if (operation === "storage-target") {
   const url = new URL(process.env.NUGS_STORAGE_URL!);
@@ -44,9 +45,21 @@ if (operation === "storage-target") {
     query.host === url.host &&
     query.path === url.pathname.slice(1)
   ) {
-    assert(process.env.NUGS_STORAGE_TOKEN, "Missing storage App token");
+    let token: string;
+    if (process.env.AGENT_APP_ID || process.env.AGENT_APP_PRIVATE_KEY) {
+      // Git invokes this helper at use, including from synchronous nugs callers.
+      // Do not reuse the token captured before a long-running agent workflow, or
+      // fall back to it when App authentication fails. Nothing is persisted.
+      assert(url.protocol === "https:" && url.hostname === "github.com" && !url.port && !url.username && !url.password && !url.search && !url.hash,
+        "Expected credential-free GitHub storage URL");
+      const repository = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
+      token = await new GitHub().token(repository, "storage", AbortSignal.timeout(60000));
+    } else {
+      assert(process.env.NUGS_STORAGE_TOKEN, "Missing storage App token");
+      token = process.env.NUGS_STORAGE_TOKEN;
+    }
     process.stdout.write(
-      `username=x-access-token\npassword=${process.env.NUGS_STORAGE_TOKEN}\n\n`,
+      `username=x-access-token\npassword=${token}\n\n`,
     );
   }
 } else if (operation === "init") {
