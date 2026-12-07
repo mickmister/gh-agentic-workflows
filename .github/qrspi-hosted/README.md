@@ -331,3 +331,34 @@ runtime/definition pin `412975dd1871a00e7bb9e4010847ec8b34200f2d`.
 Known-host credential redaction includes `API_KEY` names (including
 `INFERENCE_API_KEY`); the real-Git rejection fixture checks unlabeled raw,
 URL-encoded, base64 and minted-header variants before private persistence.
+
+### Cycle-3 bounded revision and cross-lane blocker
+
+Actual revision base: `2125692ae68f6178219dcfd98fab3698b6c917b6`; the
+runtime/definition pin remains separate. This lane cannot edit
+`development-retention.test.ts` under its current ownership. Its authorized owner
+must assign `development.readResult = async key => objects.get(key)` before
+freeze, replace the no-bundle expectation with verified private closure retention
+in **both** publication modes, and retain all intent/cancellation/lost-response/
+publication-readback/receipt failure and no-replay/evaluator-order assertions.
+Do not relax `Development.freeze` or exclude the fixture from CI. This remains a
+blocking handoff requirement, not a repaired or approved candidate.
+
+The owned `candidate-retention.test.ts` now exercises those publication faults as
+independent tests, so one failure cannot hide subsequent cases. It also tests
+tampered private readback, checks private readback and original intent precede
+push, rejects evidence overwrite/force push, prevents evaluator admission after
+failure, and checks exact original remote commits survive lost observations.
+
+Cycle-3 verification used existing CI-native Node 22.23.4 / uv 0.13.7 with the
+unchanged npm and frozen uv locks (Python 3.12.16, Spec Kit commit
+`980b3d027f4bd7958c35f97f618d854b41320e3f`, Pi 1.5.2). Both npm dependency
+installs, frozen uv sync and hosted typechecking succeeded. The final selection including
+the existing retention regression and native variants returned **56 passed, 1 failed**
+(exit 1, none skipped/cancelled): that fixture still fails with
+`Candidate retention requires durable readback capability` before its later cases.
+Native result-completion, source-path-repair and the actual repair-native witness
+passed in that broader selection.
+No live GitHub acceptance, cross-job S3 recovery, full CI or independent fresh-runner
+qualification was performed. Synthetic inference uses unverified compatibility
+model metadata defaults. No setup declarations or authority boundaries changed.
