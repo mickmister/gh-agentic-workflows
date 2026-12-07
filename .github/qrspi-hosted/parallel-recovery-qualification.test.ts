@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { localGit } from "./workspace.ts";
-import { caseIds, gitFaultFixture, inspectContext, inspectObservation, qualify, requiredFacts, requiredReceipts,
+import { caseIds, gitFaultFixture, inspectContext, inspectExecutionContext, inspectObservation, qualify, requiredFacts, requiredReceipts,
   type QualificationContext, type QualificationTarget, type Observation } from "./parallel-recovery-fixtures.ts";
 
 test("SELF ONLY PR-01/02: immutable retention readback restores exact commit/tree in fresh Git process", async t => {
@@ -84,10 +84,45 @@ test("SELF ONLY: acceptance oracle rejects wrong pins, missing receipts and ever
   }
 });
 
+// Hard-coded regression assertions are intentionally independent of the exported
+// requirements: deleting a requirement must break these tests, not shrink coverage.
+for (const [id, faults, missingReceipts] of [
+  ["PR-05", [
+    { implementationsAfterReconcile: 2 }, { publicationsAfterReconcile: 2 },
+    { implementationsBeforeReconcile: undefined }, { publicationsBeforeReconcile: undefined },
+    { originalResultIdentityUnchanged: false },
+  ], ["before-reconciliation", "after-reconciliation"]],
+  ["PR-08", [
+    { sameKeyChangedPayloadRejected: undefined }, { changedKeySameIntentRejected: undefined },
+    { sameKeyChangedPayloadRejected: false }, { changedKeySameIntentRejected: false },
+    { originalResultIdentityUnchanged: false }, { originalStateUnchanged: false },
+    { effectsAfterPayloadConflict: 2 }, { effectsAfterKeyConflict: 2 },
+  ], ["same-key-payload-conflict", "changed-key-intent-conflict", "state-after-payload-conflict", "state-after-key-conflict"]],
+  ["PR-15", [
+    { invalidDeclarationReceipts: 1 }, { sealsBeforeInvalid: 1 }, { sealsAfterInvalid: 1 },
+    { effectsBeforeInvalid: 1 }, { effectsAfterInvalid: 1 }, { authorityRemainsOpenAfterInvalid: false },
+    { sealsAfterCorrection: 2 }, { successfulResultReceipts: 2 },
+    { resultIdentityUnchanged: false }, { sameAuthorizedInvocation: false },
+  ], ["before-invalid-declaration", "after-invalid-declaration", "after-correction"]],
+] as const) {
+  test(`SELF ONLY ${id}: incomplete conflicts, duplicate effects or premature seal cannot qualify`, () => {
+    const context = { candidate: "a".repeat(40) } as QualificationContext;
+    const observation: Observation = { candidate: context.candidate, facts: structuredClone(requiredFacts[id]),
+      receipts: requiredReceipts[id].map(kind => ({ kind, reference: "oracle-only-not-target-evidence" })) };
+    inspectObservation(id, context, observation);
+    for (const fault of faults) assert.throws(() => inspectObservation(id, context,
+      { ...observation, facts: { ...observation.facts, ...fault } }), JSON.stringify(fault));
+    for (const kind of missingReceipts) assert.throws(() => inspectObservation(id, context,
+      { ...observation, receipts: observation.receipts.filter(r => r.kind !== kind) }), kind);
+  });
+}
+
 test("SELF ONLY: exact merge context gates acceptance; uncertain failure stops effects and closes target", async t => {
   const f = await gitFaultFixture(); t.after(f.close);
   localGit(f.repo, ["checkout", "-qb", "destination", f.base]);
   await writeFile(resolve(f.repo, "destination.txt"), "destination\n");
+  await mkdir(resolve(f.repo, ".github/qrspi-hosted"), { recursive: true });
+  await writeFile(resolve(f.repo, ".github/qrspi-hosted/parallel-recovery-fixtures.ts"), "// fixture candidate harness\n");
   localGit(f.repo, ["add", "."]); localGit(f.repo, ["commit", "-qm", "destination"]);
   const destination = localGit(f.repo, ["rev-parse", "HEAD"]);
   localGit(f.repo, ["checkout", "-q", "main"]);
@@ -98,6 +133,26 @@ test("SELF ONLY: exact merge context gates acceptance; uncertain failure stops e
     reviews: ["reviewer-1", "reviewer-2"].map(role => ({ role: role as "reviewer-1" | "reviewer-2", candidate, tree, receipt: "self-test-only" })),
     verification: { candidate, tree, commands: [["fixture-check"]], exitCodes: [0], receipt: "self-test-only" } };
   inspectContext(context);
+  // The candidate object alone is insufficient: reject another HEAD and dirty source.
+  localGit(f.repo, ["checkout", "-q", "--detach", f.candidate]);
+  assert.throws(() => inspectContext(context), /checkout HEAD/);
+  localGit(f.repo, ["checkout", "-q", "--detach", candidate]);
+  await writeFile(resolve(f.repo, "source.txt"), "modified production source\n");
+  assert.throws(() => inspectContext(context), /checkout must be clean/);
+  localGit(f.repo, ["add", "source.txt"]);
+  assert.throws(() => inspectContext(context), /checkout must be clean/);
+  localGit(f.repo, ["restore", "--source=HEAD", "--staged", "--worktree", "source.txt"]);
+  await writeFile(resolve(f.repo, "untracked-source.ts"), "export {};\n");
+  assert.throws(() => inspectContext(context), /checkout must be clean/);
+  await rm(resolve(f.repo, "untracked-source.ts"));
+  inspectContext(context);
+  assert.throws(() => inspectExecutionContext(context), /execution cwd/);
+  const cwd = process.cwd();
+  try {
+    process.chdir(resolve(f.repo, ".github/qrspi-hosted"));
+    // Even the correct cwd cannot legitimize a harness imported from another checkout.
+    assert.throws(() => inspectExecutionContext(context), /exact candidate checkout/);
+  } finally { process.chdir(cwd); }
   assert.throws(() => inspectContext({ ...context, parents: [...context.parents].reverse() }));
   assert.throws(() => inspectContext({ ...context, reviews: context.reviews.map(r => ({ ...r, candidate: f.candidate })) }));
   assert.throws(() => inspectContext({ ...context, verification: { ...context.verification, exitCodes: [1] } }));
@@ -117,7 +172,7 @@ if (process.env.PARALLEL_RECOVERY_CONTEXT || process.env.PARALLEL_RECOVERY_ADAPT
     const contextPath = process.env.PARALLEL_RECOVERY_CONTEXT, adapterPath = process.env.PARALLEL_RECOVERY_ADAPTER;
     assert(contextPath && adapterPath, "Supply both context JSON and actual target adapter");
     const context = JSON.parse(await readFile(contextPath, "utf8")) as QualificationContext;
-    inspectContext(context); // Validate before constructing an effect-capable adapter.
+    inspectExecutionContext(context); // Bind source/execution before importing the effect-capable adapter.
     const adapter = await import(pathToFileURL(resolve(adapterPath)).href) as {
       createTarget(context: QualificationContext): Promise<QualificationTarget>;
     };

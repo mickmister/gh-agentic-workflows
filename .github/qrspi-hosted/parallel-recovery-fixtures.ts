@@ -4,6 +4,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { localGit } from "./workspace.ts";
 import { PublicationCommandError } from "./publication-command.ts";
@@ -119,29 +121,36 @@ export const requiredFacts: Record<CaseId, Record<string, unknown>> = {
   "PR-02": { freshProcess: true, commitMatches: true, treeMatches: true, implementations: 0 },
   "PR-03": { retentionFailed: true, pushes: 0, implementations: 0, publications: 0 },
   "PR-04": { rejected: true, redacted: true, detailsRetained: true, pushes: 1 },
-  "PR-05": { acknowledgementLost: true, remoteMatches: true, reconciled: true, pushes: 1 },
+  "PR-05": { acknowledgementLost: true, remoteMatches: true, reconciled: true, pushes: 1,
+    implementationsBeforeReconcile: 1, implementationsAfterReconcile: 1,
+    publicationsBeforeReconcile: 1, publicationsAfterReconcile: 1, originalResultIdentityUnchanged: true },
   "PR-06": { conflict: true, refUnchanged: true, forcedPushes: 0, publications: 0 },
   "PR-07": { clients: 2, sameReceipt: true, implementations: 1, publications: 1 },
-  "PR-08": { changedIntentConflict: true, originalReceiptUnchanged: true, extraEffects: 0 },
+  "PR-08": { sameKeyChangedPayloadRejected: true, changedKeySameIntentRejected: true,
+    originalReceiptUnchanged: true, originalResultIdentityUnchanged: true, originalStateUnchanged: true,
+    effectsBeforeConflicts: 1, effectsAfterPayloadConflict: 1, effectsAfterKeyConflict: 1, extraEffects: 0 },
   "PR-09": { launchAcknowledgementLost: true, reconciled: true, launches: 1, implementations: 1 },
   "PR-10": { staleOwnerRejected: true, cancelDurable: true, staleEffects: 0 },
   "PR-11": { interruptedDelivery: true, cancelDurable: true, deliveryReconciled: true, activeHelpers: 0, launches: 1 },
   "PR-12": { observationTimedOut: true, cancellations: 0, sameHandle: true, resultEventuallyReadable: true, launches: 1 },
   "PR-13": { wrongActorRejected: true, wrongWorkspaceRejected: true, leakedEvidence: 0, extraEffects: 0 },
   "PR-14": { receiptParity: true, resultParity: true, evidenceParity: true, sharedAuthority: true },
-  "PR-15": { pathReasonReturned: true, sameKeyRepair: true, sealedAfterCorrection: true, effectsAfterSeal: 0 },
+  "PR-15": { pathReasonReturned: true, sameKeyRepair: true, sameAuthorizedInvocation: true,
+    resultIdentityUnchanged: true, invalidDeclarationReceipts: 0, sealsBeforeInvalid: 0, sealsAfterInvalid: 0,
+    effectsBeforeInvalid: 0, effectsAfterInvalid: 0, authorityRemainsOpenAfterInvalid: true,
+    sealedAfterCorrection: true, sealsAfterCorrection: 1, successfulResultReceipts: 1, effectsAfterSeal: 0 },
   "PR-16": { oldResultUnchanged: true, oldAuthorityRejected: true, uncertainAuthorityRejected: true, freshAuthorization: true, newResultIdentity: true, historyPreserved: true, freshReviewsAndTest: true },
   "PR-17": { exactMergeParents: true, exactTreeReviewed: true, requiredChecksPassed: true, landingReadbackMatches: true },
   "PR-18": { authorizedWitness: true, sourceLandingVerified: true, nativeEvidenceInspected: true, effectEvidenceInspected: true, noHistoricalReplay: true },
 };
 export const requiredReceipts: Record<CaseId, string[]> = {
   "PR-01": ["retention", "push"], "PR-02": ["retention", "restore"], "PR-03": ["retention-failure", "effects"],
-  "PR-04": ["git-diagnostic", "effects"], "PR-05": ["push-intent", "reconciliation", "effects"], "PR-06": ["conflict", "effects"],
-  "PR-07": ["client-1", "client-2", "effects"], "PR-08": ["original", "conflict", "effects"],
+  "PR-04": ["git-diagnostic", "effects"], "PR-05": ["push-intent", "before-reconciliation", "reconciliation", "after-reconciliation", "effects"], "PR-06": ["conflict", "effects"],
+  "PR-07": ["client-1", "client-2", "effects"], "PR-08": ["original", "same-key-payload-conflict", "changed-key-intent-conflict", "state-after-payload-conflict", "state-after-key-conflict", "effects"],
   "PR-09": ["launch-intent", "reconciliation", "effects"], "PR-10": ["ownership", "cancel", "effects"],
   "PR-11": ["cancel-intent", "delivery-reconciliation", "effects"], "PR-12": ["timeout", "result", "effects"],
   "PR-13": ["denials", "effects"], "PR-14": ["cli", "service", "workflow", "private-evidence"],
-  "PR-15": ["path-rejection", "sealed-result", "effects"], "PR-16": ["old-result", "authorization", "new-result", "reviews", "test"],
+  "PR-15": ["before-invalid-declaration", "path-rejection", "after-invalid-declaration", "sealed-result", "after-correction", "effects"], "PR-16": ["old-result", "authorization", "new-result", "reviews", "test"],
   "PR-17": ["parents", "reviews", "test", "landing"], "PR-18": ["authorization", "workflow", "landing", "native", "effects"],
 };
 export function inspectObservation(id: CaseId, context: QualificationContext, observation: Observation) {
@@ -152,6 +161,8 @@ export function inspectObservation(id: CaseId, context: QualificationContext, ob
 export function inspectContext(context: QualificationContext) {
   for (const pin of [context.runtime, context.definition, context.sourceBase, context.acceptedA, context.acceptedB, context.candidate, context.tree, ...context.parents]) assert.match(pin, /^[a-f0-9]{40}$/);
   assert(context.parents.length >= 2, "Final integration needs actual merge parents");
+  assert.equal(localGit(context.repository, ["rev-parse", "HEAD"]), context.candidate, "Target checkout HEAD must be the exact candidate");
+  assert.equal(localGit(context.repository, ["status", "--porcelain", "--untracked-files=normal"]), "", "Target checkout must be clean (including nonignored untracked source)");
   assert.equal(localGit(context.repository, ["rev-parse", `${context.candidate}^{tree}`]), context.tree);
   assert.deepEqual(localGit(context.repository, ["show", "-s", "--format=%P", context.candidate]).split(" "), context.parents);
   for (const pin of [context.sourceBase, context.acceptedA, context.acceptedB]) localGit(context.repository, ["merge-base", "--is-ancestor", pin, context.candidate]);
@@ -160,6 +171,17 @@ export function inspectContext(context: QualificationContext) {
   assert.equal(v.candidate, context.candidate); assert.equal(v.tree, context.tree); assert(v.receipt.trim());
   assert(v.commands.length > 0 && v.commands.every(c => c.length > 0 && c.every(a => typeof a === "string" && a.length > 0)));
   assert.equal(v.commands.length, v.exitCodes.length); assert(v.exitCodes.every(code => code === 0), "Required checks cannot be rejected/skipped");
+}
+/** Final-mode entrypoint must execute the harness from the validated checkout,
+ * not label observations from a different checkout with the candidate's identity.
+ * This runs before importing/constructing the separately reviewed target adapter. */
+export function inspectExecutionContext(context: QualificationContext) {
+  inspectContext(context);
+  assert.equal(realpathSync(process.cwd()), realpathSync(join(context.repository, ".github/qrspi-hosted")),
+    "Final execution cwd must be the candidate's hosted source directory");
+  assert.equal(realpathSync(fileURLToPath(import.meta.url)),
+    realpathSync(join(context.repository, ".github/qrspi-hosted/parallel-recovery-fixtures.ts")),
+    "Final harness must be loaded from the exact candidate checkout");
 }
 export async function qualify(context?: QualificationContext, target?: QualificationTarget): Promise<QualificationRow[]> {
   const rows: QualificationRow[] = [];

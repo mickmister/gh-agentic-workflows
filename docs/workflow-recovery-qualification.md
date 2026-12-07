@@ -6,10 +6,13 @@ task-16a.12.7.20, task-16a.12.7.21. This preparation does not close the owning B
 ## Status and identities
 
 Observed preparation source base (`git rev-parse HEAD`):
-`412975dd1871a00e7bb9e4010847ec8b34200f2d`.
+`4649442fab40d0fdd9c656703e830480fcc5bf02` (cycle 2 revision of the
+previous Lane C candidate; its original source base was
+`412975dd1871a00e7bb9e4010847ec8b34200f2d`).
 Assigned runtime/definition pin, independently:
 `412975dd1871a00e7bb9e4010847ec8b34200f2d`.
-They happen to match here; runtime pins are **not** source-vector pins. The host
+The revision source head differs from the runtime pin; runtime pins are **not**
+source-vector pins. The host
 freezes these uncommitted Lane C files; no landed candidate hash is asserted.
 
 **Final target acceptance: NOT QUALIFIED for every PR-01–PR-18 row.** Accepted
@@ -47,8 +50,10 @@ node --import tsx --test \
   workspace-publication.test.ts development-integration.test.ts
 ```
 
-The first check exposed absent workflow-tools dependencies; its lockfile install
-resolved those errors. Installs are task-local mutable outputs, not Nix caches or
+The original preparation check exposed absent workflow-tools dependencies; its
+lockfile install resolved those errors. This revision installed both locked npm
+projects before checking: typecheck and the eight-file selection above exited 0;
+25 tests passed, with zero failures, skips or cancellations. Installs are task-local mutable outputs, not Nix caches or
 source setup edits. Fixture self-tests use actual disposable Git repositories,
 bundles, subprocesses and rejecting hooks under private HOME; cleanup awaits exit
 and removes directories even on assertion failures. Existing cancellation tests
@@ -89,17 +94,17 @@ booleans, mock call counts, return values or job color.
 | PR-02 | End origin process; restore retained bundle/state into fresh repository/process | Exact commit AND tree, base/provenance, restore receipt, 0 implementations; no borrowing old object store | S / NOT QUALIFIED |
 | PR-03 | Reject retention before effects | Failure receipt, 0 pushes/implementations/publications; no evaluator advance; durable counters | S / NOT QUALIFIED |
 | PR-04 | Real hook/provider rejects push with secret-bearing diagnostics | Nonzero status/signal, redacted bounded identifying stderr retained privately; 1 attempt, unchanged ref | S / NOT QUALIFIED |
-| PR-05 | Apply push then drop acknowledgement | Remote exact ref matches, retained intent reconciled to receipt, 1 push total, no implementation/publication replay | S / NOT QUALIFIED |
+| PR-05 | Apply push then drop acknowledgement | Remote exact ref matches, retained intent reconciled to receipt, 1 push total; implementations and publications each 1 before AND after reconciliation, same result identity; before/after durable receipts, no replay | S / NOT QUALIFIED |
 | PR-06 | Install conflicting ref before publication | Conflict, unchanged conflicting ref, 0 force pushes and successful publications; both histories retained | S / NOT QUALIFIED |
 | PR-07 | TWO separately constructed service clients race identical intent/key | Same canonical receipt, 1 implementation, 1 publication; inspect both clients and durable effect counters | O / NOT QUALIFIED |
-| PR-08 | Reuse key with changed payload; also change key against same bound intent | Conflict, original state/receipt unchanged, 0 extra effects; new key cannot authorize replay | O / NOT QUALIFIED |
+| PR-08 | Reuse key with changed payload; also change key against same bound intent | Two distinct rejection receipts (same-key/changed-payload AND changed-key/same-intent); original identity/state/receipt unchanged after EACH, durable effect count 1 before/after each, 0 extra effects | O / NOT QUALIFIED |
 | PR-09 | Persist launch then lose acknowledgement/connection | Reconcile durable intent/handle, 1 launch/implementation, no blind retry; launch/reconciliation/effect receipts | O / NOT QUALIFIED |
 | PR-10 | Pause old owner at write boundary; acquire authorized successor; race stale completion and cancel | Stale owner rejected, cancel durable, 0 stale effects; generation/ownership and cancel receipts | O / NOT QUALIFIED |
 | PR-11 | Persist cancel intent; interrupt delivery/process; restore supported state | Durable cancel, reconciled delivery, 1 launch total, 0 active helpers; cancel/delivery/effect receipts | O / NOT QUALIFIED |
 | PR-12 | Expire observation/wait while execution stays active | Timeout receipt, 0 cancellations, same handle, eventual readable result, 1 launch | O / NOT QUALIFIED |
 | PR-13 | Use handle as different actor and under different workspace | Both denied, 0 leaked evidence/extra effects, scoped denial receipts without private payload leakage | O / NOT QUALIFIED |
 | PR-14 | Read same result through actual CLI/service/workflow projections | Same authority/result/receipt/evidence pins, inspect all projection and private evidence references | O / NOT QUALIFIED |
-| PR-15 | Submit forbidden `.env.local`; observe path/reason; correct to `.env.example` with SAME key before seal | No receipt/effects on invalid declaration, same authorized agent corrects, one seal, 0 task effects after seal | O / NOT QUALIFIED |
+| PR-15 | Submit forbidden `.env.local`; observe path/reason; correct to `.env.example` with SAME key before seal | 0 result receipts/seals/effects for invalid declaration; authority remains open; same authorized invocation/key/result identity corrects; exactly 1 seal and successful result receipt after correction, 0 task effects after seal | O / NOT QUALIFIED |
 | PR-16 | Try effects after seal and uncertain persistence; later explicitly authorize fresh repair | Both old authorities denied, old results/verdicts unchanged, new invocation/result identity bound to retained state; history preserved; changed candidate freshly reviewed/tested | O / NOT QUALIFIED |
 | PR-17 | Inspect actual merge commit/tree/parents/range; review/test result; verify landing | Ordered parents/accepted ancestry, two complete exact-result reviews, nonempty passing required checks, exact remote landing readback | O / NOT QUALIFIED |
 | PR-18 | LATER authorized invocation performs one real workflow witness on accepted source | Authorization/output receipt, landing and native/session/performance/OTel/effect evidence inspected; no historical replay; unavailable evidence blocks acceptance | O / NOT QUALIFIED |
@@ -137,7 +142,10 @@ Context fields (pins are full 40-hex):
 - `acceptedA`, `acceptedB`: accepted source commits, not runtime pins.
 - `candidate`, `tree`, `parents`, `repository`: actual integrated result and
   read-only-inspected local checkout. Validator reads actual tree/ordered parents
-  and proves sourceBase/A/B ancestry. Parent must independently inspect the full
+  and proves sourceBase/A/B ancestry. HEAD must equal candidate; tracked changes
+  (staged or unstaged) and nonignored untracked source are rejected. The final
+  entrypoint also binds cwd and the loaded harness module to this checkout before
+  importing/constructing the target adapter. Parent must independently inspect the full
   graph/range and receipts to establish that these heads really were accepted;
   merely naming an ancestor is not sufficient.
 - `reviews`: reviewer-1 and reviewer-2, exact candidate/tree and immutable receipt.
@@ -147,15 +155,31 @@ Context fields (pins are full 40-hex):
   all-zero `exitCodes: number[]`, immutable receipt. Never turn rejected/skipped
   required checks into passes. Tester reproduces setup in its separate HOME.
 
-After running preparation commands on the exact checkout:
+After running preparation commands on the exact clean checkout, set
+`INTEGRATED_REPOSITORY` to the absolute path matching context.repository (not this
+preparation worktree). Do not modify source to force acceptance; a changed tree
+requires fresh independent reviews/test. The command deliberately changes to that
+checkout, so both harness loading and target source come from the pinned result:
 
 ```sh
 set -eu
-cd .github/qrspi-hosted
+: "${INTEGRATED_REPOSITORY:?Supply the exact integrated checkout from context.repository}"
+cd "$INTEGRATED_REPOSITORY/.github/qrspi-hosted"
 PARALLEL_RECOVERY_CONTEXT="$HOME/integrated-context.json" \
 PARALLEL_RECOVERY_ADAPTER="$HOME/accepted-target-adapter.ts" \
 node --import tsx --test parallel-recovery-qualification.test.ts
 ```
+
+The separately reviewed adapter must load production code from context.repository
+and attest its service executable/source pins in the private evidence; a local
+checkout check cannot authenticate a remote service deployment or receipt payload.
+Do not mutate that checkout during qualification. Ignored dependency outputs are
+not authenticated by Git cleanliness: reproduce locked setup in tester HOME and
+inspect runtime/environment evidence independently. Hard-coded negative oracle
+tests cover either omitted PR-08 conflict, PR-05 duplicate implementation or
+publication, and PR-15 premature seal/receipt/effect, independently of the exported
+requirements table. Wrong HEAD, staged/unstaged source, untracked source, wrong cwd
+and a harness loaded from another checkout are also rejected by self-tests.
 
 Baseline missing context returns 18 explicit NOT QUALIFIED rows (tested), not a
 skipped final acceptance pass. Explicit final mode requires both variables and
