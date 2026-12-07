@@ -93,6 +93,15 @@ remain in private S3. `native-capture.ts` tails complete native JSONL rows;
 `live-session.ts` exports live event records and a bound locator. Raw payloads and
 source bundles never belong in Documents or Actions artifacts.
 
+Development freeze retains each changed candidate in a private Git bundle and
+verifies exact record readback before candidate publication or evaluator launch.
+The record binds workspace/execution, repository, original base and candidate;
+its existing 8 MB bundle bound applies to both publication and private-only paths.
+Retention failure stops publication. A denied, cancelled or uncertain push cannot
+remove the independently retained candidate. Restoration requires the pinned base
+and the bundle; this is frozen-candidate retention, not a snapshot of interrupted
+uncommitted work or permission to replay publication.
+
 The process owns checkpoint readback and `assess-run.ts` after admitted work,
 including retained-evidence assessment and compact remote findings. Its PR
 notification links the next checkpoint and assessment. A normal continuation needs
@@ -138,6 +147,12 @@ schemas remain unchanged. The follow-up permits one submission and one schema
 correction, within a 120-second local ceiling and the original execution deadline.
 Missing submission after that remains pending and cannot grant approval. No test,
 implementation or delivery replay is performed to repair result formatting.
+For evaluators, the follow-up repeats the candidate-bound mechanical payload shape
+and the outstanding field-validation error, when present. The pending record also
+retains that error. This keeps useful correction context available after native
+context compaction without exposing arbitrary payload or provider-error text.
+The agent expresses structured finding contents as strings and preserves its
+verdict; the host neither converts findings nor infers approval.
 
 This is same-run result recovery. It does not establish mutable workspace restore,
 fresh-runner continuation, distributed admission, deferred interviews or full

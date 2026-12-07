@@ -85,7 +85,8 @@ type Agent = { role: DevelopmentRole; task: Task; dir: string; socketDir: string
   bridge: Awaited<ReturnType<typeof serveTools>>; stopNative: ReturnType<typeof observeNative>; stopPi: ReturnType<typeof observePi>;
   finish: (error?: unknown) => Promise<void>; result?: any; closed?: boolean; tests: Awaited<ReturnType<typeof command>>[];
   commands: { argv: string[]; result: Awaited<ReturnType<typeof command>> }[]; requiredChecks?: string[][]; resultRecorded?: boolean; failed?: boolean;
-  submission: AgentResult; phase: "task" | "completion"; completionAttempted: boolean; completionSubmissions: number; resultPending?: boolean };
+  submission: AgentResult; phase: "task" | "completion"; completionAttempted: boolean; completionSubmissions: number; resultPending?: boolean;
+  resultValidationError?: string };
 
 /** Mechanical source/session/receipt capabilities. Spec Kit YAML owns scheduling. */
 export class Development {
@@ -179,7 +180,20 @@ export class Development {
       schemaDigest: await resultDigest({ schema: role === "implementer" ? "development-implementation-v1" : "development-evaluation-v1" }) }, {
         read: () => readResult(submissionPath),
         write: record => this.save(submissionPath, record),
-      }, result => this.validateResult(role, session.id, result), this.signal);
+       }, result => {
+         // Capture only workflow-owned evaluation diagnostics, not storage/provider
+         // errors or arbitrary payload text. A completion turn may follow context
+         // compaction, so its prompt must carry the actual outstanding field error.
+         const agent = this.agents.get(role)!;
+         try {
+           const validated = this.validateResult(role, session.id, result);
+           agent.resultValidationError = undefined;
+           return validated;
+         } catch (error) {
+           if (role !== "implementer" && error instanceof Error) agent.resultValidationError = error.message;
+           throw error;
+         }
+       }, this.signal);
     const runCommand = async (argv: string[], category: string, seconds?: number) => {
       const finish = await this.evidence.begin("command", this.evidence.scope(session));
       let failure: unknown;
@@ -304,9 +318,12 @@ export class Development {
     assert(!agent.completionAttempted, "Result completion allowance exhausted");
     // Reserve before yielding; a failed intent write cannot grant another turn.
     agent.completionAttempted = true; agent.phase = "completion"; agent.resultPending = true;
-    await this.save(`cycles/${this.state.cycle}/result-pending/${role}.json`, { session: agent.session, status: "result_pending", completionAttempts: 1 });
+    await this.save(`cycles/${this.state.cycle}/result-pending/${role}.json`, { session: agent.session, status: "result_pending", completionAttempts: 1,
+      ...(agent.resultValidationError ? { validationError: agent.resultValidationError } : {}) });
     this.signal.throwIfAborted();
-    return { pending: true, prompt: 'Your task turn stopped without a durable result receipt. Submit the result of work ALREADY performed using agent_result_submit with key:"primary" and the workflow-owned payload shape in your original assignment. Preserve rejection, findings and limitations. Correct malformed fields without changing the verdict. All task tools are now denied: do not execute commands, edit source, repeat tests, dispatch or publish. This is the only bounded completion follow-up. After receiving the receipt, stop.' };
+    const contract = role === "implementer" ? "" : ` Evaluation payload: candidate must equal ${this.state.candidate}; approval is approve or reject; summary is a nonempty string up to 12000 characters; findings is an array of at most 50 strings, each up to 4000 characters. Structured finding objects are not accepted; express their contents as strings without losing findings or limitations.`;
+    const diagnostic = agent.resultValidationError ? ` Outstanding mechanical validation error: ${agent.resultValidationError}.` : "";
+    return { pending: true, prompt: 'Your task turn stopped without a durable result receipt. Submit the result of work ALREADY performed using agent_result_submit with key:"primary" and the workflow-owned payload shape in your original assignment. Preserve rejection, findings and limitations. Correct malformed fields without changing the verdict. All task tools are now denied: do not execute commands, edit source, repeat tests, dispatch or publish. This is the only bounded completion follow-up. After receiving the receipt, stop.' + contract + diagnostic };
   }
   async complete(role: DevelopmentRole) {
     const agent = this.agents.get(role); assert(agent && !agent.result, "Role missing or already completed");
@@ -385,6 +402,21 @@ export class Development {
     const gitEnvironment = environmentGitEvidence(cwd, this.request.baseCommit, candidate, agent.result.environment);
     this.state.candidate = candidate; // A failed freeze must not replay publication.
     const publish = this.request.publishCandidate === true;
+    // Retention is independent of Git publication. A denied or uncertain push
+    // must not be the only opportunity to preserve the completed implementation.
+    if (candidate !== this.request.baseCommit) {
+      this.signal.throwIfAborted();
+      const bundle = join(agent.dir, "candidate.bundle");
+      localGit(cwd, ["bundle", "create", bundle, agent.task.branch, `^${this.request.baseCommit}`]);
+      localGit(cwd, ["bundle", "verify", bundle]);
+      assert((await stat(bundle)).size <= 8_000_000, "Candidate bundle exceeds bound");
+      const record = { binding: this.state.binding, executionId: this.executionId, repository: member.repository,
+        base: this.request.baseCommit, candidate, bundleBase64: (await readFile(bundle)).toString("base64") };
+      const key = `cycles/${this.state.cycle}/candidate-bundle.json`;
+      await this.save(key, record);
+      assert(this.readResult && await resultDigest(await this.readResult(key)) === await resultDigest(record), "Candidate retention readback mismatch");
+      this.signal.throwIfAborted();
+    }
     if (publish) {
       const intent = { binding: this.state.binding, executionId: this.executionId, candidate, base: this.request.baseCommit,
         repository: member.repository, branch: agent.task.branch, task: agent.task.id };
@@ -393,11 +425,6 @@ export class Development {
       await this.sources.call({ operation: "publish", task: agent.task.id, expectedCommit: candidate }, this.signal);
       await this.save(`cycles/${this.state.cycle}/candidate-publication.json`, { ...intent, verified: true });
       this.signal.throwIfAborted();
-    } else if (candidate !== this.request.baseCommit) {
-      const bundle = join(agent.dir, "candidate.bundle");
-      localGit(cwd, ["bundle", "create", bundle, agent.task.branch, `^${this.request.baseCommit}`]);
-      assert((await stat(bundle)).size <= 8_000_000, "Candidate bundle exceeds bound");
-      await this.save(`cycles/${this.state.cycle}/candidate-bundle.json`, { base: this.request.baseCommit, candidate, bundleBase64: (await readFile(bundle)).toString("base64") });
     }
     await this.save(`cycles/${this.state.cycle}/candidate.json`, { candidate, base: this.request.baseCommit, branch: publish ? agent.task.branch : null, summary: agent.result.summary });
     await this.save(`cycles/${this.state.cycle}/environment.json`, { candidate, selectedMember: agent.task.member,
