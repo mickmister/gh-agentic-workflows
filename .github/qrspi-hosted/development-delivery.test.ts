@@ -8,7 +8,7 @@ import { Sources } from "./source.ts";
 import { GitHub } from "./github.ts";
 import { developmentEvaluators, type DevelopmentProgress, type DevelopmentRequest } from "./development.ts";
 import { deliverDevelopment } from "./development-delivery.ts";
-import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure } from "./development-invocation.ts";
+import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure, retainDevelopmentOutcome, readDevelopmentOutcome } from "./development-invocation.ts";
 
 test("cancellation during Git authentication prevents launching the source write", async () => {
   const controller = new AbortController(), reason = Error("Cancelled during token preparation");
@@ -125,6 +125,41 @@ test("production invocation boundary retains delivered effects when review, resu
     assert.equal(failure.supersedesProvisionalResult, "result.json");
     assert.equal(failure.admissionNotCompletionProof, true);
     assert(f.objects.has(failure.retainedDelivery.receipts[0]));
+  }
+});
+
+test("a verified primary verdict survives report and evidence failures without replaying source effects", async t => {
+  for (const verdict of ["accepted", "exhausted"] as const) for (const stage of ["review-publication", "result-persistence", "evidence-close"] as const) {
+    const f = await fixture(t), error = Error("Downstream finalization failed");
+    if (verdict === "exhausted") {
+      f.state.status = "exhausted"; f.state.evaluations[0].approval = "reject";
+      f.state.history[0].evaluations = structuredClone(f.state.evaluations);
+    }
+    const delivery = verdict === "accepted" ? await f.deliver() : { status: "blocked" as const, reason: "budget-exhausted", candidate: f.candidate, receipts: [] };
+    const read = async (key: string) => f.objects.get(key);
+    const save = async (key: string, value: unknown) => { f.objects.set(key, structuredClone(value)); };
+    const contract = { executionId: f.state.executionId, status: verdict, candidate: f.candidate, delivery };
+    let reports = 0;
+    await assert.rejects(finalizeDevelopmentInvocation(async () => {
+      f.objects.set("progress.json", structuredClone(f.state)); f.objects.set("delivery.json", delivery);
+      await retainDevelopmentOutcome(f.state, delivery, contract, read, save);
+      reports++;
+      if (stage !== "evidence-close") throw error;
+      f.objects.set("result.json", { ...structuredClone(f.state), report: { version: "report" }, review: { pin: { version: "request" } } });
+    }, async () => { if (stage === "evidence-close") throw error; }, (reason, phase) => {
+      assert.equal(reason, error);
+      return retainDevelopmentInvocationFailure(f.state.binding, f.state.executionId, read, save, phase);
+    }), reason => reason === error);
+    const primary = await readDevelopmentOutcome(f.state.binding, f.state.executionId, read);
+    assert.equal(primary!.state.status, verdict); assert.deepEqual(primary!.delivery, delivery);
+    assert.equal((await read("progress.json") as any).status, verdict);
+    const failure: any = await read("invocation-finalization-failure.json");
+    assert.equal(failure.status, "failed"); assert.equal(failure.primaryOutcome.status, verdict);
+    assert.equal(failure.supersedesPrimaryOutcome, false);
+    assert.equal(failure.reporting, stage === "evidence-close" ? "published" : "incomplete");
+    assert.equal(failure.stage, stage === "evidence-close" ? "evidence-close" : "operation");
+    assert.equal(reports, 1); assert.equal(f.pushes.length, verdict === "accepted" ? 1 : 0);
+    if (verdict === "accepted") assert.equal(localGit(f.remote, ["rev-parse", "refs/heads/main"]), f.candidate);
   }
 });
 

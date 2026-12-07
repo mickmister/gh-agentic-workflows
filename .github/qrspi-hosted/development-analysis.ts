@@ -13,6 +13,7 @@ import { saveTerminalEvidence } from "./terminal-evidence.ts";
 import { updateRunIndex } from "./run-index.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 import { privateCommandDiagnostic } from "./publication-command.ts";
+import { readDevelopmentOutcome } from "./development-invocation.ts";
 
 export async function main() {
   const env = process.env;
@@ -47,8 +48,8 @@ export async function main() {
     const docs = new Documents(home, binding.workspace, { deadline: publicationDeadline,
       diagnostic: (value, signal) => store.put(`${key}/analysis/publication/diagnostics/${++publicationDiagnostic}.json`, value, { create: true }, signal) }); await docs.readyAsync(seed);
     const p = await protocol(env.GITHUB_ULTIMATE_ROOT!);
-    const initial = await read("result.json"), retained = await read("progress.json");
-    const state: DevelopmentProgress = retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 6,
+    const initial = await read("result.json"), retained = await read("progress.json"), primary = await readDevelopmentOutcome(binding, executionId, read);
+    const state: DevelopmentProgress = primary?.state ?? retained ?? { schemaVersion: 1, methodology: "implement-review-test", binding, executionId, status: "uncertain", cycle: 0, maxCycles: 6,
       currentStep: "startup-incomplete", nextStep: "inspect-retained-evidence", evaluations: [], history: [] };
     assert(digest(state.binding) === digest(binding) && state.executionId === executionId, "Analysis progress binding mismatch");
     let assessment: unknown;
@@ -56,7 +57,7 @@ export async function main() {
       assessment = await inspectDevelopment(store, key, binding);
       await save("assessment.json", assessment);
     } else assessment = { status: "missing-progress", missingCoverage: ["No retained development progress; role completion cannot be inferred"] };
-    const delivery = initial?.delivery ?? await read("delivery.json") ?? { status: "blocked", reason: "development-incomplete", candidate: state.candidate, receipts: [] };
+    const delivery = primary?.delivery ?? initial?.delivery ?? await read("delivery.json") ?? { status: "blocked", reason: "development-incomplete", candidate: state.candidate, receipts: [] };
     await project({ ...state, currentStep: "analyze-evidence", nextStep: "publish-enriched-review" }, { delivery: delivery.status, analysis: "running", reviewUrl: initial?.reportUrl });
     const previousBody = initial?.report ? (await docs.pin(initial.report)).split("\n## Result contract\n")[0] : undefined;
     const draft = await authorDevelopmentReview({ home, docs, request, state, delivery, read, save, evidence, deep: true, assessment, previousBody });
@@ -65,7 +66,7 @@ export async function main() {
     const responses = priorRequest ? (await docs.callAsync(["documents", "list", "--workspace", binding.workspace, "--prefix", `review-requests/${priorRequest.request_id}/responses/`, "--limit", "1"])).resources ?? [] : [];
     const successor = priorRequest && responses.length > 0 ? priorRequest.request_id : undefined;
     const requestId = `development-${request.process}-${executionId}${successor ? "-analysis" : ""}`;
-    const resultContract = { ...(initial?.resultContract ?? { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
+    const resultContract = { ...(primary?.resultContract ?? initial?.resultContract ?? { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
       status: state.status, cycle: state.cycle, candidate: state.candidate, testsPassed: state.history.at(-1)?.testsPassed === true,
       evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })), delivery }),
       status: state.status, currentStep: "analysis-complete", nextStep: "human-review", analysis: "complete", reviewRequestId: requestId };

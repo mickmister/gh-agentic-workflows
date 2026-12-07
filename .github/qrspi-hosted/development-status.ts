@@ -12,7 +12,7 @@ export function developmentStatus(binding: DevelopmentBinding, executionId: stri
   const github = new GitHub(env, transport), repository = env.GITHUB_REPOSITORY!, sha = env.GITHUB_SHA!;
   const external = `pi-development:${digest([binding.workspace, developmentThread(binding), binding.process, executionId])}`;
   const api = (path: string, method = "GET", body?: unknown) => github.api(`/repos/${repository}${path}`, env.GITHUB_TOKEN!, method, body);
-  return async (progress: { currentStep: string; nextStep: string; cycle: number; maxCycles?: 1 | 4 | 6; roles?: unknown[] }, extra: { delivery?: string; analysis?: string; reviewUrl?: string } = {}, terminal = false) => {
+  return async (progress: { currentStep: string; nextStep: string; cycle: number; status?: string; maxCycles?: 1 | 4 | 6; roles?: unknown[] }, extra: { delivery?: string; analysis?: string; reviewUrl?: string; reporting?: string; finalization?: string } = {}, terminal = false) => {
     if (unavailable || !env.GITHUB_TOKEN) return;
     try {
       if (!receipt) {
@@ -40,7 +40,8 @@ export function developmentStatus(binding: DevelopmentBinding, executionId: stri
       }
       const value = { schemaVersion: 1, workspace: binding.workspace, thread: developmentThread(binding), process: binding.process, executionId,
         updatedAt: new Date().toISOString(), currentStep: progress.currentStep, nextStep: progress.nextStep, cycle: progress.cycle, maxCycles: (progress.maxCycles ?? 4) * (progress.maxCycles === 1 ? 1 : 3),
-        roles: progress.roles ?? [], delivery: extra.delivery ?? "pending", analysis: extra.analysis ?? "pending", ...(extra.reviewUrl ? { reviewUrl: extra.reviewUrl } : {}) };
+        roles: progress.roles ?? [], candidateOutcome: progress.status, delivery: extra.delivery ?? "pending", analysis: extra.analysis ?? "pending",
+        ...(extra.reporting ? { reporting: extra.reporting } : {}), ...(extra.finalization ? { finalization: extra.finalization } : {}), ...(extra.reviewUrl ? { reviewUrl: extra.reviewUrl } : {}) };
       const update = { status: terminal ? "completed" : "in_progress", ...(terminal ? { conclusion: "neutral" } : {}),
         output: { title: progress.currentStep, summary: "Observed workflow progress; not candidate, human or QRSPI approval.", text: `\`\`\`json\n${JSON.stringify(value)}\n\`\`\`` } };
       await save(`status-check/updates/${digest(update)}.json`, { checkId: receipt.id, update });
