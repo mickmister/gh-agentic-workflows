@@ -62,11 +62,16 @@ export async function retainDevelopmentInvocationFailure(binding: DevelopmentBin
     publicationMayHaveOccurred: true, admissionNotCompletionProof: true,
     ...(primary ? { primaryOutcome: { reference: "primary-outcome.json", status: primary.state.status }, supersedesPrimaryOutcome: false }
       : { supersedesProvisionalResult: "result.json" }) };
-  await Promise.allSettled([
-    save("invocation-finalization-failure.json", failure),
-    ...(retainedProgress ? [save("progress.json", { ...retainedProgress, status: primary?.state.status ?? "uncertain",
+  // Each production save also projects the same run-index document. Await one
+  // before the next so read/modify/write projections cannot erase each other.
+  const records: [string, unknown][] = [
+    ["invocation-finalization-failure.json", failure],
+    ...(retainedProgress ? [["progress.json", { ...retainedProgress, status: primary?.state.status ?? "uncertain",
       currentStep: primary ? stage === "evidence-close" ? "evidence-finalization-failed" : "reporting-finalization-failed" : "invocation-finalization-failed",
-      nextStep: primary ? "inspect-finalization-effects-no-task-replay" : "inspect-retained-effects-no-blind-replay", updatedAt: new Date().toISOString() })] : []),
-  ]);
+      nextStep: primary ? "inspect-finalization-effects-no-task-replay" : "inspect-retained-effects-no-blind-replay", updatedAt: new Date().toISOString() }] as [string, unknown]] : []),
+  ];
+  for (const [key, value] of records) {
+    try { await save(key, value); } catch { /* Still attempt the other diagnostic receipt. */ }
+  }
   return failure;
 }
