@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { parse, stringify } from "yaml";
 import { resolve, join } from "node:path";
 import { developmentRequest, evaluation, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
@@ -47,6 +48,13 @@ test("new standalone work captures resolved branches instead of requiring an obs
   assert.equal(resolveDevelopmentRequest(request, members).baseCommit, "d".repeat(40));
   assert.throws(() => resolveDevelopmentRequest(request, []));
   assert.equal(resolveDevelopmentRequest(developmentRequest({ ...request, baseCommit: "a".repeat(40) }), members).baseCommit, "a".repeat(40), "Historical explicit input remains readable");
+});
+
+test("built-in development refuses a third reviewer before setup; another graph can own a different roster", async () => {
+  const request = developmentRequest({ schemaVersion: 2, process: "roster", thread: "conversation", member: "app", task: "Fix source", acceptanceCriteria: ["Checks pass"], reviewers: 3 });
+  // No source or evidence services are supplied: rejection must precede setup,
+  // native execution and every effect-capable allocation.
+  await assert.rejects(runDevelopment("unused", request, undefined as any, undefined as any, "1-1", undefined as any, async () => {}), /violates selected workflow contract/);
 });
 
 test("real Spec Kit loops, freezes candidates and overlaps all three evaluators; exhaustion never accepts", { timeout: 600000 }, async () => {
@@ -278,7 +286,15 @@ test("real Spec Kit loops, freezes candidates and overlaps all three evaluators;
           assert(saved.get("progress.json").roles.every((role: any) => role.status === "failed"));
           continue;
         }
+        // Three-reviewer coverage remains an explicit alternative graph, rather
+        // than an override of the built-in four-agent workflow.
+        const customGraph = mode.startsWith("standalone-three") ? parse(await readFile(new URL("../qrspi-spec-kit/development.yml", import.meta.url), "utf8")) : undefined;
+        if (customGraph) {
+          customGraph["x-host"].inputSchema.properties.assignment.properties.reviewers.const = 3;
+          customGraph.steps[0].steps[0].steps.find((step: any) => step.id === "evaluators").max_concurrency = 4;
+        }
         const result = await runDevelopment(directory, request, sources, binding, "1-1", evidence, save, undefined, { read: async key => saved.get(key),
+          ...(customGraph ? { definition: stringify(customGraph) } : {}),
           ...((mode.includes("integration") || mode === "standalone-delivery") ? { delivery: { read: async (key: string) => saved.get(key) } } : {}) }).catch(error=>{
           const engine=saved.get("engine.json");
           throw new Error(`Native fixture ${mode} failed: ${engine?.output?.slice(-4000)} ${engine?.stderr?.slice(-2000)}`,{cause:error});

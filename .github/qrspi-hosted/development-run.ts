@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, readFile, writeFile, chmod } from "node:fs/promises
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
+import { Ajv } from "ajv";
 import { assert } from "./core.ts";
 import type { DevelopmentBinding as Binding } from "./development-context.ts";
 import { configurePi } from "./pi.ts";
@@ -18,13 +20,18 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
   const timeoutMs = executionTimeoutMs(options.timeoutMs);
+  const yaml = options.definition ?? await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
+  // Enforce the selected graph's assignment contract for direct/legacy callers
+  // too. Role counts belong to the workflow, not a global runtime restriction.
+  const assignmentSchema = parse(yaml, { maxAliasCount: 0 })?.["x-host"]?.inputSchema?.properties?.assignment;
+  if (assignmentSchema !== undefined) assert(new Ajv({ strict: true }).compile(assignmentSchema)(request),
+    "Development assignment violates selected workflow contract");
   await configurePi(home);
   const controller = new AbortController(), combined = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   const development = new Development(request, sources, home, binding, executionId, evidence, save, combined, options.reviewBase);
   development.delivery = options.delivery;
   development.readResult = options.read ?? options.delivery?.read;
   const dir = join(home, "engine"); await mkdir(join(dir, ".specify"), { recursive: true, mode: 0o700 });
-  const yaml = options.definition ?? await readFile(here(options.reviewBase ? "../agent-workflows/review.yml" : "../qrspi-spec-kit/development.yml"), "utf8");
   await writeFile(join(dir, "development.yml"), yaml, { mode: 0o600 });
   const socketDir = await mkdtemp(join(tmpdir(), "dev-control-"));
   const bridge = await serveTools(join(socketDir, "socket"), { call: async ({ args, callId }: any) => {
