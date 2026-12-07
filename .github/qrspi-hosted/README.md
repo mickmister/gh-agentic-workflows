@@ -428,3 +428,34 @@ unverified. No live GitHub acceptance, cross-job S3 recovery, full CI or indepen
 fresh-runner qualification was performed. The lane-B binding requirements and
 exported repair/closure contracts above remain unchanged. This handoff does not
 approve the candidate or close the owning Bead.
+
+### Cycle-6 ownership-blocked verification
+
+Actual source base: `b6a72678fd475d6724e4277dc2bfc8c34e27012c`, separate
+from runtime pin `412975dd1871a00e7bb9e4010847ec8b34200f2d`.
+The cycle-5 independent findings remain unresolved: the assigned owned-file list
+still excludes `development-retention.test.ts`. No production workaround, fixture
+exclusion or out-of-lane edit was made. **Parent action is required before another
+acceptance attempt:** authorize that fixture's owner to apply the three cycle-5
+handoff changes above, then freeze and independently review/test the resulting
+candidate. Repeating this lane with unchanged ownership cannot fix that blocker.
+
+Cycle-6 actually ran both lock-pinned npm installs, frozen uv sync with Python
+3.12.16 and hosted typechecking; all succeeded. The same 12-file targeted selection
+ran with the synced `WORKFLOW_SPECIFY` executable and Node's strip-types test
+runner, concurrency 1: **57 passed, 1 failed**, exit 1, none skipped/cancelled.
+The sole failure is `development-retention.test.ts:49` at the mandatory durable
+readback guard (`development.ts:387`); subsequent cases in that fixture did not
+execute. The owned retention, diagnostics and repair tests, including the native
+Spec Kit/Pi repair witness, and existing permissions, cancellation, delivery,
+result-completion and source-path-repair tests (including native variants) passed.
+
+Setup reused CI-native Node 22.23.4 / uv 0.13.7, existing npm/uv locks, Spec Kit
+`980b3d027f4bd7958c35f97f618d854b41320e3f` and Pi 1.5.2. No setup declaration
+changed or ad-hoc tool installation was needed. Test logs stayed in private HOME
+and host command evidence, not publication services. Synthetic model metadata
+remains unverified. Live GitHub acceptance, cross-job S3 recovery, full CI and
+independent fresh-runner qualification were not exercised. Lane-B production
+binding and the repair/closure contracts documented above remain unchanged.
+This documentation-only revision does not resolve the CI regression or constitute
+approval, delivery or closure of the owning Bead.
