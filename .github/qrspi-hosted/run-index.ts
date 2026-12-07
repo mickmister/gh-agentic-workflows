@@ -16,12 +16,14 @@ export async function indexDevelopment(store: PrivateStore, identity: any, repos
 }
 
 export async function updateRunIndex(store: PrivateStore, key: string, suffix: string, value: any) {
-  if (!(suffix === "progress.json" || suffix === "result.json" || suffix === "analysis/result.json" || suffix === "analysis/status.json" || /cycles\/\d+\/changes\.json$/.test(suffix))) return;
+  if (!(suffix === "progress.json" || suffix === "primary-outcome.json" || suffix === "invocation-finalization-failure.json" || suffix === "result.json" || suffix === "analysis/result.json" || suffix === "analysis/status.json" || /cycles\/\d+\/changes\.json$/.test(suffix))) return;
   const prior = await store.read(key); assert(prior, "Run index admission missing");
   const next: any = { ...prior.value as object, observedAt: new Date().toISOString() };
   if (suffix === "progress.json") next.progress = { status: value.status, cycle: value.cycle, currentStep: value.currentStep, nextStep: value.nextStep, candidate: value.candidate };
+  else if (suffix === "invocation-finalization-failure.json") next.finalization = { status: value.status, stage: value.stage, reporting: value.reporting, evidence: value.evidence };
   else if (suffix.endsWith("changes.json")) next.changes = { reference: suffix, repository: value.repository, base: value.base, candidate: value.candidate, fileCount: value.fileCount, additions: value.additions, deletions: value.deletions, commitCount: value.commitCount ?? value.commits.length, commitsPartial: value.commitsPartial };
   else if (suffix === "analysis/status.json") next.result = { ...next.result, analysis: value.state };
-  else { const contract = value.resultContract ?? value; const d = contract.delivery; next.result = { status: contract.status, delivery: d && { status: d.status, kind: d.kind, repository: d.repository, candidate: d.candidate, baseCommit: d.baseCommit, url: d.url }, analysis: contract.analysis, reviewRequestId: contract.reviewRequestId, reviewUrl: value.reportUrl ?? value.review?.link }; }
+  else { const contract = value.resultContract ?? value; const d = contract.delivery; next.result = { status: contract.status, delivery: d && { status: d.status, kind: d.kind, repository: d.repository, candidate: d.candidate, baseCommit: d.baseCommit, url: d.url }, analysis: contract.analysis, reviewRequestId: contract.reviewRequestId, reviewUrl: value.reportUrl ?? value.review?.link };
+    if (suffix === "primary-outcome.json") next.primaryOutcome = { reference: suffix, status: contract.status, candidate: contract.candidate }; }
   await store.put(key, next);
 }

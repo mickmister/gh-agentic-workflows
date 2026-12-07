@@ -144,6 +144,32 @@ fresh-runner continuation, distributed admission, deferred interviews or full
 generic-workflow migration. Evidence finalization and required-check acceptance
 remain independent of a valid submitted result.
 
+### Primary outcomes and reporting failures
+
+After the workflow graph returns a finished verdict, the host writes and reads back
+`primary-outcome.json` before report authorship/publication and final diagnostic
+closure. It contains the candidate outcome, completed progress snapshot, known
+source delivery and result contract. It is immutable evidence, not permission to
+replay an operation or a checkpoint that can resume execution.
+
+`result.json` remains the legacy combined report receipt after successful initial
+publication. If reporting or later evidence closure fails, the separate
+`invocation-finalization-failure.json` records that failure without changing a
+verified primary verdict to uncertain. Source effects retain their own journals.
+Inspection, deferred analysis, run inventory and progress checks expose the primary
+outcome separately from finalization. Executions predating the primary receipt keep
+their existing conservative interpretation. A failed overall job is still possible;
+neither its color nor a reporting error decides candidate acceptance.
+
+Evaluation submission errors identify the failing field, such as
+`findings[0]: expected string`, without echoing the rejected payload. The active
+agent can correct the shape while preserving its rejection. Existing submission
+allowances and immutable sealing still apply.
+
+This boundary does not yet provide report-only retry, automatic recovery routing,
+cross-run continuation or diagnostic-only recovery. Failures inside graph execution
+or its mandatory evidence/role closure still follow the existing interrupted path.
+
 ### Transient inference outages
 
 `pi-launch.ts` configures the pinned Pi's existing agent-level retry loop. The

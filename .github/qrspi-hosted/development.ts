@@ -62,9 +62,14 @@ export function resolveDevelopmentRequest(request: DevelopmentRequest, members: 
 }
 export type Evaluation = { role: Exclude<DevelopmentRole, "implementer">; sessionId: string; candidate: string; approval: "approve" | "reject"; summary: string; findings: string[] };
 export function evaluation(value: any, role: Evaluation["role"], sessionId: string, candidate: string): Evaluation {
-  assert(value?.candidate === candidate && ["approve", "reject"].includes(value.approval) && typeof value.summary === "string" &&
-    value.summary.length > 0 && value.summary.length <= 12000 && Array.isArray(value.findings) && value.findings.length <= 50 &&
-    value.findings.every((s: unknown) => typeof s === "string" && s.length <= 4000), "Evaluation requires explicit current-candidate approval and findings");
+  // Mechanical field paths are safe feedback; do not echo arbitrary payloads or
+  // infer/change the evaluator's semantic verdict while correcting its shape.
+  assert(value && typeof value === "object" && !Array.isArray(value), "Evaluation: expected object");
+  assert(value.candidate === candidate, "Evaluation candidate: expected the assigned current-candidate commit");
+  assert(["approve", "reject"].includes(value.approval), "Evaluation approval: expected approve or reject");
+  assert(typeof value.summary === "string" && value.summary.length > 0 && value.summary.length <= 12000, "Evaluation summary: expected nonempty string up to 12000 characters");
+  assert(Array.isArray(value.findings) && value.findings.length <= 50, "Evaluation findings: expected string[] with at most 50 entries");
+  value.findings.forEach((s: unknown, index: number) => assert(typeof s === "string" && s.length <= 4000, `Evaluation findings[${index}]: expected string up to 4000 characters`));
   return { role, sessionId, candidate, approval: value.approval, summary: value.summary, findings: value.findings };
 }
 export type DevelopmentProgress = {

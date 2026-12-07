@@ -5,6 +5,7 @@ import { digest, type PrivateStore } from "./storage.ts";
 import { nativeSummary } from "./analyze-native.ts";
 import { evaluators, developmentEvaluators } from "./development.ts";
 import { projectCacheSummary } from "./project-cache.ts";
+import { readDevelopmentOutcome } from "./development-invocation.ts";
 
 // Return selected constants, never native/provider prose or captured shell output.
 export function developmentFailure(message: unknown) {
@@ -15,6 +16,7 @@ export function developmentFailure(message: unknown) {
     ["Declared role setup failed", "setup-failed"],
     ["Implementation requires explicit changed paths", "invalid-implementation-receipt"],
     ["Evaluation requires explicit current-candidate", "invalid-evaluation-receipt"],
+    ["Evaluation ", "invalid-evaluation-receipt"],
     ["Worker changed its assigned commit", "worker-commit-changed"],
     ["Evaluator changed candidate source", "evaluator-source-changed"],
     ["Bound exceeded:", "evidence-bound-exceeded"],
@@ -38,6 +40,9 @@ export async function inspectDevelopment(store: PrivateStore, key: string, bindi
   assert(identity && digest(identity.binding) === digest(binding) && /^\d+-\d+$/.test(identity.executionId), "Development execution identity missing");
   const state = (await store.read(`${key}/progress.json`))?.value;
   assert(state && digest(state.binding) === digest(binding) && state.executionId === identity.executionId && Number.isSafeInteger(state.cycle) && state.cycle >= 0 && state.cycle <= (state.maxCycles === 1 ? 1 : state.maxCycles === 6 ? 18 : 12), "Development progress binding mismatch");
+  const primary = await readDevelopmentOutcome(binding, identity.executionId, async name => (await store.read(`${key}/${name}`))?.value);
+  const finalization = (await store.read(`${key}/invocation-finalization-failure.json`))?.value;
+  assert(!finalization || finalization.executionId === identity.executionId && digest(finalization.binding) === digest(binding), "Finalization binding mismatch");
   const agents: unknown[] = [];
   const roles = identity.request ? developmentEvaluators(identity.request) : evaluators;
   for (let cycle = 1; cycle <= state.cycle; cycle++) for (const role of ["implementer", ...roles]) {
@@ -89,7 +94,9 @@ export async function inspectDevelopment(store: PrivateStore, key: string, bindi
   observeEvents?.(events);
   const engine = (await store.read(`${key}/engine.json`))?.value;
   let engineStatus = "missing"; try { engineStatus = JSON.parse(engine.output).status; } catch {}
-  return { binding, status: state.status, cycle: state.cycle, currentStep: state.currentStep, nextStep: state.nextStep, candidate: state.candidate ?? null,
+  return { binding, status: primary?.state.status ?? state.status, cycle: state.cycle, currentStep: state.currentStep, nextStep: state.nextStep, candidate: primary?.state.candidate ?? state.candidate ?? null,
+    primaryOutcome: primary ? { reference: "primary-outcome.json", status: primary.state.status, delivery: primary.delivery.status } : null,
+    finalization: finalization ? { status: finalization.status, reporting: finalization.reporting, evidence: finalization.evidence } : null,
     engine: { status: ["completed", "failed", "aborted", "missing"].includes(engineStatus) ? engineStatus : "unknown", commit: engine?.specKitCommit ?? null },
     agents, evidence: { objects, events: events.length, spans: spans.length, failedSpans: spans.filter(s => s.status?.code === 2).length, failedOperations: failed, failures: failures.slice(0, 50), unresolvedOperations: active.size },
     providerRequestSpansAvailable: false, billingVerified: false, phaseApproval: false, replayAuthorized: false };

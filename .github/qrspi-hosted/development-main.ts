@@ -5,7 +5,7 @@ import { developmentContext, developmentBinding, developmentThread } from "./dev
 import { developmentRequest, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
-import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure } from "./development-invocation.ts";
+import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure, retainDevelopmentOutcome } from "./development-invocation.ts";
 import { inspectDevelopment } from "./development-inspect.ts";
 import { PrivateStore, digest } from "./storage.ts";
 import { GitHub } from "./github.ts";
@@ -101,24 +101,29 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     const sources = new Sources(workspace.root, home, workspace.members, github, !options.reviewBase, request.process);
     await save("source-vector.json", { members: workspace.members, manifest: workspace.manifest, request: resolvedRequest });
     const state = await runDevelopment(home, resolvedRequest, sources, binding, executionId, evidence, save, undefined, { read, definition: options.definition, reviewBase: options.reviewBase, delivery: options.reviewBase ? undefined : { read } });
-    await evidence.flush();
-    assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents delivery");
     state.currentStep = "deliver"; state.nextStep = "prepare-initial-review"; state.updatedAt = new Date().toISOString();
     await save("progress.json", state);
     const delivery = (await read("delivery.json") ?? { status: "blocked", reason: options.reviewBase ? "review-only-no-source-delivery" : state.status === "exhausted" ? "budget-exhausted" : "candidate-not-accepted", candidate: state.candidate, receipts: [] }) as DevelopmentDelivery;
     if (!await read("delivery.json")) await save("delivery.json", delivery);
     deliveryState = delivery.status;
+    const thread = developmentThread(binding), name = `threads/${thread}/development/${request.process}.md`;
+    const requestId = `development-${request.process}-${executionId}`;
+    const resultContract = { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
+      status: state.status, currentStep: "primary-outcome-retained", nextStep: "prepare-initial-review", cycle: state.cycle, candidate: state.candidate,
+      integration: state.integration, destination: state.destination,
+      testsPassed: state.history.at(-1)?.testsPassed === true, environmentCache: cacheReceipt, delivery, analysis: "pending", reviewRequestId: requestId,
+      evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })) };
+    // Persist truth before report authorship/publication and final diagnostic closure.
+    // The existing delivery path already requires its mandatory evidence barrier.
+    await retainDevelopmentOutcome(state, delivery, resultContract, read, save);
+    resultContract.currentStep = "initial-review-ready";
+    resultContract.nextStep = "deferred-evidence-analysis";
+    await evidence.flush();
+    assert(evidence.activeOperations() === 0, "Unresolved execution evidence prevents reporting");
     state.currentStep = "prepare-initial-review"; state.nextStep = "deferred-evidence-analysis";
     await save("progress.json", state);
     const draft = await authorDevelopmentReview({ home, docs, request, state, delivery, read, save, evidence });
     await evidence.flush(); assert(evidence.activeOperations() === 0, "Initial review author did not settle");
-    const thread = developmentThread(binding), name = `threads/${thread}/development/${request.process}.md`;
-    const requestId = `development-${request.process}-${executionId}`;
-    const resultContract = { schemaVersion: 2, workspace: binding.workspace, thread, process: request.process, executionId,
-      status: state.status, currentStep: "initial-review-ready", nextStep: "deferred-evidence-analysis", cycle: state.cycle, candidate: state.candidate,
-      integration: state.integration, destination: state.destination,
-      testsPassed: state.history.at(-1)?.testsPassed === true, environmentCache: cacheReceipt, delivery, analysis: "pending", reviewRequestId: requestId,
-      evaluations: state.evaluations.map(({ role, candidate, approval }) => ({ role, candidate, approval })) };
     await save("review-author/publication-intent.json", { requestId, name, draftHash: digest(draft), resultContract });
     const pin = await docs.save(name, `${draft.body}\n\n## Analysis status\n\nDeeper native/OTLP analysis and the semantic exit interview are pending.\n\n## Result contract\n\n\`\`\`json\n${JSON.stringify(resultContract)}\n\`\`\`\n`);
     const review = p.parseReviewRequest(JSON.stringify(developmentReviewRequest(state, draft, pin)));
@@ -133,8 +138,10 @@ export async function main(options: { definition?: string; reviewBase?: string; 
     console.log(JSON.stringify({ delivery: delivery.status, candidate: state.candidate, reviewUrl: publication.link, analysis: "pending" }));
     assert(options.reviewBase || delivery.status === "delivered", "Development did not deliver source; blocked review and evidence retained");
     return { status: "completed", acceptance: state.status, candidate: state.candidate, reportUrl: publication.link, reference: key, resultContract };
-  }, () => evidence.close(), async error => {
-    await retainDevelopmentInvocationFailure(binding, executionId, read, save);
+  }, () => evidence.close(), async (error, stage) => {
+    const failure = await retainDevelopmentInvocationFailure(binding, executionId, read, save, stage);
+    const progress = await read("progress.json").catch(() => undefined);
+    if (progress) await project(progress, { delivery: failure.retainedDelivery?.status, reporting: failure.reporting, finalization: "failed" }, true);
     // Expensive native/OTLP decoding belongs to the dependent analysis job.
     console.error(JSON.stringify(await reportFailure("orchestrator", error, () => store.put(`${key}/errors/${executionId}.json`,
       { message: error instanceof Error ? error.message : "Development failure", publication: privateCommandDiagnostic(error) }, { create: true }, AbortSignal.timeout(5000)))));
