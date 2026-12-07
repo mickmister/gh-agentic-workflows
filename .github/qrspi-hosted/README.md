@@ -389,3 +389,42 @@ later loop cases. No live GitHub acceptance, cross-job private-S3 recovery, full
 or independent fresh-runner qualification was performed. Synthetic inference still
 uses unverified compatibility model metadata defaults. Setup declarations and
 production authority boundaries are unchanged.
+
+### Cycle-5 handoff: fixture-owner action is still required
+
+Source revision base: `a106b5e6d3a74e85238f7cdf95556281d174c4d5`.
+The runtime pin is not this source pin. No implementation or authority change is
+needed to accommodate the obsolete fixture. The required edit remains outside
+lane A's owned paths. The parent must authorize the owner of
+`development-retention.test.ts` to make these changes before another acceptance
+attempt:
+
+1. Set `development.readResult = async key => objects.get(key)` after constructing
+   `Development` and before calling `freeze`.
+2. Replace the assertion that publication leaves no `candidate-bundle.json` with
+   assertions that both publication modes retain a closure for the exact candidate
+   and a matching `candidate-retention.json` reference/digest. Verify private
+   readback completes before the push, not just that a map entry exists.
+3. Keep the entire intent/cancellation/lost-response/publication-readback/receipt
+   matrix, evaluator-order checks and prohibition on repeated publication. Do not
+   skip the fixture or relax the production readback requirement.
+
+Cycle-5 verification reproduced the blocker, rather than treating prior evidence
+as a new pass. Both `npm ci` commands (hosted and workflow-tools), frozen uv sync
+with Python 3.12.16 and hosted `npm run check` passed. The 12-file targeted selection
+ran with `WORKFLOW_SPECIFY` pointing at the newly synced pinned executable and
+`node --experimental-strip-types --test --test-concurrency=1`: **57 passed,
+1 failed**, exit 1, none skipped/cancelled. The sole failure is still
+`development-retention.test.ts:49`, at the required readback guard in
+`development.ts:387`; its later loop cases did not run. The owned 14 retention
+cases, diagnostics/cancellation, repair unit/native, permissions, result-completion
+unit/native, source-path-repair unit/native and delivery checks passed.
+
+Tooling was already available at CI-native Node 22.23.4 and uv 0.13.7; existing npm
+and uv locks were reused without setup declaration changes or ad-hoc tool installs.
+The native witnesses used Spec Kit `980b3d027f4bd7958c35f97f618d854b41320e3f`
+and Pi 1.5.2 with loopback synthetic inference. Compatibility model metadata remains
+unverified. No live GitHub acceptance, cross-job S3 recovery, full CI or independent
+fresh-runner qualification was performed. The lane-B binding requirements and
+exported repair/closure contracts above remain unchanged. This handoff does not
+approve the candidate or close the owning Bead.
