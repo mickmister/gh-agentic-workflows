@@ -2,7 +2,7 @@
 // Python dependency. This is not a QRSPI runner or a replacement scheduler.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync, existsSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,11 @@ mkdirSync(output, { recursive: true });
 
 type Case = { name: string; model: string; cfg?: string; failure?: string; trace?: string };
 const cases: Case[] = [
+  { name: 'local-recovery', model: 'LocalRecovery' },
+  { name: 'local-recovery-early-publish', model: 'LocalRecovery', cfg: 'MUTATION="early-publish"', failure: 'CheckpointAfterJoinAndDrain' },
+  { name: 'local-recovery-ordinary-put', model: 'LocalRecovery', cfg: 'MUTATION="ordinary-put"', failure: 'OneClaimWinner' },
+  { name: 'local-recovery-generation', model: 'LocalRecovery', cfg: 'MUTATION="generation-follows-fence"', failure: 'StableLogicalGeneration' },
+  { name: 'local-recovery-stale-writer', model: 'LocalRecovery', cfg: 'MUTATION="stale-writer"', failure: 'StaleAuthorityDenied' },
   { name: 'qualify-positive', model: 'Qualification' },
   { name: 'qualify-safety-negative', model: 'Qualification', cfg: 'BAD_SAFETY=True', failure: 'NamedSafety' },
   { name: 'qualify-witness-negative', model: 'Qualification', cfg: 'BAD_WITNESS=True', failure: 'Reachability' },
@@ -159,6 +164,8 @@ for (const c of cases.filter(c => selected.size === 0 || selected.has(c.name))) 
     nodes: r.text.match(/Nodes: (\d+), queued: 0/)?.[1] ? Number(r.text.match(/Nodes: (\d+), queued: 0/)![1]) : null,
     states: r.text.match(/Unique states: (\d+)/)?.[1] ? Number(r.text.match(/Unique states: (\d+)/)![1]) : null,
     logSha256: digest(join(dir, 'checker.log')),
+    // The qualified checker omits optional DOT output for large graphs.
+    graphSha256: !c.failure && existsSync(join(dir, 'graph/graph.dot')) ? digest(join(dir, 'graph/graph.dot')) : undefined,
     traceSha256,
   };
   results.push(row);

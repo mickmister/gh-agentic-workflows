@@ -1,0 +1,19 @@
+schema_version: '1.0'
+workflow:
+  id: proof-capture
+  name: Capture seam comparison (deterministic, no inference)
+  version: 0.0.1
+steps:
+  - id: prompt-capture
+    type: prompt
+    integration: pi
+    prompt: literal ordinary prose
+    capture: true
+    capture_max_bytes: 4096
+    timeout: 10
+  - id: shell-capture
+    type: shell
+    strict: true
+    timeout: 10
+    output_format: json
+    run: 'node --experimental-strip-types "$PROOF_SOURCE/capture-double.ts" shell'

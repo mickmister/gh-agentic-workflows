@@ -34,6 +34,16 @@ decision-relevant content.
 - Give the form a concise `goal`. Every question needs a clear title and description
   with relevant facts, settled requirements and prior reasoning. Put option-specific
   context in choice descriptions. Use stable, contextual question/choice IDs.
+- Ground code-related decisions in actual repository files and symbols. Include
+  small existing-code excerpts in the relevant question or choice descriptions
+  when they help explain the decision. Explain the current mechanism, why a change
+  is needed and the proposed effect. Label proposed code or syntax as proposed,
+  not implemented or supported. Several small blocks across files can be clearer
+  than one large excerpt; do not add source dumps to unrelated discussions.
+- Keep each form independently understandable, including when several forms share
+  a document. Include the decision-relevant code context and alternatives in each
+  form; links and companion documents cannot replace it. Preserve exact reviewed
+  revision pins and distinguish current evidence from uncommitted proposals.
 - Ask only useful unresolved questions; do not reopen answered policies or turn
   discussion into phase approval. Preserve relevant reviewer concerns and useful
   original wording/attribution.
@@ -115,9 +125,13 @@ not shown above; the pinned production schema remains authoritative.
    A document-only packet suffices when no decision is outstanding. Validate using
    production `parseRecord` and `parseReviewRequest`; reject invalidated forms and
    mismatched form/member/Bead identities.
-3. Check authoring quality: can the reviewer discuss the decision using only the
-   questions and choices? Does every substantive choice include meaningful
-   `prosAndCons`? Fix omissions before publication without filler or new approval gates.
+3. Check authoring quality: can the reviewer discuss each decision using only that
+   form's questions and choices? For code-related decisions, do actual file/symbol
+   references and small relevant excerpts explain the current mechanism, need for
+   change and proposed effect? Is proposed syntax clearly labeled, with no claim
+   of unsupported runtime behavior? Does every substantive choice include meaningful
+   `prosAndCons`? Verify excerpts against their cited source and preserve exact
+   reviewed pins. Fix omissions without filler, source dumps or new approval gates.
 4. Publish new members create-only. Pin actual receipt resource/blob/snapshot values
    in the manifest, read exact pinned bytes back and revalidate. Publish the manifest
    with the review CLI; verify the request receipt and every member.
