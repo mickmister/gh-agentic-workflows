@@ -3,3 +3,6 @@ __pycache__/
 
 # Local linked worktrees are repository checkouts, not source artifacts.
 /worktrees/
+
+# Project-local Vite+ tooling.
+/node_modules/

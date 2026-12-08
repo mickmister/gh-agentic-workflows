@@ -7,7 +7,8 @@
   },
   "scripts": {
     "test": "tsx --test *.test.ts",
-    "check": "tsc --noEmit",
+    "check": "vp check --no-fmt . --type-aware --type-check",
+    "check:tsc": "tsc --noEmit",
     "workflow": "node --experimental-strip-types workflow.ts",
     "test:workflow": "node --experimental-strip-types --test workflow-cli.test.ts"
   },

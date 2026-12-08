@@ -1,7 +1,7 @@
 name: QRSPI runtime checks
 on:
   push:
-    paths: ['.github/qrspi-hosted/**', '.github/qrspi-spec-kit/**', '.github/development/**', 'packages/workflow-tools/**', '.github/workflows/qrspi-*.yml', '.github/workflows/development-*.yml', '.github/workflows/workspace-setup.yml']
+    paths: ['package.json', 'package-lock.json', 'vite.config.ts', 'poc/workflow-v2-proof/**', 'runner/**', '.github/qrspi-hosted/**', '.github/qrspi-spec-kit/**', '.github/development/**', 'packages/workflow-tools/**', '.github/workflows/qrspi-*.yml', '.github/workflows/development-*.yml', '.github/workflows/workspace-setup.yml']
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.23.4'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run lint
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: .github/qrspi-hosted
       - run: npm ci --ignore-scripts --no-audit --no-fund
