@@ -26,6 +26,7 @@ export function modelDefinition(id: string) {
 }
 const warned = new Set<string>();
 export function modelPolicy(id: string, configuration = process.env.WORKFLOW_MODEL_METADATA) {
+  // oxlint-disable-next-line no-control-regex -- Reject control characters in model identifiers.
   assert(typeof id === "string" && id.trim().length > 0 && id.length <= 200 && !/[\s\x00-\x1f]/.test(id), "Invalid inference model ID");
   let profiles: Record<string, any> = {};
   if (configuration?.trim()) {

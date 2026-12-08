@@ -6,6 +6,7 @@ export function object(v: any, keys: string[], required = keys): void {
   assert(v && typeof v === 'object' && !Array.isArray(v), 'Expected object');
   assert(Object.keys(v).every(k => keys.includes(k)) && required.every(k => Object.hasOwn(v, k)), 'Unknown or missing field');
 }
+// oxlint-disable-next-line no-control-regex -- Input validation deliberately rejects all control characters.
 export function text(v: any): asserts v is string { assert(typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\x00-\x1f]/.test(v), 'Invalid text'); }
 export function path(v: any): asserts v is string { text(v); assert(/^[\w./-]+$/.test(v) && !v.startsWith('/') && !v.split('/').some(p => p === '..' || p === '.' || !p), 'Invalid relative path'); }
 export function pin(v: any, workflow = false) {

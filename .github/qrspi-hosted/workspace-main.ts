@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { assert, validateSeed, slug, admissionIdentity, checkScope, approve, frontmatter, validateSetupAction, type Binding, type Checkpoint, type Pin, type Receipt } from "./core.ts";
+import { assert, validateSeed, slug, admissionIdentity, checkScope, approve, validateSetupAction, type Binding, type Checkpoint, type Pin, type Receipt } from "./core.ts";
 import { PrivateStore, digest } from "./storage.ts";
 import { Documents, protocol, publish } from "./documents.ts";
 import { authenticateReceipt } from "./identity.ts";

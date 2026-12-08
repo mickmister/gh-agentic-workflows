@@ -117,7 +117,7 @@ export async function executePrepared(prepared: Omit<Awaited<ReturnType<typeof p
   await writeFile(join(root,'native-config.json'),JSON.stringify(native),{mode:0o600,flag:'wx'});
   const env: NodeJS.ProcessEnv = {PATH:process.env.PATH,HOME:root,LANG:'C.UTF-8'};
   const capability = join(root,'capability-entry');
-  await writeFile(capability, '#!/bin/sh\n[ \"$1\" = test ] || exit 1\nshift\nexec env -i PATH='+quote(process.env.PATH ?? '')+' HOME='+quote(root)+' LANG=C.UTF-8 '+quote(process.execPath)+' --test \"$@\"\n',{mode:0o700,flag:'wx'});
+  await writeFile(capability, '#!/bin/sh\n[ "$1" = test ] || exit 1\nshift\nexec env -i PATH='+quote(process.env.PATH ?? '')+' HOME='+quote(root)+' LANG=C.UTF-8 '+quote(process.execPath)+' --test "$@"\n',{mode:0o700,flag:'wx'});
   env.WORKFLOW_CAPABILITY=capability;
   if(hasPi) {
     await configurePi(root,{setEnvironment:false});

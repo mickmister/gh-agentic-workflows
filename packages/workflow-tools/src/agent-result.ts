@@ -37,7 +37,7 @@ export class AgentResult {
   private attempted?: SealedResult;
   readonly binding: ResultBinding;
   private store: {
-    read(): Promise<unknown | undefined>; write(record: SealedResult): Promise<unknown>;
+    read(): Promise<unknown>; write(record: SealedResult): Promise<unknown>;
   };
   private validate: (payload: any) => unknown;
   private signal: AbortSignal;

@@ -7,7 +7,8 @@ import { createPiTools } from '../src/pi.ts';
 import { createMcpServer } from '../src/mcp.ts';
 import { resolvePolicies } from '../src/contracts.ts';
 
-const test = (title: string, fn: () => void | Promise<void>) => nodeTest(title, { timeout: 5000 }, fn);
+// Registration is fire-and-forget; node:test owns failures and completion.
+const test = (title: string, fn: () => void | Promise<void>) => { void nodeTest(title, { timeout: 5000 }, fn); };
 
 const sha = 'a'.repeat(40), head = 'b'.repeat(40);
 const intent = { workspace: 'workspace-a', key: 'review-a', workflow: 'review', input: { task: 'Review both repositories', changes: [{ repo: 'api', base: sha, head }] } };

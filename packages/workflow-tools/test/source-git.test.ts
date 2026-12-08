@@ -237,7 +237,7 @@ setInterval(()=>{},1000);
       // delivery and the OS/init reaping those descendants are asynchronous.
       // Require eventual disappearance, not an impossible same-tick guarantee;
       // persistent leaks still fail this bounded real-process assertion.
-      await waitFor(async () => pids.every(gone), `surviving alias/descendant after cleanup deadline: ${pids}`);
+      await waitFor(async () => pids.every(gone), `surviving alias/descendant after cleanup deadline: ${pids.join(',')}`);
       assert.equal(await treeDigest(f.root), before);
     } finally {
       controller.abort(reason);

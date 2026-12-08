@@ -30,5 +30,5 @@ export async function specKitWorkspaceTurn(home: string, prompt: string, d: Omit
       } catch (error) { throw Object.assign(new Error("Canonical worker failed; inspect retained native evidence", { cause: error }), { sessionId: session.id }); }
       finally { active.delete(pending); await rm(workerHome, { recursive: true, force: true }); }
     } }, parent, archive, record, evidence, { ...options, signal, definition: "workspace" });
-  } finally { controller.abort(new Error("Parent mini-workflow ended")); await Promise.allSettled([...active]); }
+  } finally { controller.abort(new Error("Parent mini-workflow ended")); await Promise.allSettled(active); }
 }

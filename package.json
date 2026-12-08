@@ -4,8 +4,9 @@
   "type": "module",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
-    "lint": "vp check --no-fmt .github/qrspi-hosted packages/workflow-tools poc/workflow-v2-proof runner",
-    "check": "npm run lint && npm run check --prefix packages/workflow-tools && npm run check --prefix .github/qrspi-hosted"
+    "lint": "vp check --no-fmt --deny-warnings .github/qrspi-hosted packages/workflow-tools poc/workflow-v2-proof runner",
+    "check:v2": "vp check --no-fmt --deny-warnings poc/workflow-v2-proof --type-aware --type-check",
+    "check": "npm run lint && npm run check --prefix packages/workflow-tools && npm run check --prefix .github/qrspi-hosted && npm run check:v2"
   },
   "devDependencies": { "vite-plus": "1.8.0" }
 }

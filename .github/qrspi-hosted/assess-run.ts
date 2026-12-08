@@ -44,7 +44,7 @@ export async function assessRun(d: Inputs) {
   if (toolFailures) warnings.push(`${toolFailures} failed tool result(s) were retained`);
   const status = d.outcome !== "success" ? "process-failed" : checkpoint && nativeComplete && unresolved === 0 ? "checkpoint-ready" : "verification-incomplete";
   return { status, checkpoint, warnings, evidence: {
-    nativeSessions: [...new Set(records.flatMap((r: any) => r.nativeSessions ?? []))].length,
+    nativeSessions: new Set(records.flatMap((r: any) => r.nativeSessions ?? [])).size,
     toolCalls: records.reduce((n: number, r: any) => n + (r.toolCalls ?? 0), 0), toolFailures,
     hostSpans: execution?.evidenceAvailable ? execution.otel.spans : null,
     failedSpans: execution?.evidenceAvailable ? execution.otel.failedSpans : null,

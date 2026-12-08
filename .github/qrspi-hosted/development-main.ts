@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { assert } from "./core.ts";
 import { developmentContext, developmentBinding, developmentThread } from "./development-context.ts";
-import { developmentRequest, resolveDevelopmentRequest, developmentEvaluators } from "./development.ts";
+import { developmentRequest, resolveDevelopmentRequest } from "./development.ts";
 import { runDevelopment } from "./development-run.ts";
 import { saveTerminalEvidence } from "./terminal-evidence.ts";
 import { finalizeDevelopmentInvocation, retainDevelopmentInvocationFailure, retainDevelopmentOutcome } from "./development-invocation.ts";

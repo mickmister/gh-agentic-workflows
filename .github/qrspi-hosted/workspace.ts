@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, existsSync } from "node:fs";
-import { resolve, relative, isAbsolute, join } from "node:path";
+import { resolve, relative, isAbsolute } from "node:path";
 import { assert } from "./core.ts";
 
 export type Member = { path: string; repository: string; branch: string; commit: string };
@@ -26,7 +26,7 @@ export function manifestMembers(manifest: Manifest, workspace: string): Omit<Mem
     assert(typeof item.path === "string" && /^[\w.-]+(?:\/[\w.-]+)*$/.test(item.path) &&
       !item.path.split("/").some(p => p.startsWith(".")), "Invalid member path");
     assert(typeof item.branch === "string" && item.branch.startsWith("refs/heads/") && item.branch !== "refs/heads/" &&
-      !/[\s~^:?*\[\\]/.test(item.branch) && !item.branch.includes("..") && !item.branch.endsWith("/"), "Member needs a configured branch");
+      !/[\s~^:?*[\\]/.test(item.branch) && !item.branch.includes("..") && !item.branch.endsWith("/"), "Member needs a configured branch");
     const origin = item.remotes.filter(r => r.name === "origin");
     assert(origin.length === 1, "Member requires one explicit origin");
     const url = new URL(origin[0].url);

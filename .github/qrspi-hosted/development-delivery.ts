@@ -4,7 +4,7 @@ import { localGit } from "./workspace.ts";
 import type { Sources, Task } from "./source.ts";
 import { evaluators, type DevelopmentProgress, type Evaluation } from "./development.ts";
 
-type Read = (key: string) => Promise<unknown | undefined>;
+type Read = (key: string) => Promise<unknown>;
 type Save = (key: string, value: unknown) => Promise<unknown>;
 type Intent = { schemaVersion: 1; binding: DevelopmentProgress["binding"]; executionId: string;
   repository: string; branch: string; candidate: string; operation: string; args: unknown };
@@ -19,7 +19,7 @@ export type DevelopmentDelivery = {
  * The caller owns admission; this journal does not claim distributed exactly-once.
  */
 async function effect(key: string, intent: Intent, read: Read, save: Save,
-  perform: () => Promise<unknown>, observe: () => Promise<any | undefined>, signal?: AbortSignal): Promise<Receipt | undefined> {
+  perform: () => Promise<unknown>, observe: () => Promise<any>, signal?: AbortSignal): Promise<Receipt | undefined> {
   const prior = await read(`${key}/intent.json`);
   if (prior !== undefined) assert(digest(prior) === digest(intent), "Delivery intent binding changed; inspect without replay");
   const receipt: any = await read(`${key}/receipt.json`);

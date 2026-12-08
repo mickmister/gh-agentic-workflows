@@ -52,7 +52,7 @@ test("only signed receipts can cause an import; cache hit requires verified matc
 
 test("only missing receipts are misses; auth, transport and signature errors never become hits or misses", async () => {
   const { recipe, receipt, envelope } = fixture();
-  const ports = { read: async (): Promise<unknown | undefined> => undefined,
+  const ports = { read: async (): Promise<unknown> => undefined,
     copy: async () => { throw new Error("unexpected import"); }, verify: async () => {}, inspect: async () => ({ narHash: receipt.narHash }) };
   assert.equal((await prefetchCache(recipe, ports)).status, "miss");
   await assert.rejects(prefetchCache(recipe, { ...ports, read: async () => { throw new Error("AccessDenied"); } }), /AccessDenied/);

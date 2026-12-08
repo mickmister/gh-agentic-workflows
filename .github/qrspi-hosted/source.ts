@@ -39,7 +39,7 @@ export async function files(root: string, args: any, writable: boolean) {
   await writeFile(readable(root, args.path), args.content);
   return { written: args.path };
 }
-export async function command(root: string, home: string, argv: string[], seconds: number | undefined = undefined,
+export async function command(root: string, home: string, argv: string[], seconds?: number,
   options: { signal?: AbortSignal; log?: (value: unknown) => Promise<void>; allowUnlimited?: boolean; outputBytes?: number } = {}) {
   // Owned workflow commands inherit their enclosing cancellation/deadline.
   // Other callers retain the bounded standalone default unless they opt in.

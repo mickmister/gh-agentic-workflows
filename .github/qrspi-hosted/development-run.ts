@@ -15,7 +15,7 @@ import type { ExecutionEvidence } from "./execution.ts";
 import { executionTimeoutMs } from "./execution-policy.ts";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-export type WorkflowOptions = { reviewBase?: string; definition?: string; inputs?: Record<string, unknown>; timeoutMs?: number; read?: (key: string) => Promise<unknown | undefined>; delivery?: { read: (key: string) => Promise<unknown | undefined> } };
+export type WorkflowOptions = { reviewBase?: string; definition?: string; inputs?: Record<string, unknown>; timeoutMs?: number; read?: (key: string) => Promise<unknown>; delivery?: { read: (key: string) => Promise<unknown> } };
 export async function runDevelopment(home: string, request: DevelopmentRequest, sources: Sources, binding: Binding,
   executionId: string, evidence: ExecutionEvidence, save: (key: string, value: unknown) => Promise<unknown>, signal?: AbortSignal,
   options: WorkflowOptions = {}) {
@@ -102,6 +102,8 @@ export async function runDevelopment(home: string, request: DevelopmentRequest, 
         await attempt(() => development.progress(development.hasPendingResults ? "result-pending" : "execution-interrupted",
           development.hasPendingResults ? "inspect-exact-session-result-pending" : "inspect-retained-evidence-no-blind-replay"));
         if (retained && status !== "uncertain") await attempt(saveEngine);
+        // Finalization failures must supersede a provisional successful return.
+        // oxlint-disable-next-line no-unsafe-finally
         throw failure;
       }
     } finally {

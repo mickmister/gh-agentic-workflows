@@ -36,7 +36,6 @@ for(const path of ['runner/src','runner/fixtures','runner/docker','runner/agent/
 for(const file of ['.github/qrspi-spec-kit/pyproject.toml','.github/qrspi-spec-kit/uv.lock'])sourceDigest.update(await readFile(join(root,file)));
 const sourceHash=sourceDigest.digest('hex');
 const images=Object.fromEntries(variants.map(v=>[v,`portable-nix-benchmark:${sourceHash.slice(0,12)}-${v}`]));
-let failure:unknown;
 try{
   const host=JSON.parse((await exec(['docker','info','--format','{{json .}}'])).stdout);
   await writeFile(join(output,'host.json'),JSON.stringify({architecture:host.Architecture,os:host.OperatingSystem,kernel:host.KernelVersion,docker:host.ServerVersion,cpu:host.NCPU,memoryBytes:host.MemTotal,platform:lock.platform,sourceHash,images},null,2),{mode:0o600});
@@ -100,5 +99,5 @@ try{
     }
     console.log(JSON.stringify({output,results:results.map(r=>({variant:r.variant,status:r.status,milestones:r.milestones})),winner:null},null,2));
   }
-}catch(e){failure=e;await writeFile(join(output,'failure.json'),JSON.stringify({error:String(e)},null,2),{mode:0o600});console.error(`Benchmark failed; private diagnostics: ${output}`);process.exitCode=1;}
+}catch(e){await writeFile(join(output,'failure.json'),JSON.stringify({error:String(e)},null,2),{mode:0o600});console.error(`Benchmark failed; private diagnostics: ${output}`);process.exitCode=1;}
 finally{trace.save();}

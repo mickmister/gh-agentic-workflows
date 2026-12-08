@@ -1,7 +1,7 @@
 import { deliverDevelopment } from "./development-delivery.ts";
 import { randomUUID } from "node:crypto";
 import { sourceChanges } from "./run-changes.ts";
-import { mkdir, mkdtemp, rm, copyFile, readFile, writeFile, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, copyFile, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assert } from "./core.ts";
@@ -101,8 +101,8 @@ export class Development {
   readonly request: ResolvedDevelopmentRequest; readonly sources: Sources; readonly home: string; readonly executionId: string;
   readonly evidence: ExecutionEvidence; readonly save: (key: string, value: unknown) => Promise<unknown>; readonly signal: AbortSignal;
   readonly reviewBase?: string;
-  delivery?: { read: (key: string) => Promise<unknown | undefined> };
-  readResult?: (key: string) => Promise<unknown | undefined>;
+  delivery?: { read: (key: string) => Promise<unknown> };
+  readResult?: (key: string) => Promise<unknown>;
   constructor(request: DevelopmentRequest, sources: Sources, home: string,
     binding: Binding, executionId: string, evidence: ExecutionEvidence,
     save: (key: string, value: unknown) => Promise<unknown>, signal: AbortSignal,

@@ -25,6 +25,7 @@ export interface CheckpointObjects {
   writeCheckpoint(value: Checkpoint): Promise<void>;
 }
 function safePath(path: string) {
+  // oxlint-disable-next-line no-control-regex -- Checkpoint paths must reject control bytes.
   if (!path || path.length > 2000 || path.split('/').some(p => !p || p === '.' || p === '..' || p === '.git' || /[\\\x00-\x1f]/.test(p))) throw new Error('Unsafe checkpoint path');
 }
 export function decodeCheckpoint(body: string): Checkpoint {

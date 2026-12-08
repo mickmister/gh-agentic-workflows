@@ -5,7 +5,7 @@
   "type": "module",
   "engines": { "node": ">=22.19.0" },
   "scripts": {
-    "check": "vp check --no-fmt . --type-aware --type-check",
+    "check": "vp check --no-fmt --deny-warnings . --type-aware --type-check",
     "check:tsc": "tsc --noEmit",
     "test": "node --max-old-space-size=192 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
     "bundle": "node --max-old-space-size=192 bundle.mjs"

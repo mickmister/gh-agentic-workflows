@@ -1,8 +1,8 @@
 import {execFileSync} from 'node:child_process';
 import {parse} from 'yaml';
 import {assert} from './core.ts';
-import {object,path,validateRequest,digest,type Request} from './workflow-contract.ts';
-import {Runs,type Provider,type Record as RunRecord} from './workflow-run.ts';
+import {object,path,validateRequest,digest} from './workflow-contract.ts';
+import {Runs,type Provider} from './workflow-run.ts';
 import type {Host} from './workflow-operation.ts';
 export type ActionsConfig={repository:string;ref:string;workspace:{handle:string;ref:string};context:unknown;allowSourceEffects:boolean;actorId?:number};
 export type ActionsAPI=(path:string,method?:string,body?:unknown,signal?:AbortSignal)=>Promise<any>;

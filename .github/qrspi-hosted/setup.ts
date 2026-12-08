@@ -50,7 +50,7 @@ export class SetupWorkflows {
     const request = await this.store.read(`${args.launch}/request.json`);
     assert(request && JSON.stringify(request.value.binding) === JSON.stringify(this.binding), "Unknown setup launch");
     const deadline = Date.now() + (operation === "wait" ? 240000 : 0);
-    do {
+    for (;;) {
       const result = await this.store.read(`${args.launch}/result.json`);
       if (result) {
         assert(["success", "failure"].includes(result.value.outcome), "Invalid setup result outcome");
@@ -67,6 +67,6 @@ export class SetupWorkflows {
       }
       if (Date.now() >= deadline) return { launch: args.launch, outcome: "pending", replayAuthorized: false };
       await new Promise(resolve => setTimeout(resolve, 5000));
-    } while (true);
+    }
   }
 }

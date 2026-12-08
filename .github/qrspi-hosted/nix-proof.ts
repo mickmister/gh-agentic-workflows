@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -107,7 +107,7 @@ async function consumer() {
   assert.equal((await execute(`${expected.probe}/bin/agentic-nix-probe`, [])).stdout.trim(), probeMarker);
   await nix(["store", "verify", "--sigs-needed", "1", expected.probe]);
   const node = await nix(["--offline", "develop", expected.shellProfile, "--command", "node", "--version"]);
-  assert(/^v22\./.test(node.stdout.trim()), "Imported environment cannot run offline");
+  assert(node.stdout.trim().startsWith('v22.'), "Imported environment cannot run offline");
   const closure = JSON.parse((await nix(["path-info", "--recursive", "--json", expected.probe, expected.shellProfile])).stdout);
   await store.put(`${base}/consumer.json`, { sourceSha: env.GITHUB_SHA, run, attempt, probe: expected.probe,
     nativeS3Import: true, unsignedRejected: true, wrongKeyRejected: true, offlineShell: true, node: node.stdout.trim(), closure, metrics,
@@ -179,7 +179,7 @@ async function replay() {
   await nix(["flake", "check", "--no-update-lock-file"], { cwd: app });
   const probe = await nix(loopCommands.missing.slice(1), { cwd: app }); assert.equal(probe.stdout.trim(), probeMarker);
   const node = await nix(["develop", ".#web", "--no-update-lock-file", "--command", "node", "--version"], { cwd: app });
-  assert(/^v22\./.test(node.stdout.trim()));
+  assert(node.stdout.trim().startsWith('v22.'));
   assert.equal(localGit(app, ["status", "--porcelain"]), "", "Replay mutated exact candidate");
   await store.put(`${base}/replay.json`, { sourceSha: env.GITHUB_SHA, run, attempt, candidate: expected.candidate,
     freshJob: true, cleanHome: true, exactCandidate: true, node: node.stdout.trim(), metrics }, { create: true });

@@ -7,7 +7,7 @@ test("PR authority is repository-scoped and cached separately from contents-writ
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const issued: any[] = [];
   const transport = async (url: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(url)).pathname;
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
     if (path === "/repos/owner/repo/installation") return Response.json({ id: 10 });
     assert.equal(path, "/app/installations/10/access_tokens");
     assert.equal(init?.method, "POST"); issued.push(JSON.parse(init!.body as string));

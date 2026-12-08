@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { configurePi } from "./pi.ts";
 import { inspectSmoke, smokeNative, smokeHistory } from "./spec-kit-smoke.ts";
-import { command, git, SmokeTools, roles, type SmokeRole } from "./spec-kit-smoke-tools.ts";
+import { git, SmokeTools, roles, type SmokeRole } from "./spec-kit-smoke-tools.ts";
 
 const source = "export function slugify(input: string): string { return input.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }\n";
 const tests = "import {test} from 'node:test'; import assert from 'node:assert/strict'; import {slugify} from './slug.ts'; test('normalizes separators, case, digits and empty input',()=>{assert.equal(slugify(' A__B 12! '),'a-b-12'); assert.equal(slugify('!!!'),''); assert.equal(slugify(''),'');});\n";

@@ -82,8 +82,8 @@ test('only a released coherent generation can be claimed; two fresh owners have 
 test('lost checkpoint publication acknowledgement reconciles by read, never grants duplicate claim', async () => {
   const f = fixture(), active = await f.active();
   const stopped = await f.recovery.quiesce(active, f.owner, 1, digest('joined'));
-  const replace = f.store.replace;
-  f.store.replace = async (...args) => { const row = await replace(...args); throw new Error('lost publication response'); };
+  const replace = f.store.replace.bind(f.store);
+  f.store.replace = async (...args) => { await replace(...args); throw new Error('lost publication response'); };
   await assert.rejects(f.recovery.publish(stopped, f.owner, 1, f.bundle(stopped)), /lost publication/);
   f.store.replace = replace;
   const retained = (await f.store.read(stopped.value.receipt.id))!;
@@ -97,7 +97,7 @@ test('cancellation and deadline crossing during checkpoint I/O prevent publicati
   for (const stage of ['publish-cancel', 'publish-deadline', 'claim-cancel', 'claim-deadline'] as const) {
     const f = fixture();
     const row = stage.startsWith('publish') ? await f.recovery.quiesce(await f.active(), f.owner, 1, digest('joined')) : await f.published();
-    const original = f.store.readCheckpoint;
+    const original = f.store.readCheckpoint.bind(f.store);
     f.store.readCheckpoint = async (...args) => {
       const value = await original(...args);
       if (stage.endsWith('cancel')) await f.authority.update(row, { cancellationRequested: true });
@@ -167,7 +167,7 @@ test('clock high-water survives fresh authority and cannot move backward across 
   const fresh = new RecoveryAuthority(f.authority, f.store, () => 1500);
   await assert.rejects(fresh.publish(stopped, f.owner, 1, f.bundle(stopped)), /clock moved backward/);
   f.time(3000);
-  const read = f.store.readCheckpoint;
+  const read = f.store.readCheckpoint.bind(f.store);
   f.store.readCheckpoint = async (...args) => { const value = await read(...args); f.time(2500); return value; };
   await assert.rejects(f.recovery.publish(stopped, f.owner, 1, f.bundle(stopped)), /clock moved backward/);
   assert.equal((await f.store.read(active.value.receipt.id))!.value.recovery!.state, 'quiesced');

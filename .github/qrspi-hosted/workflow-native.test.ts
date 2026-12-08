@@ -100,7 +100,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       const executed=parse(await readFile(join(execution,'workflow.yml'),'utf8'));
       assert.deepEqual(executed.steps,prepared.graph.steps,'native control flow, prompts and models must not be compiled or rewritten');
       const sessions=await readdir(join(execution,'pi-sessions'));assert.equal(sessions.length,2);
-      const roles=await Promise.all(sessions.map(async id=>JSON.parse(await readFile(join(execution,'pi-sessions',id,'identity.json'),'utf8')).role));
+      const roles: string[]=await Promise.all(sessions.map(async id=>JSON.parse(await readFile(join(execution,'pi-sessions',id,'identity.json'),'utf8')).role));
       assert.deepEqual(roles.sort(),name==='beta'?['author','investigator']:[name+'-reader',name+'-skeptic']);
       for(const id of sessions) {
         const dir=join(execution,'pi-sessions',id);
@@ -285,7 +285,7 @@ test('native development edits only isolated authorized source; graph owns revie
     assert.equal(result.methodologyAcceptance,null);
     assert.equal(await readFile(join(execution,'agents/development/value.mjs'),'utf8'),'export const value = 42;');
     assert.equal(await readFile(join(dir,'value.mjs'),'utf8'),'export const value = 0;\n','operator checkout remains unchanged');
-    assert.deepEqual([...new Set(calls.map(c=>c.model))].sort(),['implementation-model','review-model']);
+    assert.deepEqual([...new Set(calls.map(c=>c.model as string))].sort(),['implementation-model','review-model']);
     assert(JSON.stringify(calls).includes('return the distinctive value 42'));
     const sessions=await readdir(join(execution,'pi-sessions'));assert.equal(sessions.length,4);
     const transcripts=await Promise.all(sessions.map(id=>readFile(join(execution,'pi-sessions',id,'session.jsonl'),'utf8')));
@@ -320,6 +320,7 @@ test('native evidence-driven loop repeats, branches both ways and rejects bound 
   try {
     const graph:any={schema_version:'1.0',workflow:{id:'evidence-retry',name:'Evidence retry',version:'0.1.0'},inputs:{},'x-portable':{inputs:[],files:['attempt.mjs','gate.mjs','branch.mjs'],native:{}},steps:[
       {id:'retry',type:'do-while',condition:'{{ "RETRY" in steps.attempt.output.stdout }}',max_iterations:3,steps:[{id:'attempt',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test attempt.mjs'}]},
+      // oxlint-disable-next-line unicorn/no-thenable -- Spec Kit YAML uses a literal "then" branch, not a JavaScript thenable.
       {id:'decision',type:'if',condition:'{{ "ACCEPT" in steps.attempt.output.stdout }}',then:[{id:'pass',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test gate.mjs'}],else:[{id:'reject',type:'shell',strict:true,timeout:10,run:'"$WORKFLOW_CAPABILITY" test branch.mjs'}]}
     ]};
     const files=[{path:'attempt.mjs',content:`import {readFileSync,writeFileSync} from 'node:fs'; let n=0;try{n=Number(readFileSync('count','utf8'));}catch{} writeFileSync('count',String(++n));console.log(n<2?'RETRY':'ACCEPT');`},{path:'gate.mjs',content:`import assert from 'node:assert/strict';import {readFileSync,writeFileSync} from 'node:fs';assert.equal(readFileSync('count','utf8'),'2');writeFileSync('accepted','yes');`},{path:'branch.mjs',content:`import {writeFileSync} from 'node:fs';writeFileSync('rejected','yes');throw Error('workflow-owned bound exhaustion');`}];

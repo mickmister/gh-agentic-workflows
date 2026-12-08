@@ -120,7 +120,7 @@ export function verifyProjectReceipt(expected: ProjectRecipe, envelope: any, pub
   verifyCacheBytes(publicKey, Buffer.from(JSON.stringify(r)), envelope.signature); return r;
 }
 export async function restoreProjectCache(recipe: ProjectRecipe, publicKey: string, ports: {
-  read: (key: string) => Promise<unknown | undefined>; import: (profile: string) => Promise<{ narHash: string }>;
+  read: (key: string) => Promise<unknown>; import: (profile: string) => Promise<{ narHash: string }>;
 }) {
   const exact = await ports.read(projectReceiptKey(recipe));
   const envelope = exact ?? await ports.read(projectLatestKey(recipe));

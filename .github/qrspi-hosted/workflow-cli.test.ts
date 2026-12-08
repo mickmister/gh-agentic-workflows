@@ -301,7 +301,7 @@ test('common pinned-source CLI executes Pi graphs and retains native roles, fail
       const record=JSON.parse(result.stdout); assert.equal(record.state,success?'completed':mode==='quiet'?'canceled':'failed');
       assert.equal(record.methodologyAcceptance,null); assert(record.evidence.durationMs>0);
       const actual=await sessions(execution); assert.equal(actual.length,roles.length);
-      assert.deepEqual(actual.map(s=>s.identity.role).sort(),roles.sort());
+      assert.deepEqual(actual.map(s=>s.identity.role as string).sort(),roles.sort());
       assert.equal(new Set(actual.map(s=>s.identity.id)).size,roles.length);
       for(const s of actual) {
         assert.deepEqual(s.identity.tools,[]);
@@ -343,7 +343,7 @@ test('common pinned-source CLI executes Pi graphs and retains native roles, fail
       assert.equal(record.evidence.cleanup.engineClosed,true);
       assert(!(await readdir(state)).some(f=>f.endsWith('.lock')));
       const retry=await invoke(); assert.equal(JSON.parse(retry.stdout).runId,record.runId); assert.equal(calls.length,before+roles.length);
-      assert.deepEqual((await sessions(execution)).map(s=>s.identity.id).sort(),actual.map(s=>s.identity.id).sort());
+      assert.deepEqual((await sessions(execution)).map(s=>s.identity.id as string).sort(),actual.map(s=>s.identity.id as string).sort());
     }
   } finally { server.closeAllConnections(); await new Promise<void>(ok=>server.close(()=>ok())); }
 }));

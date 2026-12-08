@@ -21,7 +21,7 @@ export async function prepareHosted(input: unknown, root: string, repository: st
   const descriptor=graph['x-host']; object(descriptor,['module','inputSchema','capabilities','tool'],['module','inputSchema','capabilities']); path(descriptor.module);
   assert(descriptor.module.startsWith('.github/agent-workflows/') && descriptor.module.endsWith('.ts'),'Binding must be a Git-owned workflow resource');
   const mode=localGit(root,['ls-tree',request.workflow.commit,'--',descriptor.module]);
-  assert(/^100644 blob /.test(mode),'Missing or nonregular workflow binding');
+  assert(mode.startsWith('100644 blob '),'Missing or nonregular workflow binding');
   assert(Array.isArray(descriptor.capabilities) && descriptor.capabilities.every((c: string)=>capabilities.includes(c) && request.policy.capabilities.includes(c)),'Workflow capability not authorized');
   assert(request.policy.capabilities.every(c=>capabilities.includes(c)),'Request capability not authorized');
   const ajv=new Ajv({strict:true,allErrors:false});

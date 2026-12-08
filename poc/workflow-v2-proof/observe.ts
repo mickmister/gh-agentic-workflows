@@ -10,7 +10,7 @@ export function observations(root: string, offlinePublicationPath: string) {
   const claim = read('claim-evidence.json'), drain = read('drain-evidence.json'), freshDrain = read('fresh-drain-evidence.json'), duplicate = read('duplicate-after-fence.json');
   const invocations = readdirSync(join(root, 'services')).filter(name => /^[a-f0-9]{64}\.json$/.test(name)).map(name => read('services/' + name)).filter(row => row.value?.receipt?.resolved?.intent?.key === 'plan');
   assert.equal(invocations.length, 1, 'StableLogicalGeneration');
-  const plan = invocations[0], dispatch = readFileSync(join(root, 'dispatch.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  const plan = invocations[0], dispatch = readFileSync(join(root, 'dispatch.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const captures = ['plan', 'continuation', 'independent'].map(key => read(key + '-capture.json'));
   const sessions = dispatch.map(row => readFileSync(row.sessionPath, 'utf8'));
   for (const text of sessions) verifyNative(text.trimEnd().split('\n'));

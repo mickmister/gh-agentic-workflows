@@ -67,22 +67,42 @@ The root development package pins **Vite+ 1.8.0**. Install it before running
 package checks; npm scripts resolve its `vp` binary from the repository root.
 `npm run check` runs syntax lint across the hosted runtime, workflow-tools,
 `poc/workflow-v2-proof` and runner, then type-aware lint/type checks in the two
-existing TypeScript projects. The v2 proof currently has no standalone tsconfig;
-it receives syntax lint, not a claimed new type-check gate. New package layouts
-should extend the root lint script and provide an explicit tsconfig.
+existing TypeScript projects and the v2 proof. `npm run check:v2` checks all
+26 proof TypeScript files using its explicit tsconfig, which extends hosted
+NodeNext settings and uses the hosted package's pinned Node types. Install both
+existing package dependencies first. New package layouts should extend the root
+lint script and provide an explicit tsconfig.
 
 `check:tsc` in each typed package retains the original TypeScript compiler for
 comparison/debugging. Tests still use Node, and bundles still use esbuild.
 `vp test` is Vitest, not an alias for our Node test scripts; use `npm test`.
 Formatting is deliberately skipped with `--no-fmt`, avoiding a source-wide
-formatting rewrite. Existing lint findings remain visible warnings; debugger
-statements, unreachable code and TypeScript diagnostics fail checks. Warnings
-are not a zero-warning acceptance claim; use `--deny-warnings` during cleanup.
+formatting rewrite. Checks now use `--deny-warnings`: the root syntax lint and
+all three typed targets have zero-warning baselines. The test-only floating
+promise exception names the `test` declaration from Node's package; arbitrary
+unhandled promises in test files still fail. Control-character validation,
+literal Spec Kit `then` data and finalization throws have line-level documented
+exceptions. Finalization failures deliberately override provisional success.
 
 The latest release tested, 1.9.0, bundled Oxlint 1.96.0 which crashed with SIGILL
 even for `--version` on this older VM (no AVX2 exposed). Oxlint 1.94.0 bundled in
 1.8.0 runs here. This is observed compatibility, not a confirmed CPU root cause.
+Follow-up isolated this regression to native-module initialization: published
+Oxlint 1.94.0 loads, but 1.95.0 and 1.96.0 raise SIGILL when their Linux x64 GNU
+bindings are directly required from an empty temporary directory. CLI flags and
+project config are not involved. No exact instruction/CPU cause is confirmed.
 Keep the version and lockfile explicit when testing an upgrade.
+
+Whole-job observations do not establish a CI speedup. The adjacent pre-adoption
+run [48133534922](https://github.com/mickmister/gh-agentic-workflows/actions/runs/48133534922)
+took 417 s; adopted run
+[48138627723](https://github.com/mickmister/gh-agentic-workflows/actions/runs/48138627723)
+took 421 s. Synthetic integration consumed 369/372 s respectively. Root Vite+
+installation added 4 s; hosted checking fell from 6 to 1 s. Other preceding jobs
+were 502, 495 and 427 s on different source revisions/runners, so do not treat
+that spread as a controlled comparison. Dependency caching is deferred: saving
+at most this 4 s installation alone would not address the dominant test cost,
+and no cache hit-rate or restore-time benefit has been measured.
 
 #### Measured comparison (2026-12-08)
 

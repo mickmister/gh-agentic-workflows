@@ -136,7 +136,7 @@ test("App auth scopes each repository independently and never puts token in URL"
   const requests: any[] = [];
   const github = new GitHub({ AGENT_APP_ID: "123", AGENT_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() }, async (input, init) => {
     requests.push({ input, init });
-    const path = String(input);
+    const path = input instanceof Request ? input.url : String(input);
     return new Response(JSON.stringify(path.endsWith("/installation") ? { id: path.includes("org/") ? 2 : 1 } : { token: "scoped-test", expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 200 });
   });
   await github.token("owner/app"); await github.token("org/other", "write"); await github.token("owner/app");

@@ -9,7 +9,7 @@ import { store } from './store.ts';
 import { digest } from '../../packages/workflow-tools/src/admission.ts';
 const [proof, parent] = process.argv.slice(2); assert(proof && parent);
 const root = mkdtempSync(join(parent, 'retry-')), results = [];
-const env = { ...process.env, INFERENCE_BASE_URL: 'http://127.0.0.1:1', INFERENCE_API_KEY: 'offline-no-request', WORKFLOW_MODEL: 'gpt-6-astra' };
+const env: NodeJS.ProcessEnv = { ...process.env, INFERENCE_BASE_URL: 'http://127.0.0.1:1', INFERENCE_API_KEY: 'offline-no-request', WORKFLOW_MODEL: 'gpt-6-astra' };
 const scope = createHash('sha256').update(JSON.stringify([env.INFERENCE_BASE_URL, env.WORKFLOW_MODEL, env.INFERENCE_API_KEY, env.CF_ACCESS_CLIENT_ID, env.CF_ACCESS_CLIENT_SECRET])).digest('hex');
 for (const fault of ['positive', 'missing', 'corrupt', 'exhausted']) {
   const dir = join(root, fault), old = join(dir, 'home-old'), oldPi = join(old, 'pi'); mkdirSync(oldPi, { recursive: true, mode: 0o700 });

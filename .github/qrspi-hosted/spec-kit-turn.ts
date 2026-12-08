@@ -22,7 +22,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   options: { signal?: AbortSignal; timeoutMs?: number; definition?: "workspace" | "worker" | "setup" | "development-review"; scopedTools?: Pick<WorkspaceTools, "call">;
     persistResult?: (value: unknown) => Promise<void>;
     resultSubmission?: { schema: string; context: unknown; validate(payload: any): unknown;
-      read(): Promise<unknown | undefined>; write(value: SealedResult): Promise<unknown>; reserve(): Promise<unknown> } } = {}) {
+      read(): Promise<unknown>; write(value: SealedResult): Promise<unknown>; reserve(): Promise<unknown> } } = {}) {
   const timeoutMs = executionTimeoutMs(options.timeoutMs);
   const review = options.definition === "development-review";
   assert(!d.sources.writable && (!d.worker || options.definition === "worker" || options.definition === "setup" || review), "Spec Kit mini-workflows are source-disabled");
@@ -53,7 +53,7 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
   let completion = false, completionAttempted = false, completionSubmissions = 0;
   const submission = options.resultSubmission ? new AgentResult({ invocation: session.id, session: session.id, occurrence: name,
     contextDigest: await resultDigest({ session, promptDigest: createHash("sha256").update(prompt).digest("hex"), workflowDigest: createHash("sha256").update(yaml).digest("hex"), context: options.resultSubmission.context }),
-    schemaDigest: await resultDigest({ schema: options.resultSubmission.schema }) }, options.resultSubmission, options.resultSubmission.validate, controller.signal) : undefined;
+    schemaDigest: await resultDigest({ schema: options.resultSubmission.schema }) }, options.resultSubmission, payload => options.resultSubmission!.validate(payload), controller.signal) : undefined;
   let toolQueue: Promise<unknown> = Promise.resolve();
   const serial = <T>(action: () => Promise<T>) => { const next = toolQueue.then(action); toolQueue = next.catch(() => {}); return next; };
   const bridge = await serveTools(join(dir, "socket"), { call: call => serial(async () => {
@@ -187,10 +187,14 @@ export async function specKitTurn(home: string, prompt: string, d: ToolDependenc
         await attempt(archiveSession);
         await attempt(() => record(terminal()));
       }
+      // Late cleanup failures must supersede a provisional successful return.
+      // oxlint-disable-next-line no-unsafe-finally
       if (failure) throw failure;
     } finally {
       clearTimeout(timer); clearTimeout(killTimer); options.signal?.removeEventListener("abort", cancel); controller.signal.removeEventListener("abort", kill);
       process.removeListener("SIGINT", interrupt); process.removeListener("SIGTERM", interrupt);
+      // Preserve failures observed during final listener cleanup as well.
+      // oxlint-disable-next-line no-unsafe-finally
       if (failure) throw failure;
     }
   }

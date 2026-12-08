@@ -6,7 +6,9 @@ test("compact progress has durable intent, exact GitHub identity and neutral com
   const objects = new Map<string, any>(), calls: any[] = [];
   let check: any;
   const transport = async (url: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(url)).pathname, method = init?.method ?? "GET", body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const path = new URL(url instanceof Request ? url.url : url).pathname, method = init?.method ?? "GET";
+    assert(!init?.body || typeof init.body === "string", "Status transport sends JSON text");
+    const body = init?.body ? JSON.parse(init.body) : undefined;
     calls.push({ path, method, body });
     if (method === "POST") {
       assert(objects.has("status-check/intent.json"));

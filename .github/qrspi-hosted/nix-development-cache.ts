@@ -53,7 +53,7 @@ export async function matchingRecipe(recipe: CacheRecipe, directory: string) {
   } catch (error: any) { if (error.code === "ENOENT") return false; throw error; }
 }
 export async function prefetchCache(recipe: CacheRecipe, ports: {
-  read: () => Promise<unknown | undefined>;
+  read: () => Promise<unknown>;
   copy: (profile: string) => Promise<void>;
   inspect: (profile: string) => Promise<{ narHash: string }>;
   verify: (profile: string) => Promise<void>;
