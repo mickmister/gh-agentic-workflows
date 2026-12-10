@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { authorizeOperation } from '../authorize.ts';
 test('repository-role authorization also requires exact trusted operation/source policy', async () => {
   let role = 'write', id = 123;
-  const api: typeof fetch = async url => Response.json(String(url).endsWith('/permission') ? { permission: role } : { id });
+  const api: typeof fetch = async input => {
+    const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+    return Response.json(url.endsWith('/permission') ? { permission: role } : { id });
+  };
   const env = { GITHUB_TOKEN: 'fixture', GITHUB_REPOSITORY: 'owner/runtime', GITHUB_ACTOR: 'user', GITHUB_ACTOR_ID: '123', WORKFLOW_OPERATION: 'project-cache',
     PROJECT_CACHE_REQUEST: JSON.stringify({ sources: [{ repository: 'owner/source', branch: 'main' }] }),
     WORKFLOW_OPERATION_POLICY: JSON.stringify({ repository: 'owner/runtime', operations: ['project-cache'], sources: [{ repository: 'owner/source', branch: 'main', effects: ['project-cache'] }] }) };

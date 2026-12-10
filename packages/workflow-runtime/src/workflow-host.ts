@@ -29,7 +29,7 @@ export async function runWorkflowHost(options: {
   return admission.start(async owner => {
     await mkdir(options.home, { recursive: true, mode: 0o700 });
     const service = new AgentInvocationService(authority, recovery, piAgentTurnHost({ root: join(options.home, 'native'), outputBytes: 2000000,
-      resource: pinnedResources(options.checkout, profile), tools: options.tools }));
+      resource: pinnedResources(options.checkout, profile), tools: policy => options.tools(policy) }));
     const bridge = await serveAgentInvocation(join(options.home, 'invocation.sock'), service,
       { actor: binding.actor, execution: binding.execution, owner, fence: 1, signal }, async tool => {
         if (tool !== 'agent_invoke') throw new Error('Native parent capability denied');

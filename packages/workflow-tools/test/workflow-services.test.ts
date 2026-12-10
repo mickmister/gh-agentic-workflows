@@ -2,7 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AdmissionAuthority, decodeRecord, encodeRecord, type ConditionalRecords, type Versioned } from '../src/admission.ts';
 import { workflowServices, runnerAdmission, type Principal, type RunnerBinding } from '../src/workflow-services.ts';
-import { invoke, type Invocation } from '../src/definitions.ts';
+import { invoke as invokeTool, type Invocation, type ToolName } from '../src/definitions.ts';
+import { receipt } from '../src/contracts.ts';
+
+async function invoke(context: Invocation, tool: ToolName, input: Record<string, unknown>) {
+  // This fixture invokes receipt-returning run/status operations. Validate the
+  // actual contract so runner bindings never coerce unknown JSON into an ID.
+  return receipt.parse(await invokeTool(context, tool, input));
+}
 
 function fixture() {
   const rows = new Map<string, Versioned>(); let generation = 0, resolutions = 0, dispatches = 0;
@@ -137,7 +144,7 @@ test('uncertain stop publication consumes permission before any read or CAS', as
   const f = fixture(), receipt = await invoke(f.context, 'workflow_run', f.input), binding = f.binding(String(receipt.id));
   const live = runnerAdmission(f.authority, binding, () => 1000);
   await live.claim();
-  const original = f.authority.records.replace;
+  const original = f.authority.records.replace.bind(f.authority.records);
   f.authority.records.replace = async () => { throw Error('stop storage unavailable'); };
   await assert.rejects(live.stopped('failed', 'publication-uncertain'), /unavailable/);
   f.authority.records.replace = original;
@@ -151,7 +158,7 @@ test('stop during start read fences callback even if the read captured running s
   const f = fixture(), receipt = await invoke(f.context, 'workflow_run', f.input), binding = f.binding(String(receipt.id));
   const live = runnerAdmission(f.authority, binding, () => 1000);
   await live.claim();
-  const original = f.authority.records.read;
+  const original = f.authority.records.read.bind(f.authority.records);
   let release!: () => void, captured!: () => void;
   const ready = new Promise<void>(resolve => { captured = resolve; });
   const gate = new Promise<void>(resolve => { release = resolve; });
