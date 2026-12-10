@@ -6,8 +6,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const cases = [
   { name: 'tools:tsc', cwd: 'packages/workflow-tools', command: ['npm', 'run', 'check:tsc'] },
   { name: 'tools:vp', cwd: 'packages/workflow-tools', command: ['npm', 'run', 'check'] },
-  { name: 'hosted:tsc', cwd: '.github/qrspi-hosted', command: ['npm', 'run', 'check:tsc'] },
-  { name: 'hosted:vp', cwd: '.github/qrspi-hosted', command: ['npm', 'run', 'check'] },
+  { name: 'hosted:tsc', cwd: '.', command: ['node_modules/.bin/tsc', '--noEmit', '-p', 'tsconfig.runtime.json'] },
+  { name: 'hosted:vp', cwd: '.', command: ['npm', 'run', 'check:runtime'] },
   { name: 'repository:lint', cwd: '.', command: ['npm', 'run', 'lint'] },
 ];
 // One process at a time. First run is recorded separately; no task-result cache.

@@ -11,16 +11,16 @@ artifact upload, keyword chooser, or CLI task delegation in this slice.
 Use the existing package-lock and frozen Spec Kit lock, not a new project flake:
 
 ```sh
-npm ci --prefix .github/qrspi-hosted --ignore-scripts
-uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
-cd .github/qrspi-hosted
+npm ci  --ignore-scripts
+uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
+cd "$WORKFLOW_REPOSITORY_ROOT"
 npm run check
 npm run test:workflow
 npm run workflow -- --help
 ```
 
 Node >=22.19, Git, and uv 0.13.7 are the existing supported bootstrap tools.
-`runner/fixtures/flake.nix` and its lock pin nixpkgs, but serve the separate
+`benchmarks/environment/fixtures/flake.nix` and its lock pin nixpkgs, but serve the separate
 benchmark toolchain; do not import the entire workspace into the Nix store to run
 this CLI. Runtime tools were available; revision 2 used a pinned ad-hoc inspection shell
 for missing ripgrep, recorded below.
@@ -55,7 +55,7 @@ authorized by `pi-text`. The latter uses the pinned Pi integration and shared
 keys exactly and are written to private `inputs.json`. Declared resources must be
 regular Git blobs at declared repository-relative paths (not restricted to `fixtures/`). Unknown YAML fields, step types, adapters, input keys, source
 members, and request capabilities reject before execution. Two fixture graphs in
-`.github/qrspi-hosted/fixtures/portable/` use the same adapter with different IDs
+`tests/conformance/fixtures/portable/` use the same adapter with different IDs
 and step counts, without any host ID allowlist or copied launcher.
 
 This adapter runs trusted author-supplied Node test code with a minimal environment
@@ -82,7 +82,7 @@ export WORKFLOW_WORKSPACE_REF=local-fixture-v1
 export WORKFLOW_REPOSITORY_ROOT="$PWD"
 export WORKFLOW_CHECKOUT="$(mktemp -d "$HOME/workflow-fixture.XXXXXX")"
 mkdir -p "$WORKFLOW_CHECKOUT/fixtures/portable"
-cp .github/qrspi-hosted/fixtures/portable/* "$WORKFLOW_CHECKOUT/fixtures/portable/"
+cp tests/conformance/fixtures/portable/* "$WORKFLOW_CHECKOUT/fixtures/portable/"
 git -C "$WORKFLOW_CHECKOUT" init -q
 git -C "$WORKFLOW_CHECKOUT" add fixtures
 git -C "$WORKFLOW_CHECKOUT" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm 'Private fixture source'
@@ -116,7 +116,7 @@ JS
 ```
 
 ```sh
-cd "$WORKFLOW_REPOSITORY_ROOT/.github/qrspi-hosted"
+cd "$WORKFLOW_REPOSITORY_ROOT"
 npm run workflow -- validate --request "$HOME/workflow-request.json" --config "$HOME/workflow-config.json" --json
 npm run workflow -- run --request "$HOME/workflow-request.json" --config "$HOME/workflow-config.json" --runtime local --state-dir "$HOME/workflow-state" --wait --json
 # Use returned runId:
@@ -368,7 +368,7 @@ context, tool exposure/calls, selected resource digests and source pin.
 Reproduce setup with the commands above, then run:
 
 ```sh
-cd .github/qrspi-hosted
+cd "$WORKFLOW_REPOSITORY_ROOT"
 npm run check
 npx tsx --test workflow-native.test.ts workflow-cli.test.ts
 ```

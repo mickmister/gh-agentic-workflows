@@ -32,8 +32,11 @@ export const developmentInput = z.strictObject({ task: z.string().min(1).max(240
 export const intent = z.strictObject({ workspace: name, key: name, workflow: name, input: jsonObject });
 export const descriptor = z.strictObject({
   id: name, title: z.string().min(1), definition: pin,
-  inputSchema: jsonObject, outputSchema: jsonObject,
-  capabilities: z.array(name), effects: z.enum(['read', 'source-write', 'publication', 'human-checkpoints']),
+  interfaceEncoding: z.enum(['json-schema', 'spec-kit-native']).default('json-schema')
+    .describe('Encoding of inputSchema/outputSchema: json-schema (legacy default when absent), or spec-kit-native declaration maps. Native maps must not be interpreted as JSON Schema; defer native validation to Spec Kit.'),
+  inputSchema: jsonObject.describe('Input interface in interfaceEncoding; not necessarily JSON Schema.'),
+  outputSchema: jsonObject.describe('Output interface in interfaceEncoding; not necessarily JSON Schema.'),
+  capabilities: z.array(name), effects: z.enum(['read', 'source-write', 'publication', 'human-checkpoints', 'workflow-owned']),
   qualification: z.array(z.string()),
 });
 export const resolved = z.strictObject({

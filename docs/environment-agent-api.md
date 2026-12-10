@@ -9,7 +9,7 @@ No central catalog, proposal, S3 binding or environment registration is required
 The old `area:"environment"` operations and S3 definition store have been removed.
 
 Start with `{area:"help"}` to inspect actual role capabilities. The injected
-`.github/development/project-environments.md` teaches source ownership, immediate
+`agent-workflows/development/project-environments.md` teaches source ownership, immediate
 provisioning, per-command activation and durable versus task-local dependencies.
 Sibling reads do not grant writes. Reviewers inspect only; testers execute checks
 without publishing source. Git/evaluation errors do not select an S3 fallback.

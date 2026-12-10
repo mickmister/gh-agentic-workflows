@@ -28,7 +28,7 @@ its installer and binary. The local verification used the tarball digest above.
 The action does not grant the runner user Nix daemon `trusted-users` privileges.
 Flake configuration cannot add trusted substituters/keys automatically.
 
-The Git-owned `.github/qrspi-hosted/.test-fixtures/nix/` contains flake and lock
+The Git-owned `tests/conformance/fixtures/nix/` contains flake and lock
 bytes pinned to Nixpkgs `b6018f87da91d19d0ab4cf979885689b469cdd41` for feasibility
 tests. Reusable setup belongs in Git; central S3 definitions/bindings are removed.
 The historical Linux `web` fixture supplies
@@ -137,10 +137,10 @@ this proof does not change or run the mobile application.
 
 ## Local checks
 
-From `.github/qrspi-hosted`:
+From the repository root:
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
+pnpm install --frozen-lockfile --ignore-scripts
 npm run check
 npx tsx --test nix-environment.test.ts workflow.test.ts usability.test.ts
 NIX_INTEGRATION=true npx tsx --test nix-environment.integration.test.ts

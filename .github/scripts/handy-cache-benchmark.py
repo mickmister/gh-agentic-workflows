@@ -11,7 +11,7 @@ import stat
 import subprocess
 import time
 
-module = importlib.util.spec_from_file_location('project_cache', Path(__file__).with_name('project-cache.py'))
+module = importlib.util.spec_from_file_location('project_cache', Path(__file__).resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(module)
 module.loader.exec_module(cache)
 SOURCE_SHA = 'f9e1ff267b3f3f43481bacb34525806ac4df4198'

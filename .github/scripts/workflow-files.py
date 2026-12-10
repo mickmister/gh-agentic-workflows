@@ -10,7 +10,7 @@ import re
 import sys
 import tarfile
 
-spec = importlib.util.spec_from_file_location('project_cache', Path(__file__).with_name('project-cache.py'))
+spec = importlib.util.spec_from_file_location('project_cache', Path(__file__).resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 MAX_BYTES = 1024 * 1024 * 1024

@@ -33,4 +33,4 @@ jobs:
           CHECKPOINT_URL: ${{ inputs.checkpoint-url }}
           CHECKPOINT_VERSION: ${{ inputs.request-version }}
           CHECKPOINT_SNAPSHOT: ${{ inputs.request-snapshot }}
-        run: node --experimental-strip-types .github/qrspi-hosted/checkpoint-comment.ts
+        run: node --experimental-strip-types .github/integrations/workflows/checkpoint-comment.ts

@@ -275,10 +275,10 @@ test('frozen real-Git vector supplies deployment provenance without refreshing m
     const before = await treeDigest(f.root);
     const deployment = { repository: 'private/catalog', commit: f.first, path: 'workflows/catalog.json' };
     const runtime = { repository: 'private/runtime', commit: f.second, path: 'release.json' };
-    const loaded = await loadDeployment({ deployment, runtime, sources: snapshot.sources, supportedCapabilities: [] }, async request => {
+    const loaded = await loadDeployment({ deployment, runtime, sources: snapshot.sources, supportedCapabilities: [] }, { read: async request => {
       assert.deepEqual(request, { ...deployment, maxBytes: 128000 });
       return { ...deployment, type: 'file', text: '[]' };
-    });
+    }, list: async () => { throw new Error('Empty catalog must not list'); } });
     assert.deepEqual(loaded.provenance.sources, snapshot.sources);
     assert.equal(loaded.provenance.sources[0].base, f.second);
     assert.equal(loaded.provenance.sources[0].commit, f.second);

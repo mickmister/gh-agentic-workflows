@@ -6,12 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('project_cache', Path(__file__).with_name('project-cache.py'))
+spec = importlib.util.spec_from_file_location('project_cache', Path(__file__).resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 
@@ -35,6 +36,24 @@ class CacheTests(unittest.TestCase):
                      'runtime': {'node': '22', 'os': 'linux', 'arch': 'x64'},
                      'inputs': [{'member': 'app', 'path': 'lock.json'}, {'member': 'contracts', 'path': 'lock.json'}],
                      'outputs': [{'member': 'app', 'path': 'node_modules'}]}
+
+    def test_actions_cli_uses_portable_library_and_preserves_disabled_outputs(self):
+        definition = self.root / 'spec.json'
+        definition.write_text(json.dumps(self.spec))
+        members = self.root / 'members.json'
+        members.write_text(json.dumps(self.members))
+        receipt = self.root / 'receipt.json'
+        output = self.root / 'actions-output'
+        env = {key: value for key, value in os.environ.items() if not key.startswith(('AWS_', 'S3_CACHE_'))}
+        env.update(GITHUB_OUTPUT=str(output), PYTHONDONTWRITEBYTECODE='1')
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name('project-cache.py')),
+            'restore', '--spec', str(definition), '--members', str(members),
+            '--cache-root', str(self.root / 'downloads'), '--receipt', str(receipt), '--mode', 'disabled'],
+            env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), json.loads(receipt.read_text()))
+        self.assertEqual(json.loads(result.stdout)['status'], 'disabled')
+        self.assertIn('status=disabled\n', output.read_text())
+        self.assertIn(f'receipt={receipt.resolve()}\n', output.read_text())
 
     def restore(self, mode='normal'):
         return cache.restore(self.spec, self.members, self.root / 'downloads', self.store, mode)

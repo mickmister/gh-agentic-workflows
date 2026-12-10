@@ -2,7 +2,7 @@
 
 Spec Kit and its pinned Pi integration are the only supported execution path.
 See [the hosted runtime](../../../../.github/qrspi-hosted/README.md) and
-[Spec Kit](../../../../.github/qrspi-spec-kit/README.md) for current capabilities,
+[Spec Kit](../../../../toolchains/spec-kit/README.md) for current capabilities,
 installation pins, entry points and qualification limits.
 
 The old document pilot, alternate transports, native formulas/packs and legacy

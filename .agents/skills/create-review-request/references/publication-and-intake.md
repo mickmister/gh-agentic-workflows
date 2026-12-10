@@ -3,7 +3,7 @@
 ## Prerequisites and identities
 
 Use published `@mickmister/nugs` at the version/integrity pinned in
-`.github/nugs-toolchain.lock.json`, never a source-built operational binary.
+`toolchains/nugs/toolchain.lock.json`, never a source-built operational binary.
 Verify a trusted explicit, pinned compatible github-ultimate checkout and its
 dependencies: this repository neither bundles nor installs its `cli/review.ts`.
 Do not download unpinned tools to satisfy file references.

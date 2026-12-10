@@ -2,7 +2,7 @@
 
 This is a separate, repository-local API entry point. The original `workflow.ts`
 CLI remains unchanged. CLI and MCP import **the same** parser and dispatcher in
-`.github/qrspi-hosted/workflow-operation.ts`. There is no new scheduler, backend
+`packages/workflow-runtime/src/workflow-operation.ts`. There is no new scheduler, backend
 selector, methodology policy or run/idempotency store. The parser reuses the
 existing strict v1 `Request`; execution imports `prepare`/`executePrepared` and
 persistence uses `Runs` and its `Record` unchanged. Native YAML continues to own
@@ -12,15 +12,15 @@ execution, loops, fan-out and models; workflow-local helpers own acceptance.
 ## Setup and checks
 
 Use the existing CI/native toolchain and locks (no package-manager migration):
-Node 22.23.4, npm/package-lock, uv 0.13.7, Python 3.12.16, frozen
-`.github/qrspi-spec-kit/uv.lock` (Spec Kit
+Node 22.23.4, pnpm/pnpm-lock.yaml, uv 0.13.7, Python 3.12.16, frozen
+`toolchains/spec-kit/uv.lock` (Spec Kit
 `980b3d027f4bd7958c35f97f618d854b41320e3f`) and Pi 1.5.2.
 
 ```sh
-npm ci --prefix .github/qrspi-hosted --ignore-scripts --no-audit --no-fund
-uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
-npm run check --prefix .github/qrspi-hosted
-npm test --prefix .github/qrspi-hosted
+pnpm install --frozen-lockfile --ignore-scripts
+uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
+npm run check
+npm run test:runtime
 ```
 
 The last command runs **all** hosted tests at normal/default concurrency, including
@@ -34,8 +34,8 @@ mkdir -p "$review"
 git -C "$review" init -q
 git -C "$review" fetch https://github.com/mickmister/github-ultimate.git a8c1fd67981ab662ac4d4c2872e4ee89e3315a03
 git -C "$review" archive FETCH_HEAD | tar -x -C "$review"
-(cd "$review" && "$OLDPWD/.github/qrspi-hosted/node_modules/.bin/pnpm" install --frozen-lockfile --ignore-scripts)
-GITHUB_ULTIMATE_ROOT="$review" QRSPI_INTEGRATION=1 npm test --prefix .github/qrspi-hosted
+(cd "$review" && pnpm install --frozen-lockfile --ignore-scripts)
+GITHUB_ULTIMATE_ROOT="$review" QRSPI_INTEGRATION=1 npm run test:runtime
 ```
 
 Run this from the repository root with a fresh disposable review directory.
@@ -116,7 +116,7 @@ engine state or wait timeout) exits 0; inspect the returned state/outcome.
 
 ```sh
 printf '%s\n' '{"schemaVersion":1,"operationId":"discover-1","operation":"list"}' |
-  node --experimental-strip-types .github/qrspi-hosted/workflow-operation-cli.ts \
+  node --experimental-strip-types .github/integrations/workflows/workflow-cli.ts \
     --state-dir "$HOME/private-workflow-runs"
 ```
 
@@ -147,7 +147,7 @@ intent for unsupported local cancellation. `wait` never calls cancel or launch.
 ## MCP
 
 ```sh
-node --experimental-strip-types .github/qrspi-hosted/workflow-mcp.ts \
+node --experimental-strip-types packages/workflow-runtime/src/workflow-mcp.ts \
   --state-dir "$HOME/private-workflow-runs" --config "$HOME/workflow-config.json"
 ```
 

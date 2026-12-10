@@ -19,4 +19,4 @@ credentials, response bodies or generated reasoning.
 This verifies the model API/tool/stream protocol only. It does not prove reasoning
 effort enforcement by the separate Pi integration, native session execution,
 methodology approvals or source delivery. Runtime tests and their actual limits
-are documented in [Spec Kit](../.github/qrspi-spec-kit/README.md).
+are documented in [Spec Kit](../toolchains/spec-kit/README.md).

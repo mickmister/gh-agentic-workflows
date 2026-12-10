@@ -1,7 +1,7 @@
 name: Private workflow storage policy
 on:
   push:
-    paths: ['.github/**']
+    paths: ['.github/**', 'packages/workflow-runtime/legacy/**']
   workflow_dispatch:
 permissions:
   contents: read

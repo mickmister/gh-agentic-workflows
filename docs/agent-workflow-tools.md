@@ -24,9 +24,9 @@ Use the existing authenticated `gh` credential on a local host or an explicitly
 bound GH_TOKEN/GITHUB_TOKEN. No credentials are placed in request JSON.
 
 ```sh
-node --experimental-strip-types .github/qrspi-hosted/workflow-operation-cli.ts \
+node --experimental-strip-types .github/integrations/workflows/workflow-cli.ts \
   --state-dir /absolute/private/workflow-state --config /absolute/trusted-host.json < operation.json
-node --experimental-strip-types .github/qrspi-hosted/workflow-mcp.ts \
+node --experimental-strip-types packages/workflow-runtime/src/workflow-mcp.ts \
   --state-dir /absolute/private/workflow-state --config /absolute/trusted-host.json
 ```
 

@@ -17,7 +17,7 @@ import tempfile
 import time
 import threading
 
-module = importlib.util.spec_from_file_location('project_cache', Path(__file__).with_name('project-cache.py'))
+module = importlib.util.spec_from_file_location('project_cache', Path(__file__).resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(module)
 module.loader.exec_module(cache)
 
@@ -116,7 +116,7 @@ def main(report):
         root = Path(temporary)
         app = root / 'cold'
         app.mkdir()
-        # A real npm install, entirely offline and without third-party lifecycle scripts.
+        # A real pnpm install, entirely offline and without third-party lifecycle scripts.
         with tarfile.open(app / 'seed-proof.tgz', 'w:gz') as archive:
             for name, content in {
                 'package/package.json': b'{"name":"seed-proof","version":"1.0.0","main":"index.js"}',
@@ -131,8 +131,8 @@ def main(report):
         (app / '.gitignore').write_text('node_modules/\n')
         # Even fixture tools do not inherit cache destination credentials.
         tool_env = {key: value for key, value in os.environ.items() if not key.startswith(('S3_CACHE_', 'AWS_'))}
-        tool_env['NPM_CONFIG_CACHE'] = str(root / 'npm-cache')
-        command(['npm', 'install', '--package-lock-only', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], app, tool_env)
+        tool_env['npm_config_store_dir'] = str(root / 'pnpm-store')
+        command(['pnpm', 'install', '--lockfile-only', '--offline', '--ignore-scripts'], app, tool_env)
         command(['git', 'init', '-q', '-b', 'main'], app)
         command(['git', 'add', '.'], app)
         command(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'source fixture'], app)
@@ -140,15 +140,15 @@ def main(report):
         members = {'app': {'repository': 'fixture/cache-proof', 'directory': str(app)}}
         spec = {'schema': 1, 'installation': 'hosted-proof', 'project': 'package-fixture', 'recipe': 'js-checks',
                 'environment': 'hosted-linux', 'generation': '1', 'class': 'installed-seed',
-                'recipe_digest': hashlib.sha256(b'offline-npm-ci-readiness-v1').hexdigest(),
-                'runtime': {'node': version('node'), 'npm': version('npm'), 'os': platform.system().lower(),
+                'recipe_digest': hashlib.sha256(b'offline-pnpm-readiness-v2').hexdigest(),
+                'runtime': {'node': version('node'), 'pnpm': version('pnpm'), 'os': platform.system().lower(),
                             'arch': {'x86_64': 'x64', 'aarch64': 'arm64'}.get(platform.machine(), platform.machine())},
-                'inputs': [{'member': 'app', 'path': name} for name in ('package.json', 'package-lock.json', 'seed-proof.tgz')],
+                'inputs': [{'member': 'app', 'path': name} for name in ('package.json', 'pnpm-lock.yaml', 'seed-proof.tgz')],
                 'outputs': [{'member': 'app', 'path': 'node_modules'}]}
         cold = cache.restore(spec, members, root / 'downloads', store)
         require(cold['status'] == 'miss', 'fresh cache did not report a miss')
         started = time.monotonic()
-        command(['npm', 'ci', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], app, tool_env)
+        command(['pnpm', 'install', '--frozen-lockfile', '--offline', '--ignore-scripts'], app, tool_env)
         readiness = ['node', '-e', 'if(require("seed-proof")!==42)process.exit(1)']
         command(readiness, app, tool_env)
         cold_ms = round((time.monotonic() - started) * 1000)
@@ -236,7 +236,7 @@ def main(report):
         checks['missing_and_corrupt_payloads_not_restored'] = True
 
         report['stage'] = 'input-invalidation'
-        (warm / 'package-lock.json').write_text((warm / 'package-lock.json').read_text() + '\n')
+        (warm / 'pnpm-lock.yaml').write_text((warm / 'pnpm-lock.yaml').read_text() + '\n')
         changed = cache.restore(spec, members, root / 'new-downloads', store)
         require(changed['key'] != cold['key'] and changed['status'] == 'miss', 'changed lock input reused seed')
         checks['lock_input_invalidates_seed'] = True

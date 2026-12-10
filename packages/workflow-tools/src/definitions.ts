@@ -3,9 +3,13 @@ import { z } from 'zod';
 import { name, pin, path, commit, repository, jsonObject, intent, descriptor, resolved, receipt, handle } from './contracts.ts';
 import { agentResultInput, agentResultDescription, ResultValidationError } from './agent-result.ts';
 
+import { agentInvocationInput, agentInvocationOutput } from './agent-invocation-contract.ts';
+
 export class CapabilityError extends Error {}
 export type Invocation = {
   actor: string;
+  /** Trusted host binding, never copied from caller JSON or ordinary worker context. */
+  nativeWorkflow?: { execution: string };
   callId: string;
   signal: AbortSignal;
   /** Trusted host authorization resolves both workspace selectors and scoped handles. */
@@ -25,6 +29,7 @@ function capability<N extends string>(
         // Devframe validates without applying defaults/transforms. Normalize explicitly.
         const value = input.parse(raw);
         if (!context.actor || !context.callId) throw new CapabilityError('Unbound invocation');
+        if (id === 'agent_invoke' && (!context.nativeWorkflow || context.nativeWorkflow.execution !== value.execution_ref)) throw new CapabilityError('Native workflow host context required');
         await context.authorize(id, value);
         context.signal.throwIfAborted();
         const service = context.services[id];
@@ -41,12 +46,14 @@ const draft = z.strictObject({ workspace: name, repo: name, branch: z.string().m
 
 /** The sole capability/schema definitions. Adapters project these, never copy them. */
 export const definitions = [
+  capability('agent_invoke', 'Internal native-workflow-only single agent turn. Stable invocation/business generation and opaque session references do not grant tool authority. Not available to ordinary workers.',
+    agentInvocationInput, agentInvocationOutput, 'action'),
   capability('agent_result_submit', agentResultDescription,
     z.fromJSONSchema({ ...agentResultInput, required: [...agentResultInput.required] }) as z.ZodObject,
     z.strictObject({ receipt: z.strictObject({ id: z.string(), invocation: z.string(), session: z.string(), occurrence: z.string(), contextDigest: z.string(), schemaDigest: z.string(), payloadDigest: z.string() }) }), 'action'),
-  capability('workflow_list', 'Discover authorized deployment-owned workflows, exact definitions and full input/output schemas.',
+  capability('workflow_list', 'Discover authorized deployment-owned workflows and exact definitions. Interpret inputSchema/outputSchema using interfaceEncoding: json-schema (legacy default), or spec-kit-native declaration maps; never treat native maps as JSON Schema or execution permission.',
     z.strictObject({ workspace: name }), z.strictObject({ workflows: z.array(descriptor) }), 'read'),
-  capability('workflow_describe', 'Describe one authorized workflow and its exact pinned resource/effect contract.', selected, descriptor, 'read'),
+  capability('workflow_describe', 'Describe one authorized workflow and its pinned resource/effect metadata. interfaceEncoding distinguishes JSON Schema from spec-kit-native input/output declarations; native validation belongs to Spec Kit, not a JSON Schema validator.', selected, descriptor, 'read'),
   capability('workflow_validate', 'Resolve a workflow intent read-only; does not reserve an identity, dispatch or approve methodology.',
     intent, z.strictObject({ valid: z.literal(true), resolved }), 'read'),
   capability('workflow_run', 'Admit an intent once and return its durable handle. Retain key across reconnects; reconcile uncertain effects instead of replaying.', intent, receipt, 'action'),
@@ -59,7 +66,7 @@ export const definitions = [
   capability('workflow_cancel', 'Request provider cancellation of the exact admitted execution. A request is not confirmation or rollback.', handle, receipt, 'action'),
   capability('workflow_continue', 'Continue the same process using an immutable submitted-response locator. Never infer approval from a boolean or draft.',
     handle.extend({ response: z.string().min(1).max(2000) }), receipt, 'action'),
-  capability('workflow_read', 'Read a deployment-owned workflow and its exact resource closure before editing.', selected,
+  capability('workflow_read', 'Read a deployment-owned workflow and its exact resource closure before editing. Interpret definition inputSchema/outputSchema according to interfaceEncoding, not always as JSON Schema.', selected,
     z.strictObject({ definition: descriptor, files: z.array(z.strictObject({ path, version: commit, text: z.string() })) }), 'read'),
   capability('workflow_write', 'Create/edit a deployment workflow file bundle in an isolated draft. Null expected version is create-only; an edit does not activate it.',
     z.strictObject({ workspace: name, repo: name, files: z.array(z.strictObject({ path, expected: commit.nullable(), text: z.string().max(256000) })).min(1).max(32)

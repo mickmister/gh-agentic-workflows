@@ -70,7 +70,7 @@ the implementer must replace placeholders with validated real identities in exam
   "workflow": {
     "repository": "mickmister/gh-agentic-workflows",
     "commit": "FULL_40_HEX_COMMIT",
-    "path": ".github/agent-workflows/review.yml"
+    "path": "agent-workflows/review.yml"
   },
   "inputs": {},
   "workspace": { "handle": "BOUND_WORKSPACE", "ref": "BOUND_STABLE_REFERENCE" },

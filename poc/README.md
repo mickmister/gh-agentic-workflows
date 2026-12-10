@@ -8,4 +8,4 @@ These are bounded experiments, not alternate production engines:
 - [Resumption model](resumption-formal/README.md)
 
 The production entry and its qualification limits are documented in
-[the Spec Kit runtime](../.github/qrspi-spec-kit/README.md).
+[the Spec Kit runtime](../toolchains/spec-kit/README.md).

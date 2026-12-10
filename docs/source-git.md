@@ -116,13 +116,13 @@ SHA requalification remain host responsibilities, not approval granted here.
 
 ## Setup and checks
 
-Use the existing `packages/workflow-tools/package-lock.json`, Node >=22.19 and
+Use the existing `pnpm-lock.yaml`, Node >=22.19 and
 Git on PATH. This slice was exercised on Node 22.23.4, npm 10.9.9 and Git 2.56.1;
 no new runtime dependency or environment declaration was necessary. Run from
 `packages/workflow-tools`:
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
+pnpm install --frozen-lockfile --ignore-scripts
 npm run check
 npm test
 npm run bundle

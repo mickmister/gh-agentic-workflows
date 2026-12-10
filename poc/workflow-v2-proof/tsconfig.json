@@ -1,7 +1,0 @@
-{
-  "extends": "../../.github/qrspi-hosted/tsconfig.json",
-  "compilerOptions": {
-    "typeRoots": ["../../.github/qrspi-hosted/node_modules/@types"]
-  },
-  "include": ["*.ts"]
-}

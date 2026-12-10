@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.runtime.json",
+  "include": [
+    "**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
+}

@@ -13,9 +13,9 @@ Submitted defaults are receipt-backed standalone results, configured private-sto
 onboarding and explicit workflow publication. Publication modes remain configurable.
 Cross-repository source identity includes the pinned unchanged dependency context.
 
-`npm run check`, `npm test` and `npm run bundle` qualify this layer only. Runtime
+`pnpm run check`, `pnpm test` and `pnpm run bundle` qualify this layer only. Runtime
 service integration, production atomic admission cutover, actual Git/source-vector work,
-canonical onboarding, deployment catalog loading, human continuation, review
+canonical onboarding, production deployment-loader integration, human continuation, review
 publication, source-repo actions/workflow_call, released consumer integration and
 real OpenCode/browser acceptance still require implementation. No legacy executor
 has been wrapped as a Devframe service or switched on behind a fallback. Keep the
@@ -24,6 +24,105 @@ candidate private until the complete replacement is qualified and released.
 The browser bundle uses the documented narrow Devframe 1.4.0 unused Node import
 annotation and fails on any surviving external import. This does not qualify raw
 unbundled browser imports, workerd execution or a deployed authenticated service.
+
+## Read-only native package discovery (milestone 1a)
+
+`src/deployment.ts:loadDeployment(config, { read, list })` loads ordinary native
+Spec Kit packages without `x-host`, `x-portable`, binding modules or authored leaf
+inventories. The JSON catalog remains an exact list of `{path}` workflow-definition
+selections (maximum 32), not an inventory of package contents. Each selected YAML
+must live in a package directory. Runtime, deployment and source-vector pins are
+independent, required identities; no branch or source-derived runtime default is used.
+
+The trusted transport receives exact `{repository, commit, path, maxBytes}` reads
+and `{repository, commit, path, maxEntries}` package-root listings. Reads return
+`{repository, commit, path, type: 'file', text}`; listings return
+`{repository, commit, path, entries: [{path, type: 'blob', mode}]}` with repository-relative
+paths and regular Git modes `100644` or `100755`. A listing must be **complete** at
+that exact revision, or fail. Graph data cannot supply transport authority.
+`src/deployment-git.ts:gitDeploymentTransport(directory, repository, signal)` is the
+separate Node-only implementation: complete bounded `git ls-tree` at the pinned
+revision, exact untrimmed UTF-8 `cat-file` blobs, no mutable worktree scans or network.
+Before either entry point accesses any path, hardened `cat-file -t <exact SHA>` must
+identify a commit object. Root trees, annotated tags (without peeling), blobs and
+missing objects refuse before catalog/package materialization.
+It binds the host-selected repository identity to the host-selected local Git store.
+
+Every distinct package root is listed once. All listings and their deduplicated
+union are validated before definition/resource body reads: exact identity, package
+ownership, selected-definition presence, duplicate/prefix ambiguity, regular mode,
+256-file aggregate count (including catalog), and 64-component depth. Definitions
+retain strict YAML duplicate/alias/anchor/tag/merge protections and depth 64. All
+bodies are text-only (no NUL), at most 128000 UTF-8 bytes each and 2048000 total.
+Companion YAML, scripts and prompts are included unchanged; prose is never scanned
+for guessed references. Missing trees or incomplete/oversized transports must fail,
+not silently omit entries. Shared package closure is fetched once.
+
+Discovery descriptors retain native workflow identity plus the actual `inputs` and
+`outputs` declaration maps in the historical `inputSchema`/`outputSchema` fields;
+these are **not** synthesized JSON Schemas. Native descriptors explicitly emit
+`interfaceEncoding: 'spec-kit-native'`. Existing legacy descriptors may omit the
+encoding (normalized to `'json-schema'`) or declare `'json-schema'` explicitly.
+Consumers must branch on this discriminator: only JSON Schema metadata belongs in a
+JSON Schema validator/form generator; native declarations must be displayed as native
+metadata or delegated to Spec Kit, never silently treated as unconstrained JSON Schema.
+Discovery tools expose the discriminator and its semantics in their output contracts.
+Full native graph validation and scheduling
+remain the pinned engine's responsibility. `effects: 'workflow-owned'` means the
+loader cannot classify authored effects. `capabilities: []` and `qualification: []`
+assert no host authority or qualification. Native `requires` is advisory metadata,
+**never an authorization ceiling or grant**, and is not projected as permissions.
+Existing trusted capability admission remains mandatory for later execution. Loading
+scripts/shell is read-only discovery, not authorization to execute them or a sandbox.
+
+The deterministic opt-in native witness is
+`SPECKIT_CLI=/absolute/path/to/pinned/specify node --experimental-strip-types --test test/deployment-git.test.ts`
+(from this package directory). It materializes pinned bytes into a disposable project,
+installs by native `workflow add --dev`, and deliberately **executes** a harmless
+installed-ID parent/child scalar-I/O/resource fixture. It performs no inference.
+Without `SPECKIT_CLI`, ordinary Git tests run and that native witness is explicitly skipped.
+
+This is not the completed runtime. The active executor
+`packages/workflow-runtime/src/spec-kit-executor.ts` still has its existing `x-portable` restrictions
+and is deliberately unchanged. Milestone 1b still needs generic invocation/session
+serialization and the production native invocation package; active executor/admission
+integration remains milestone 1. Clean-runner restoration, authenticated human gates
+and mobile dogfood acceptance are not established by these loader tests.
+
+## Native single-turn invocation candidate (milestone 1b)
+
+`src/agent-invocation-contract.ts` is the browser-safe scalar contract;
+`definitions.ts:agent_invoke` is canonical validated invocation. It requires a
+trusted `Invocation.nativeWorkflow` binding in addition to ordinary authorization.
+It is internal: ordinary workers cannot invoke it, and allowed-name projections
+must not expose it to workers. A forged execution reference supplies no authority.
+
+`src/agent-invocation.ts:AgentInvocationService` uses existing AdmissionAuthority,
+RecoveryAuthority and ConditionalRecords. The stable child key includes parent
+execution, authored invocation key and logical business generation; its resolved
+intent includes pinned prompt/schema/policy hashes, source vector and stable parent
+context. Changing recovery fence does not change intent. Completed calls return
+retained results; conflicting or uncertain attempted calls never blindly dispatch.
+Session origin/head/active metadata uses the existing admission record and CAS,
+not a new registry or in-process lock. Completed primary results are immutable.
+Verified completion head metadata is immutable on the child. Current-authority
+retained-result reuse CAS-reconciles a matching origin active child after exact
+native prefix verification; uncertain attempted turns and conflicting owners never
+release. Known-unsent contention can retry the same authored identity, including
+partial acquisition with a child-phase CAS election. Late channel/fence loss does
+not erase factual completion and cannot authorize further effects or stale release.
+Payload is explicit bounded authored data included in request identity. Shared
+harness identifiers are neutral; unsupported adapters refuse before inference.
+Declared schemas preflight before dispatch; general JSON results retain explicit
+valid/invalid/not-requested status, text and session handle for workflow-owned repair.
+
+The trusted host injects admitted-resource resolution, retained native prefix
+resolution and a bounded single-turn harness. `packages/workflow-runtime/src/agent-invocation.ts`
+implements Pi with existing launcher/retry/capture/tool services and freshly scoped
+worker tools. The ordinary native child package is documented in
+`packages/workflow-runtime/resources/spec-kit/agent-invocation/README.md`. Native scheduling remains Spec
+Kit's responsibility; no graph interpreter or production executor cutover is added.
+This candidate is not a qualification of complete portable restore or app dogfood.
 
 ## Registered agent results
 
@@ -65,7 +164,7 @@ native JSONL and the session ID and accepts native `paused`/`failed` state only.
 `running` is retained as evidence but cannot be relabeled or automatically resumed.
 Unresolved effects and non-restorable processes prevent an automatic claim.
 
-The TypeScript host adapters are `.github/qrspi-hosted/r2-records.ts` and
+The TypeScript host adapters are `packages/workflow-runtime/src/r2-records.ts` and
 `recovery-files.ts`. R2 uses an explicit trusted installation profile, a separate
 `executions/<scope>/` namespace and actual `If-None-Match`/`If-Match` writes with
 SDK retries disabled. It never falls back to the cache binding or ordinary PUT.

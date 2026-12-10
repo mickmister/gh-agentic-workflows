@@ -6,6 +6,7 @@ on:
     branches: ['**', '!gh-pages']
     paths:
       - '.github/scripts/project-*'
+      - 'packages/workflow-runtime/legacy/**'
       - '.github/scripts/test_project_*'
       - '.github/actions/project-cache-*/**'
       - '.github/workflows/project-worker-proof.yml'

@@ -1,0 +1,10 @@
+overrides:
+  fast-xml-parser: 5.12.1
+  xml-naming: 0.3.0
+packages:
+  - packages/workflow-runtime
+  - packages/workflow-tools
+  - agent-workflows/qrspi
+  - .github/integrations/workflows
+  - tests/conformance
+  - tests/conformance/spec-kit-fixture

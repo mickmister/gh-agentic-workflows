@@ -9,7 +9,7 @@ import threading
 import time
 import sys
 
-spec = importlib.util.spec_from_file_location('diagnostic_store', Path(__file__).with_name('project-cache.py'))
+spec = importlib.util.spec_from_file_location('diagnostic_store', Path(__file__).resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 

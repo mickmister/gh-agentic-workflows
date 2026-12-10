@@ -92,9 +92,9 @@ No role approval is claimed by this implementation.
 Use the existing project setup (no unrelated Nix migration):
 
 ```sh
-npm ci --prefix .github/qrspi-hosted --ignore-scripts --no-audit --no-fund
-uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
-cd .github/qrspi-hosted
+pnpm install --frozen-lockfile --ignore-scripts
+uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
+cd "$WORKFLOW_REPOSITORY_ROOT"
 npm run check
 npm test
 ```

@@ -6,11 +6,11 @@ Private S3 holds execution state, native sessions and telemetry.
 
 ## Start here
 
-- [Hosted workspace process](.github/qrspi-hosted/README.md): authenticated inputs,
+- [Hosted workspace process](packages/workflow-runtime/README.md): authenticated inputs,
   workspace restoration, setup, scoped capabilities and immutable human feedback.
-- [Spec Kit runtime](.github/qrspi-spec-kit/README.md): frozen installation,
+- [Spec Kit runtime](toolchains/spec-kit/README.md): frozen installation,
   canonical mini-workflows, evidence and current qualification limits.
-- [Local agent workflows](.github/agent-workflows/README.md): three-agent review
+- [Local agent workflows](agent-workflows/README.md): three-agent review
   pilot, native per-role model selection and callback-based completion.
 - [QRSPI methodology](agent-workflows/README.md): vendored prompts, generated
   runtime files and upstream provenance.
@@ -20,9 +20,9 @@ Private S3 holds execution state, native sessions and telemetry.
 `.github/workflows/qrspi-process.yml` supports manual and reusable workflow calls.
 It has one execution path: Spec Kit. The current production QRSPI entry supports
 source-disabled conversation and canonical intake phases. The disposable
-[multi-agent smoke](.github/qrspi-spec-kit/MULTI-AGENT-SMOKE.md) demonstrates source
+[multi-agent smoke](toolchains/spec-kit/MULTI-AGENT-SMOKE.md) demonstrates source
 editing but is not a general coding service. The separate
-[callable development workflow](.github/development/README.md) implements the bounded
+[callable development workflow](agent-workflows/development/README.md) implements the bounded
 implementer plus parallel two-reviewers/tester method. Its current hosted acceptance
 is recorded under `task-cx3`; it is independent of full QRSPI.
 
@@ -50,12 +50,12 @@ plugins and background chief-of-staff scheduling have separate delivery gates.
 ## Checks
 
 ```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm ci --prefix packages/workflow-tools --ignore-scripts --no-audit --no-fund
-npm ci --prefix .github/qrspi-hosted --ignore-scripts --no-audit --no-fund
-uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
-npm run check
-npm test --prefix .github/qrspi-hosted
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm --filter @mickmister/workflow-tools install --frozen-lockfile --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts --no-audit --no-fund
+uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
+pnpm run check
+pnpm run test:runtime
 ```
 
 Native engine tests use the pinned runtime and synthetic inference. Hosted live
@@ -65,9 +65,9 @@ execution and methodology acceptance require their own retained evidence.
 
 The root development package pins **Vite+ 1.8.0**. Install it before running
 package checks; npm scripts resolve its `vp` binary from the repository root.
-`npm run check` runs syntax lint across the hosted runtime, workflow-tools,
-`poc/workflow-v2-proof` and runner, then type-aware lint/type checks in the two
-existing TypeScript projects and the v2 proof. `npm run check:v2` checks all
+`pnpm run check` runs syntax lint across the hosted runtime, workflow-tools,
+`tests/conformance/workflow-v2` and runner, then type-aware lint/type checks in the two
+existing TypeScript projects and the v2 proof. `pnpm run check:v2` checks all
 26 proof TypeScript files using its explicit tsconfig, which extends hosted
 NodeNext settings and uses the hosted package's pinned Node types. Install both
 existing package dependencies first. New package layouts should extend the root
@@ -75,7 +75,7 @@ lint script and provide an explicit tsconfig.
 
 `check:tsc` in each typed package retains the original TypeScript compiler for
 comparison/debugging. Tests still use Node, and bundles still use esbuild.
-`vp test` is Vitest, not an alias for our Node test scripts; use `npm test`.
+`vp test` is Vitest, not an alias for our Node test scripts; use `pnpm test`.
 Formatting is deliberately skipped with `--no-fmt`, avoiding a source-wide
 formatting rewrite. Checks now use `--deny-warnings`: the root syntax lint and
 all three typed targets have zero-warning baselines. The test-only floating

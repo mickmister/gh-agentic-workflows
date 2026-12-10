@@ -10,10 +10,10 @@ source modification in this graph.
 
 ```sh
 WORKFLOW_SPECIFY=/opt/spec-kit/.venv/bin/specify \
-  node --experimental-strip-types .github/qrspi-hosted/bundle-review-run.ts \
+  node --experimental-strip-types agent-workflows/qrspi/helpers/bundle-review-run.ts \
   VERIFIED_BUNDLE_JSON NEW_PRIVATE_OUTPUT
 GITHUB_ULTIMATE_ROOT=PINNED_COMPATIBLE_CHECKOUT WORKSPACE_ROOT=BOUND_WORKSPACE \
-  node --experimental-strip-types .github/qrspi-hosted/bundle-review-publish.ts \
+  node --experimental-strip-types agent-workflows/qrspi/helpers/bundle-review-publish.ts \
   NEW_PRIVATE_OUTPUT
 ```
 
@@ -173,7 +173,7 @@ our callable YAML uses a JSON-string `agents` input, parsed by the native
 `from_json` filter, for its role/model list. Its default is authored in YAML; the
 local request can override it. The four-agent development definition also accepts
 `implementer_model` and `agents` inputs. Empty IDs retain the `WORKFLOW_MODEL`
-fallback; `QRSPI_MODEL` remains a compatibility alias. Set explicit IDs to avoid
+default. There is no generic methodology model alias. Set explicit IDs to avoid
 depending on ambient model selection. Other historical launchers have not gained
 per-step model argument support through this pilot.
 
@@ -189,8 +189,8 @@ inference credentials. Only the parent entry may launch the workflow.
 From the engine repository:
 
 ```sh
-npm ci --prefix .github/qrspi-hosted --ignore-scripts
-uv sync --project .github/qrspi-spec-kit --frozen --python 3.12.16 --no-dev
+pnpm install --frozen-lockfile --ignore-scripts
+uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
 ```
 
 Configure `INFERENCE_BASE_URL` and `INFERENCE_API_KEY` in the parent environment.
@@ -218,7 +218,7 @@ its ancestor. Use a new output directory beneath the workspace's `worktrees/` on
 each invocation. Its parent must exist. From the engine repository:
 
 ```sh
-node --experimental-strip-types .github/qrspi-hosted/local-review.ts \
+node --experimental-strip-types agent-workflows/qrspi/helpers/local-review.ts \
   /absolute/source/repo BASE_COMMIT /absolute/workspace/worktrees/review-run REQUEST_JSON
 ```
 
@@ -237,7 +237,7 @@ engine repo **as the final action of the turn**:
 
 ```sh
 vibe-agent callback \
-  'node --experimental-strip-types .github/qrspi-hosted/local-review.ts /absolute/source/repo BASE_COMMIT /absolute/workspace/worktrees/review-run REQUEST_JSON' \
+  'node --experimental-strip-types agent-workflows/qrspi/helpers/local-review.ts /absolute/source/repo BASE_COMMIT /absolute/workspace/worktrees/review-run REQUEST_JSON' \
   --timeout 2h
 ```
 
@@ -250,7 +250,7 @@ findings. The callback process is a notification helper, not durable execution.
 ## Shared Docker/Nix runner alignment
 
 The portable environment work is owned by `task-3vt.34.16.9`. Its implementation
-is being developed separately under `runner/`; the local review entry is a
+is being developed separately under `benchmarks/environment/`; the local review entry is a
 workload to integrate with it, not a competing container/bootstrap runner.
 
 The settled direction is:
@@ -288,8 +288,8 @@ warm-store state, registry pulls and host resources also need explicit attributi
 ## Pilot verification
 
 ```sh
-npm run check --prefix .github/qrspi-hosted
-node --experimental-strip-types --test .github/qrspi-hosted/local-review.test.ts
+pnpm run check
+node --experimental-strip-types --test agent-workflows/qrspi/helpers/local-review.test.ts
 ```
 
 The pilot test runs actual pinned Spec Kit and Pi against synthetic inference,

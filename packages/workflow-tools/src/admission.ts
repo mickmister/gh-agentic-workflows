@@ -14,10 +14,20 @@ const recovery = z.strictObject({
   state: z.enum(['active', 'quiesced', 'checkpointed']),
   checkpoint: hash.optional(), stoppedEvidence: hash.optional(),
 });
+export const sessionHead = z.strictObject({
+  parent: hash, harness: z.string().min(1).max(160), nativeId: z.string().uuid(),
+  prefixDigest: hash, bytes: z.number().int().positive().safe(), head: hash,
+  active: hash.optional(), acquisition: z.string().uuid().optional(),
+});
+const turnCompletion = z.strictObject({ origin: hash, previousHead: hash.optional(), head: sessionHead.omit({ active: true }) });
 const stored = z.strictObject({
   version: z.literal(1), generation: z.string().uuid(), actor: z.string().min(1).max(200),
   digest: hash, phase: z.enum(['known-unsent', 'attempted', 'acknowledged']),
-  receipt, cancellationRequested: z.boolean(), recovery: recovery.optional(),
+  receipt, cancellationRequested: z.boolean(), recovery: recovery.optional(), session: sessionHead.optional(),
+  launch: z.strictObject({ kind: z.literal('github-app-user'), userId: z.string().regex(/^\d+$/),
+    installationId: z.number().int().positive(), repository: z.string().min(1), workspace: z.string().min(1),
+    role: z.enum(['write', 'maintain', 'admin']), actions: z.literal('write'), policyDigest: hash.optional(), sourceEffects: z.array(z.string()) }).optional(),
+  completion: turnCompletion.optional(),
 });
 export type Admission = z.infer<typeof stored>;
 export type Versioned = { value: Admission; version: string };
@@ -41,6 +51,7 @@ export function decodeRecord(text: string): Admission {
   const { workspace, key } = value.receipt.resolved.intent;
   if (value.receipt.workspace !== workspace || value.receipt.id !== digest([workspace, value.actor, key])
     || value.digest !== digest(value.receipt.resolved)) throw new Error('Stored admission identity mismatch');
+  if (value.launch && (value.actor !== `github:${value.launch.userId}` || value.receipt.workspace !== value.launch.workspace)) throw new Error('Launch principal mismatch');
   if (value.recovery && (value.recovery.fence !== value.recovery.continuations + 1 || value.phase !== 'acknowledged'
     || value.recovery.state !== 'active' && !value.recovery.stoppedEvidence
     || value.recovery.state === 'checkpointed' && !value.recovery.checkpoint)) throw new Error('Invalid recovery lifecycle');
@@ -73,11 +84,11 @@ function recoveryTransition(before: Admission['recovery'], after: Admission['rec
 export class AdmissionAuthority {
   readonly records: ConditionalRecords;
   constructor(records: ConditionalRecords) { this.records = records; }
-  async admit(actor: string, value: z.infer<typeof receipt>) {
+  async admit(actor: string, value: z.infer<typeof receipt>, launch?: Admission['launch']) {
     const { workspace, key } = value.resolved.intent;
     const id = digest([workspace, actor, key]), normalized = digest(value.resolved);
     const candidate: Admission = { version: 1, generation: randomUUID(), actor, digest: normalized,
-      phase: 'known-unsent', receipt: receipt.parse({ ...value, id }), cancellationRequested: false };
+      phase: 'known-unsent', receipt: receipt.parse({ ...value, id }), cancellationRequested: false, ...(launch ? { launch } : {}) };
     encodeRecord(candidate);
     const created = await this.records.replace(id, null, candidate);
     const current = created ?? await this.records.read(id);
@@ -86,12 +97,40 @@ export class AdmissionAuthority {
     if (current.value.actor !== actor || current.value.digest !== normalized) throw new Error('Intent key conflict');
     return { current, created: !!created };
   }
-  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery'>>) {
+  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery' | 'session' | 'completion'>>) {
     const value = { ...current.value, ...patch, generation: randomUUID() };
+    // Delivery is a factual original effect, independent of finalizer/status.
+    // Once attempted its identity cannot change, and known delivery is sticky.
+    const delivery = current.value.receipt.result?.delivery as Record<string, unknown> | undefined;
+    if (delivery) {
+      const next = value.receipt.result?.delivery as Record<string, unknown> | undefined;
+      if (!next || ['key', 'repository', 'branch', 'candidate', 'base'].some(key => next[key] !== delivery[key])
+        || delivery.state === 'delivered' && next.state !== 'delivered') throw new Error('Original delivery fact cannot be replaced');
+    }
     // Cancellation is sticky. Recovery transitions are owned by RecoveryAuthority.
     if (current.value.cancellationRequested && !value.cancellationRequested) throw new Error('Cancellation cannot be cleared');
     const phases = ['known-unsent', 'attempted', 'acknowledged'];
     if (phases.indexOf(value.phase) < phases.indexOf(current.value.phase)) throw new Error('Dispatch phase cannot regress');
+    if (current.value.session) {
+      const before = current.value.session, after = value.session;
+      if (!after || after.parent !== before.parent || after.harness !== before.harness || after.nativeId !== before.nativeId) throw new Error('Session origin identity cannot change');
+      if (before.active && after.active && before.active !== after.active) throw new Error('Session already busy');
+      if (!before.active && after.active && (after.prefixDigest !== before.prefixDigest || after.bytes !== before.bytes || after.head !== before.head)) throw new Error('Cannot change head while acquiring session');
+      if (!before.active && !after.active && digest(before) !== digest(after)) throw new Error('Session head requires active turn');
+      if (before.active && after.active && before.acquisition !== after.acquisition) throw new Error('Session acquisition cannot change');
+      if (before.active && !after.active && after.head !== before.active) {
+        const owner = await this.records.read(before.active);
+        const completion = owner?.value.completion;
+        const idle = ({ active: _active, acquisition: _acquisition, ...head }: z.infer<typeof sessionHead>) => head;
+        if (!before.acquisition || !owner || owner.value.actor !== current.value.actor || owner.value.receipt.state !== 'completed'
+          || !completion || completion.origin !== current.value.receipt.id || completion.head.head !== before.active
+          || completion.head.parent !== before.parent || completion.head.nativeId !== before.nativeId || completion.head.harness !== before.harness
+          || digest(idle(before)) !== digest(idle(after))) throw new Error('Session completion must match active invocation');
+      }
+    }
+    if (current.value.completion && digest(value.completion) !== digest(current.value.completion)) throw new Error('Turn completion is immutable');
+    if (value.completion && (value.receipt.state !== 'completed' || value.completion.head.head !== value.receipt.id)) throw new Error('Invalid turn completion');
+    if (current.value.receipt.state === 'completed' && digest(value.receipt) !== digest(current.value.receipt)) throw new Error('Completed primary result is immutable');
     recoveryTransition(current.value.recovery, value.recovery);
     encodeRecord(value);
     const next = await this.records.replace(value.receipt.id, current.version, value);

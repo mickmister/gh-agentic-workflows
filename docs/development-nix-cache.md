@@ -12,7 +12,7 @@ signed binary-cache storage remains. The fixed recipe is not general onboarding.
 
 ## Configuration
 
-`.github/nix-cache.json` pins the reviewed recipe repository/commit, platform,
+`config/nix-cache.json` pins the reviewed recipe repository/commit, platform,
 environment, exact flake/lock digests, Nix version and persistent public key.
 The publisher checks out that fixed recipe, never a caller's candidate. Existing
 `S3_CACHE_URL`, bucket, region, prefix and path-style settings select the approved

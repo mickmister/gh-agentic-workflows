@@ -5,7 +5,7 @@ export function createPiTools(contextFor: ContextFactory, allowed: readonly Tool
   const lifetime = new AbortController();
   const tools = definitions.filter(definition => allowed.includes(definition.name)).map(definition => ({
     name: definition.name, label: definition.agent!.title!, description: definition.agent!.description,
-    parameters: z.toJSONSchema(definition.args![0]), outputSchema: z.toJSONSchema(definition.returns!),
+    parameters: z.toJSONSchema(definition.args![0], { io: 'input' }), outputSchema: z.toJSONSchema(definition.returns!),
     replay: definition.agent!.safety === 'read' ? 'safe' as const : 'never' as const,
     executionMode: 'sequential' as const,
     async execute(callId: string, raw: unknown, signal?: AbortSignal) {

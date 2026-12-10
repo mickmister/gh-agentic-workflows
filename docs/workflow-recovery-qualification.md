@@ -26,7 +26,7 @@ setup is authorized in this preparation invocation.
 
 Use private HOME and existing CI Node **22.23.4** (npm **10.9.9** exercised).
 Inspect Git-owned setup first. The existing project-environment test flake/lock at
-`.github/qrspi-hosted/.test-fixtures/nix/` pins nixpkgs
+`tests/conformance/fixtures/nix/` pins nixpkgs
 `b6018f87da91d19d0ab4cf979885689b469cdd41`. It is not a reason to replace working
 CI Node. No missing system tool or Nix declaration change was needed. If a later
 runner lacks Node/Git, use a scoped `nix shell` pinned to that existing revision;
@@ -38,11 +38,11 @@ From selected repository root, with nonzero propagation:
 set -eu
 node --version
 git rev-parse HEAD
-npm ci --prefix .github/qrspi-hosted --ignore-scripts --no-audit --no-fund
+pnpm install --frozen-lockfile --ignore-scripts
 # Transitive source imports require workflow-tools' locked zod dependency.
-npm ci --prefix packages/workflow-tools --ignore-scripts --no-audit --no-fund
-npm run check --prefix .github/qrspi-hosted
-cd .github/qrspi-hosted
+pnpm --filter @mickmister/workflow-tools install --frozen-lockfile --ignore-scripts
+npm run check
+cd "$WORKFLOW_REPOSITORY_ROOT"
 node --import tsx --test \
   parallel-recovery-qualification.test.ts \
   development-retention.test.ts publication.test.ts github-cancellation.test.ts \
@@ -164,7 +164,7 @@ checkout, so both harness loading and target source come from the pinned result:
 ```sh
 set -eu
 : "${INTEGRATED_REPOSITORY:?Supply the exact integrated checkout from context.repository}"
-cd "$INTEGRATED_REPOSITORY/.github/qrspi-hosted"
+cd "$INTEGRATED_REPOSITORY"
 PARALLEL_RECOVERY_CONTEXT="$HOME/integrated-context.json" \
 PARALLEL_RECOVERY_ADAPTER="$HOME/accepted-target-adapter.ts" \
 node --import tsx --test parallel-recovery-qualification.test.ts

@@ -20,7 +20,7 @@ jobs:
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-        run: node .github/scripts/inference-model-smoke.mjs > "$RUNNER_TEMP/inference-model-receipt.json"
+        run: node tests/conformance/inference/inference-model-smoke.mjs > "$RUNNER_TEMP/inference-model-receipt.json"
       - name: Retain body-free inference receipt
         uses: ./.github/actions/workflow-files
         with:

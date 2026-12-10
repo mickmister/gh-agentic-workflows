@@ -10,7 +10,7 @@ import { createMcpServer } from '../src/mcp.ts';
 import { call } from '../src/cli.ts';
 
 const sha = 'a'.repeat(40), other = 'b'.repeat(40);
-const definition = { repository: 'owner/deployment', commit: sha, path: '.github/agent-workflows/review.yml' };
+const definition = { repository: 'owner/deployment', commit: sha, path: 'agent-workflows/review.yml' };
 const descriptor = { id: 'review', title: 'Cross-repository review', definition,
   inputSchema: z.toJSONSchema(reviewInput), outputSchema: { type: 'object' },
   capabilities: ['execute-tests'], effects: 'read', qualification: ['fixture-only'] };
@@ -81,6 +81,49 @@ test('official MCP, direct Pi and CLI share flat schemas and exact results', { t
     assert.ok(tool.inputSchema.properties.workspace);
     assert.equal(tool.inputSchema.properties.arg0, undefined);
   } finally { pi.dispose(); }
+});
+
+test('discovery exposure distinguishes legacy JSON Schema and loaded native required inputs', async () => {
+  const { loadDeployment } = await import('../src/deployment.ts');
+  const nativeText = `schema_version: '1.0'
+workflow: {id: native-required, name: Native required, version: '1'}
+inputs: {message: {type: string, required: true}}
+outputs: {reply: {value: '{{ inputs.message }}'}}
+requires: [shell]
+steps: []
+`;
+  const nativePath = 'native/workflow.yml';
+  const loaded = await loadDeployment({ deployment: { ...definition, path: 'catalog.json' }, runtime: definition,
+    sources: [], supportedCapabilities: [] }, {
+    async read({ maxBytes, ...request }) { void maxBytes; return { ...request, type: 'file', text: request.path === 'catalog.json' ? JSON.stringify([{ path: nativePath }]) : nativeText }; },
+    async list({ maxEntries, ...request }) { void maxEntries; return { ...request, entries: [{ path: nativePath, type: 'blob', mode: '100644' }] }; },
+  });
+  const native = loaded.workflows[0].descriptor;
+  const bound = context({ services: {
+    async workflow_list() { return { workflows: [descriptor, native] }; },
+    async workflow_describe() { return native; },
+    async workflow_read() { return { definition: native, files: [] }; },
+  } });
+  const listed = await call(bound, 'workflow_list', { workspace: 'workspace-a' });
+  const workflows = listed.workflows as Record<string, any>[];
+  assert.equal(workflows[0].interfaceEncoding, 'json-schema', 'missing encoding normalizes legacy metadata');
+  assert.deepEqual(workflows[0].inputSchema, descriptor.inputSchema);
+  assert.equal(workflows[1].interfaceEncoding, 'spec-kit-native');
+  assert.deepEqual(workflows[1].inputSchema, { message: { type: 'string', required: true } });
+  assert.equal(workflows[1].effects, 'workflow-owned');
+  assert.deepEqual(workflows[1].capabilities, []);
+  assert.equal((await call(bound, 'workflow_describe', { workspace: 'workspace-a', workflow: 'native-required' })).interfaceEncoding, 'spec-kit-native');
+  assert.equal(((await call(bound, 'workflow_read', { workspace: 'workspace-a', workflow: 'native-required' })).definition as Record<string, unknown>).interfaceEncoding, 'spec-kit-native');
+  const exposed = (await rpc('tools/call', { name: 'workflow_list', arguments: { workspace: 'workspace-a' } }, bound)).result.structuredContent.workflows;
+  assert.deepEqual(exposed, workflows);
+  const tool = (await rpc('tools/list', {}, bound)).result.tools[0];
+  assert.deepEqual(tool.outputSchema.properties.workflows.items.properties.interfaceEncoding.enum, ['json-schema', 'spec-kit-native']);
+  for (const value of [undefined, 'json-schema']) {
+    const legacy = context({ services: { async workflow_describe() { return { ...descriptor, ...(value ? { interfaceEncoding: value } : {}) }; } } });
+    assert.equal((await call(legacy, 'workflow_describe', { workspace: 'workspace-a', workflow: 'review' })).interfaceEncoding, 'json-schema');
+  }
+  await assert.rejects(call(context({ services: { async workflow_describe() { return { ...native, interfaceEncoding: 'unknown' }; } } }),
+    'workflow_describe', { workspace: 'workspace-a', workflow: 'native-required' }));
 });
 
 test('host authorization and strict inputs reject scope escalation before services', async () => {

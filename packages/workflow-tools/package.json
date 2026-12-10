@@ -2,7 +2,13 @@
   "name": "@mickmister/workflow-tools",
   "version": "0.0.0",
   "private": true,
+  "files": ["src", "README.md"],
   "type": "module",
+  "exports": {
+    "./definitions": "./src/definitions.ts",
+    "./pi": "./src/pi.ts",
+    "./contracts": "./src/contracts.ts"
+  },
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "check": "vp check --no-fmt --deny-warnings . --type-aware --type-check",

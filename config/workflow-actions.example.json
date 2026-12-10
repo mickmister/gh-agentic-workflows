@@ -1,0 +1,21 @@
+{
+  "execution": {
+    "version": 1,
+    "workspace": "example-workspace",
+    "runtime": {"repository": "OWNER/RUNTIME", "commit": "0000000000000000000000000000000000000000", "path": ".github/workflows/workflow-dogfood.yml"},
+    "definition": {"repository": "OWNER/RUNTIME", "commit": "0000000000000000000000000000000000000000", "path": "agent-workflows/development/workflow.yml"},
+    "resources": ["agent-workflows/development/roles/implement.md", "agent-workflows/development/roles/review.md", "agent-workflows/development/schemas/review.json", "agent-workflows/development/policies/implementer.json", "agent-workflows/development/policies/reviewer.json"],
+    "github": {"repository": "OWNER/RUNTIME", "workflow": "workflow-dogfood.yml", "installationId": 1},
+    "authority": {"provider": "r2", "endpoint": "https://ACCOUNT.r2.cloudflarestorage.com", "bucket": "workflow-authority", "scope": "example", "accessKey": "WORKFLOW_AUTH_ACCESS", "secretKey": "WORKFLOW_AUTH_SECRET", "enforcement": "dedicated-bucket-credential"},
+    "evidence": {"bucket": "workflow-evidence", "accessKey": "WORKFLOW_EVIDENCE_ACCESS", "secretKey": "WORKFLOW_EVIDENCE_SECRET", "private": true},
+    "timeoutSeconds": 1800,
+    "retentionReserveSeconds": 120
+  },
+  "appId": 1,
+  "dispatchBranch": "workflow-runtime",
+  "members": ["123"],
+  "origins": ["https://YOUR-APP.example"],
+  "source": {"member": "project", "repository": "OWNER/PROJECT", "branch": "workflow-candidate", "effects": ["read", "edit", "check", "publish"], "check": ["node", "--test", "test.cjs"]},
+  "model": "CONFIGURED-MODEL",
+  "service": {"host": "127.0.0.1", "port": 8789}
+}

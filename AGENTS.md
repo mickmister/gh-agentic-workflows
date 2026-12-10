@@ -34,7 +34,7 @@ and the expected effect of each proposed change. Label proposed code or syntax
 as proposed; do not present it as implemented or supported. Use several small
 blocks across files when useful, not a source dump for every discussion.
 
-For example, `.github/qrspi-spec-kit/development.yml` currently dispatches:
+For example, `agent-workflows/qrspi/development.yml` currently dispatches:
 
 ```yaml
 - id: implement
@@ -44,7 +44,7 @@ For example, `.github/qrspi-spec-kit/development.yml` currently dispatches:
 ```
 
 This names an existing host-recognized prompt, not an arbitrary role resource.
-The control bridge in `.github/qrspi-hosted/development-run.ts` routes allocation:
+The control bridge in `agent-workflows/qrspi/helpers/development-run.ts` routes allocation:
 
 ```ts
 if (args.operation === "allocate") return development.allocate(args.role as DevelopmentRole, args.model);
@@ -52,7 +52,7 @@ if (args.operation === "allocate") return development.allocate(args.role as Deve
 
 A proposal to use deployment-owned prompts must explain how that dispatch changes
 and what runtime support it needs. Adding a prompt file alone does not change it.
-The new `.github/development/roles/planner.md` is a deployment-owned example only;
+The new `agent-workflows/development/roles/planner.md` is a deployment-owned example only;
 it is not wired into this graph and does not add a host role or runtime default.
 
 Keep each decision form independently understandable. Put decision-relevant

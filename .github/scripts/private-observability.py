@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 
 SCRIPT = Path(__file__).resolve()
-spec = importlib.util.spec_from_file_location('project_cache', SCRIPT.with_name('project-cache.py'))
+spec = importlib.util.spec_from_file_location('project_cache', SCRIPT.resolve().parents[2] / 'packages/workflow-runtime/legacy/project_cache.py')
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
 
