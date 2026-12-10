@@ -2,18 +2,20 @@
   "name": "@mickmister/workflow-tools",
   "version": "0.0.0",
   "private": true,
-  "files": ["src", "README.md"],
+  "files": ["dist/node", "README.md"],
   "type": "module",
   "exports": {
-    "./definitions": "./src/definitions.ts",
-    "./pi": "./src/pi.ts",
-    "./contracts": "./src/contracts.ts"
+    "./definitions": { "types": "./dist/node/definitions.d.ts", "import": "./dist/node/definitions.js" },
+    "./pi": { "types": "./dist/node/pi.d.ts", "import": "./dist/node/pi.js" },
+    "./contracts": { "types": "./dist/node/contracts.d.ts", "import": "./dist/node/contracts.js" }
   },
   "engines": { "node": ">=22.19.0" },
   "scripts": {
     "check": "vp check --no-fmt --deny-warnings . --type-aware --type-check",
     "check:tsc": "tsc --noEmit",
     "test": "node --max-old-space-size=192 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
+    "build": "node --experimental-strip-types build.ts",
+    "prepack": "pnpm run build",
     "bundle": "node --max-old-space-size=192 bundle.mjs"
   },
   "dependencies": {
