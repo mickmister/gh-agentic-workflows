@@ -20,11 +20,11 @@ function memory() {
 }
 function profile(commit: string): ActionsProfile {
   const runtime = { repository: 'owner/runtime', commit, path: '.github/workflows/workflow-dogfood.yml' };
-  return { execution: { version: 1, workspace: 'test', runtime, definition: { ...runtime, path: 'agent-workflows/development/workflow.yml' },
+  return { execution: { version: 2, workspace: 'test', runtime, definition: { ...runtime, path: 'agent-workflows/development/workflow.yml' },
     resources: ['agent-workflows/development/roles/implement.md', 'agent-workflows/development/roles/review.md', 'agent-workflows/development/schemas/review.json', 'agent-workflows/development/policies/implementer.json', 'agent-workflows/development/policies/reviewer.json'],
     github: { repository: 'owner/runtime', workflow: 'workflow-dogfood.yml', installationId: 1 },
-    authority: { provider: 'r2', endpoint: 'https://fixture.r2.cloudflarestorage.com', bucket: 'authority', scope: 'test', accessKey: 'AUTH_ACCESS', secretKey: 'AUTH_SECRET', enforcement: 'dedicated-bucket-credential' },
-    evidence: { bucket: 'evidence', accessKey: 'EVIDENCE_ACCESS', secretKey: 'EVIDENCE_SECRET', private: true }, timeoutSeconds: 300, retentionReserveSeconds: 30 },
+    storage: { endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`, accountId: 'a'.repeat(32), bucket: 'existing-bucket',
+      authorityPrefix: 'workflow/authority/', evidencePrefix: 'workflow/evidence/', accessKey: 'AUTH_ACCESS', secretKey: 'AUTH_SECRET', ttlSeconds: 600 }, timeoutSeconds: 300, retentionReserveSeconds: 30 },
     appId: 2, dispatchBranch: 'runtime', members: ['123'], origins: ['https://ui.example'], source: { member: 'source', repository: 'owner/source', branch: 'main', effects: ['read', 'edit', 'check', 'publish'],
       check: [process.execPath, '--test', 'test.cjs'] }, model: 'fixture', service: { host: '127.0.0.1', port: 8901 } };
 }

@@ -1,0 +1,89 @@
+diff --git a/dist/mcp/index.d.mts b/dist/mcp/index.d.mts
+index a5ab400b563fc04370c248bf9d59a11dcfba6b72..e174743c14bbcdcec2149922d85bdefbeaf98c74 100644
+--- a/dist/mcp/index.d.mts
++++ b/dist/mcp/index.d.mts
+@@ -1,4 +1,8 @@
+-import "@modelcontextprotocol/server";
++import type { ServerContext } from "@modelcontextprotocol/server";
++/** Local reviewed extension; not an upstream 1.4.0 API. SDK owns context/cancel. */
++export interface TrustedToolInvocationOptions {
++  invokeTool?: (call: { name: string; arguments: Record<string, unknown>; context: ServerContext; invoke: () => Promise<unknown> }) => Promise<unknown>;
++}
+ import { MountMcpHttpOptions, MountMcpHttpOptions as MountMcpHttpOptions$1, MountedMcpHttp, MountedMcpHttp as MountedMcpHttp$1 } from "devframe/internal";
+ import { H3 } from "h3";
+ import { CreateMcpFetchHandlerOptions, CreateMcpFetchHandlerOptions as CreateMcpFetchHandlerOptions$1, CreateMcpServerOptions, CreateMcpServerOptions as CreateMcpServerOptions$1, DevframeDefinition, DevframeNodeContext, McpConnectionInfo, McpFetchHandler, McpFetchHandler as McpFetchHandler$1, McpServerHandle, McpServerHandle as McpServerHandle$1 } from "devframe/types";
+@@ -6,7 +10,7 @@ import { CreateMcpFetchHandlerOptions, CreateMcpFetchHandlerOptions as CreateMcp
+  * Build an MCP server over the agent surface of a devframe definition.
+  * Currently supports `stdio` transport only.
+  */
+-export declare function createMcpServer(definition: DevframeDefinition, options?: CreateMcpServerOptions$1): Promise<McpServerHandle$1>;
++export declare function createMcpServer(definition: DevframeDefinition, options?: CreateMcpServerOptions$1 & TrustedToolInvocationOptions): Promise<McpServerHandle$1>;
+ /**
+  * Build a framework-agnostic MCP endpoint over a devframe context: a
+  * web-standard `Request → Response` handler any host can mount: h3 (see
+@@ -37,7 +41,7 @@ export declare function createMcpServer(definition: DevframeDefinition, options?
+  * challenge), which also lifts the loopback-peer restriction for authenticated
+  * callers.
+  */
+-export declare function createMcpFetchHandler(ctx: DevframeNodeContext, options: CreateMcpFetchHandlerOptions$1): McpFetchHandler$1;
++export declare function createMcpFetchHandler(ctx: DevframeNodeContext, options: CreateMcpFetchHandlerOptions$1 & TrustedToolInvocationOptions): McpFetchHandler$1;
+ /**
+  * Mount a stateless MCP endpoint on an h3 app at `path`: the h3 binding over
+  * {@link createMcpFetchHandler}, which owns the per-request serving, the
+diff --git a/dist/mcp/index.mjs b/dist/mcp/index.mjs
+index ebd40871dd37f73bc0163cd199150c0a8602c3ea..19c9451055844433d6fcf5a16da121286f39ac6e 100644
+--- a/dist/mcp/index.mjs
++++ b/dist/mcp/index.mjs
+@@ -34,7 +34,7 @@ function buildMcpServerFromContext(ctx, options) {
+ 		},
+ 		...options.instructions ? { instructions: options.instructions } : {}
+ 	});
+-	registerToolHandlers(server, ctx, options.exposeSharedState);
++	registerToolHandlers(server, ctx, options.exposeSharedState, options.invokeTool);
+ 	const templates = options.resourceTemplates ?? [];
+ 	registerResourceHandlers(server, ctx, options.exposeSharedState, templates);
+ 	if (templates.length) server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: templates.map(({ template: { uriTemplate, name, title, description, mimeType } }) => ({
+@@ -112,6 +112,7 @@ async function createMcpServer(definition, options = {}) {
+ 	const buildOptions = {
+ 		serverName: options.serverName ?? `${definition.id} (devframe)`,
+ 		serverVersion: options.serverVersion ?? definition.version ?? "0.0.0",
++		invokeTool: options.invokeTool,
+ 		exposeSharedState: options.exposeSharedState ?? true,
+ 		instructions: options.instructions,
+ 		resourceTemplates,
+@@ -191,7 +192,7 @@ async function readStateResult(ctx, filter, key) {
+ 		value: (await ctx.rpc.sharedState.get(key)).value()
+ 	};
+ }
+-function registerToolHandlers(server, ctx, exposeSharedState) {
++function registerToolHandlers(server, ctx, exposeSharedState, invokeTool) {
+ 	const stateFilter = sharedStateFilter(exposeSharedState);
+ 	const warnedCollisions = /* @__PURE__ */ new Set();
+ 	/**
+@@ -225,7 +226,7 @@ function registerToolHandlers(server, ctx, exposeSharedState) {
+ 		if (stateFilter && !byName.has(READ_STATE_NAME)) tools.push(readStateToolProjection());
+ 		return { tools };
+ 	});
+-	server.setRequestHandler("tools/call", async (request) => {
++	server.setRequestHandler("tools/call", async (request, context) => {
+ 		const { name, arguments: args } = request.params;
+ 		try {
+ 			const tool = resolveTool(name);
+@@ -241,7 +242,8 @@ function registerToolHandlers(server, ctx, exposeSharedState) {
+ 				};
+ 			}
+ 			const outputSchema = tool ? usableOutputSchema(tool.outputSchema ?? computeOutputSchema(tool, ctx)) : void 0;
+-			const result = await ctx.agent.invoke(tool?.id ?? name, args ?? {});
++			const invoke = () => ctx.agent.invoke(tool?.id ?? name, args ?? {});
++			const result = invokeTool ? await invokeTool({ name: tool?.id ?? name, arguments: args ?? {}, context, invoke }) : await invoke();
+ 			return {
+ 				content: mcpContentOf(name, result) ?? [{
+ 					type: "text",
+@@ -592,6 +594,7 @@ function createMcpFetchHandler(ctx, options) {
+ 	const handler = createMcpHandler(() => buildMcpServerFromContext(ctx, {
+ 		serverName: options.serverName,
+ 		serverVersion: options.serverVersion,
++		invokeTool: options.invokeTool,
+ 		exposeSharedState: options.exposeSharedState,
+ 		instructions: options.instructions,
+ 		resourceTemplates,

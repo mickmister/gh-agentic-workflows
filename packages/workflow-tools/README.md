@@ -21,9 +21,36 @@ real OpenCode/browser acceptance still require implementation. No legacy executo
 has been wrapped as a Devframe service or switched on behind a fallback. Keep the
 candidate private until the complete replacement is qualified and released.
 
-The browser bundle uses the documented narrow Devframe 1.4.0 unused Node import
-annotation and fails on any surviving external import. This does not qualify raw
-unbundled browser imports, workerd execution or a deployed authenticated service.
+## Product environments (local candidate correction)
+
+Canonical definitions/contracts/deployment loading and the Pi projection remain
+browser/workerd products. Their bundle gate rejects every surviving external
+import; the Pi bundle retains the narrow Devframe 1.4.0 unused Node hash annotation.
+This does not qualify raw unbundled browser imports or workerd execution.
+
+The genuine `devframe/adapters/mcp` host is **Node 22.19+ only**, not a browser or
+workerd product. It uses the recorded `@devframes/agentic@1.4.0` pnpm patch to expose
+trusted optional SDK call context without changing default-hook-omitted behavior.
+Only modern HTTP protocol `2026-07-28` is selected: legacy stateless cancellation
+failed qualification. Stdio refuses because its production lifecycle is unqualified.
+The Node bundle permits only Node builtins as external imports. `closure-audit.ts`
+parses every input for variable imports; only the exact hashed Devframe 1.4.0
+`services-install-DCuDzMJ-.mjs` extension site is reviewed. Its caller is
+`DevframeServicesHostImpl.importServiceDefinition`, entered by descriptor-only
+service installation. This product non-configurably denies `ctx.services.install`
+before fixed canonical tool registration; no service descriptors, workspace plugins
+or package names are accepted from profiles/callers. The generic upstream loader
+remains genuine bundled code but is not enabled product authority. Unknown/changed
+dynamic import sites and all third-party externals fail the build.
+
+The public Node-only `./mcp` export uses the self-contained bundle and shipped
+NodeNext declarations with an explicit host connection shape, not patched adapter
+internal types. Bundles emit exact input hashes, targets, builtin imports, extension
+audit and adapter patch provenance. Private clean-installed SDK wire/types tests
+qualify that package boundary only, NOT the complete local runtime or safe launch.
+Existing public `./definitions`, `./pi`, `./contracts` remain executable
+NodeNext JS/declarations without a loader.
+No consumer artifact refresh or publication is part of this correction.
 
 ## Read-only native package discovery (milestone 1a)
 

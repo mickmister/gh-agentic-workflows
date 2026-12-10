@@ -6,7 +6,8 @@ import { AdmissionAuthority, digest, type Versioned } from './admission.ts';
 import { intent, resolved, descriptor, receipt, type Intent } from './contracts.ts';
 import { CapabilityError, type Invocation } from './definitions.ts';
 
-export type Principal = {
+export type Principal = { kind: 'local-host'; hostId: string; repository: string; workspace: string;
+  policyDigest: string; sourceEffects: readonly string[]; userId?: never; installationId?: never; role?: never; actions?: never } | {
   kind: 'github-app-user'; userId: string; installationId: number;
   repository: string; role: 'write' | 'maintain' | 'admin';
   actions: 'write'; workspace: string; policyDigest?: string; sourceEffects: readonly string[];
@@ -23,6 +24,12 @@ export type WorkflowHost = {
 export function workflowServices(authority: AdmissionAuthority, host: WorkflowHost) {
   async function principal(context: Invocation, workspace?: string) {
     const value = await host.principal();
+    if (value.kind === 'local-host') {
+      if (!z.string().uuid().safeParse(value.hostId).success || !/^[a-f0-9]{64}$/.test(value.policyDigest)
+        || context.actor !== `local:${value.hostId}` || workspace !== undefined && workspace !== value.workspace)
+        throw new CapabilityError('Trusted local host and workspace required');
+      return value;
+    }
     if (value.kind !== 'github-app-user' || !/^\d+$/.test(value.userId) || !Number.isSafeInteger(value.installationId)
       || value.installationId <= 0 || !['write', 'maintain', 'admin'].includes(value.role) || value.actions !== 'write'
       || context.actor !== `github:${value.userId}` || workspace !== undefined && workspace !== value.workspace)
@@ -70,6 +77,9 @@ export function workflowServices(authority: AdmissionAuthority, host: WorkflowHo
           throw new CapabilityError('Intent key conflict');
         return existing.value.receipt;
       }
+      // Admission-only budget/host gate runs before any durable reservation.
+      context.signal.throwIfAborted();
+      await context.authorize('workflow_run', input);
       const pins = await resolve(input, p);
       let admitted;
       try {
@@ -99,7 +109,7 @@ export function workflowServices(authority: AdmissionAuthority, host: WorkflowHo
 }
 
 export type RunnerBinding = {
-  actor: string; installationId: number; workspace: string; execution: string; runtime: z.infer<typeof resolved>['runtime'];
+  actor: string; installationId?: number; hostId?: string; workspace: string; execution: string; runtime: z.infer<typeof resolved>['runtime'];
   provider: NonNullable<z.infer<typeof receipt>['provider']>;
   occurrence: string; contextDigest: string; environmentDigest: string; deadline: number;
 };
@@ -113,7 +123,10 @@ export function runnerAdmission(authority: AdmissionAuthority, binding: RunnerBi
       || current.value.launch.installationId !== binding.installationId || current.value.launch.workspace !== binding.workspace
       || current.value.launch.repository !== binding.runtime.repository
       || current.value.receipt.provider !== undefined && digest(current.value.receipt.provider) !== digest(binding.provider)
-      || `github:${current.value.launch.userId}` !== binding.actor || current.value.cancellationRequested
+      || (current.value.launch.kind === 'local-host'
+        ? current.value.launch.hostId !== binding.hostId || `local:${current.value.launch.hostId}` !== binding.actor || binding.installationId !== undefined
+        : `github:${current.value.launch.userId}` !== binding.actor || binding.hostId !== undefined)
+      || current.value.cancellationRequested
       || digest(current.value.receipt.resolved.runtime) !== digest(binding.runtime)
       || binding.provider.repository !== binding.runtime.repository || binding.deadline <= now())
       throw new CapabilityError('Runner binding, cancellation or deadline mismatch');

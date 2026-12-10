@@ -8,3 +8,5 @@ packages:
   - .github/integrations/workflows
   - tests/conformance
   - tests/conformance/spec-kit-fixture
+patchedDependencies:
+  '@devframes/agentic@1.4.0': patches/@devframes__agentic@1.4.0.patch

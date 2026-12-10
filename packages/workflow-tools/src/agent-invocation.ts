@@ -201,6 +201,14 @@ export class AgentInvocationService {
       // Never clear ownership or enter the harness on its behalf.
       throw error;
     }
+    // Factual bounded origin link while this recovery owner is active, BEFORE
+    // native effects. No replay permission, business input or pin is changed.
+    const linkedParent = await active();
+    const attempts = linkedParent.value.nativeAttempts ?? { origins: [], runs: [] };
+    if (!attempts.origins.includes(origin)) await this.authority.update(linkedParent, {
+      nativeAttempts: { ...attempts, origins: [...attempts.origins, origin] },
+    });
+    await active();
     const turn = await this.host.run({ origin, prompt, schema, policy, model: input.model, payload: input.payload, harness: input.harness, prior,
       nativeId: session?.value.session?.nativeId, deadline: parent.value.recovery!.deadline, signal: binding.signal,
       authorize: async () => {

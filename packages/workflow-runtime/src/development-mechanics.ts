@@ -5,17 +5,17 @@ import { join, resolve, dirname, sep } from 'node:path';
 import { z } from 'zod';
 import { AdmissionAuthority, digest } from '../../workflow-tools/src/admission.ts';
 import { path as safePath } from '../../workflow-tools/src/contracts.ts';
-import type { ActionsProfile } from './actions-profile.ts';
+import type { DevelopmentProfile } from './local-profile.ts';
 const exec = promisify(execFile);
 export type DevelopmentState = { cycle: number; integration: number; reviews: number; candidate: string; base: string; reviewer: string; implementer: string; checked: string; approved: string; feedback: string; delivered: string };
 export class DevelopmentMechanics {
   state: DevelopmentState = { cycle: 0, integration: 0, reviews: 0, candidate: '', base: '', reviewer: '', implementer: '', checked: '', approved: '', feedback: '', delivered: '' };
   readonly options: {
-    profile: ActionsProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
+    profile: DevelopmentProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
     remote: string; signal: AbortSignal; active(): Promise<unknown>; networkEnv?: NodeJS.ProcessEnv;
     push?: (candidate: string) => Promise<void>;
   };
-  constructor(options: { profile: ActionsProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
+  constructor(options: { profile: DevelopmentProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
     remote: string; signal: AbortSignal; active(): Promise<unknown>; networkEnv?: NodeJS.ProcessEnv;
     push?: (candidate: string) => Promise<void> }) { this.options = options; }
   private async git(args: string[], network = false, factual = false) {

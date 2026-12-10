@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import { test as nodeTest } from 'node:test';
 import { Agent, runToolCall, type AgentTool, type AgentToolCall } from '@earendil-works/pi-agent-core';
-import { createMcpHandler } from '@modelcontextprotocol/server';
-import { definitions, CapabilityError, invoke, type Invocation, type ToolName } from '../src/definitions.ts';
+import { definitions, CapabilityError, invoke, type Invocation } from '../src/definitions.ts';
 import { createPiTools } from '../src/pi.ts';
-import { createMcpServer } from '../src/mcp.ts';
+import { wireRpc as rpc } from './mcp-wire-fixture.ts';
 import { resolvePolicies } from '../src/contracts.ts';
 
 // Registration is fire-and-forget; node:test owns failures and completion.
@@ -23,27 +22,15 @@ function binding(services: Invocation['services'], signal = new AbortController(
       if (input.id !== undefined && input.id !== 'execution-a') throw new CapabilityError('Execution denied');
     } };
 }
-async function rpc(bound: Invocation, method: string, params: object, allowed: readonly ToolName[]) {
-  const handler = createMcpHandler(() => createMcpServer(async (callId, signal) => ({ ...bound, callId, signal: AbortSignal.any([bound.signal, signal]) }), allowed),
-    { legacy: 'stateless', responseMode: 'auto', keepAliveMs: 0 });
-  try {
-    const response = await handler.fetch(new Request('https://fixture.test/mcp', { method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }));
-    assert.equal(response.status, 200);
-    const text = await response.text();
-    return JSON.parse(response.headers.get('content-type')?.startsWith('text/event-stream')
-      ? text.split('\n').find(line => line.startsWith('data: '))!.slice(6) : text);
-  } finally { await handler.close(); }
-}
 
 test('all advertised tool schemas match across official MCP and direct Pi', async () => {
-  const allowed = definitions.map(definition => definition.name);
+  const allowed = definitions.filter(definition => definition.name !== 'agent_invoke').map(definition => definition.name);
   const context = binding({});
   const pi = createPiTools(async () => context, allowed);
   try {
     const discovered = (await rpc(context, 'tools/list', {}, allowed)).result.tools;
-    assert.equal(discovered.length, definitions.length);
+    assert.equal(discovered.length, allowed.length);
+    assert.equal(discovered.some((tool: { name: string }) => tool.name === 'agent_invoke'), false);
     for (const native of discovered) {
       const direct = pi.tools.find(tool => tool.name === native.name)!;
       assert.deepEqual(native.inputSchema, direct.parameters, native.name);

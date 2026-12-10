@@ -8,7 +8,10 @@ export const sourceGrant = z.strictObject({ member: name, repository,
   check: z.array(z.string().min(1).max(500)).min(1).max(32),
 });
 export const actionsProfile = z.strictObject({
-  execution: workflowProfile, appId: z.number().int().positive(),
+  execution: workflowProfile.transform((value, ctx) => {
+    if (!value.github) { ctx.addIssue({ code: 'custom', message: 'Actions requires explicit GitHub binding' }); return z.NEVER; }
+    return { ...value, github: value.github };
+  }), appId: z.number().int().positive(),
   dispatchBranch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/).refine(v => !v.includes('..') && !v.endsWith('/')),
   members: z.array(z.string().regex(/^\d+$/)).min(1), origins: z.array(z.string().url()).min(1),
   source: sourceGrant, model: z.string().min(1).max(160),

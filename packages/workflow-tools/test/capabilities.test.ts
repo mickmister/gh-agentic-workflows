@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { createMcpHandler } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { policies, resolvePolicies, reviewInput, sourceVectorDigest } from '../src/contracts.ts';
 import { CapabilityError, definitions, invoke, type Invocation } from '../src/definitions.ts';
 import { createPiTools } from '../src/pi.ts';
-import { createMcpServer } from '../src/mcp.ts';
+import { wireRpc } from './mcp-wire-fixture.ts';
 import { call } from '../src/cli.ts';
 
 const sha = 'a'.repeat(40), other = 'b'.repeat(40);
@@ -15,7 +14,7 @@ const descriptor = { id: 'review', title: 'Cross-repository review', definition,
   inputSchema: z.toJSONSchema(reviewInput), outputSchema: { type: 'object' },
   capabilities: ['execute-tests'], effects: 'read', qualification: ['fixture-only'] };
 
-test('official SDK stdio initialization, discovery and calls work without stdout contamination', { timeout: 5000 }, async () => {
+test('unqualified stdio production composition fails closed without protocol stdout', { timeout: 5000 }, async () => {
   const child = spawn(process.execPath, ['--experimental-strip-types', new URL('./stdio-fixture.ts', import.meta.url).pathname], { stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void }>();
   let buffer = '', stderr = '';
@@ -37,11 +36,9 @@ test('official SDK stdio initialization, discovery and calls work without stdout
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
   try {
-    const initialized = await request(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } });
-    assert.equal(initialized.result.serverInfo.name, 'alohak-workflows');
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-    assert.equal((await request(2, 'tools/list', {})).result.tools[0].name, 'workflow_list');
-    assert.deepEqual((await request(3, 'tools/call', { name: 'workflow_list', arguments: { workspace: 'fixture' } })).result.structuredContent, { workflows: [] });
+    await assert.rejects(request(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'fixture', version: '1' } }), /Stdio composition is not qualified/);
+    assert.equal(buffer, '');
+    assert.notEqual(child.exitCode, 0);
   } finally {
     child.kill('SIGTERM');
     if (child.exitCode === null) await new Promise(resolve => child.once('exit', resolve));
@@ -53,18 +50,7 @@ function context(overrides: Partial<Invocation> = {}): Invocation {
     services: { async workflow_list() { return { workflows: [descriptor] }; } }, ...overrides };
 }
 async function rpc(method: string, params: object, bound = context()) {
-  const handler = createMcpHandler(() => createMcpServer(async (id, signal) => ({ ...bound, callId: id, signal }), ['workflow_list']),
-    { legacy: 'stateless', responseMode: 'auto', keepAliveMs: 0 });
-  try {
-    const response = await handler.fetch(new Request('https://fixture.test/mcp', { method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }));
-    assert.equal(response.status, 200, await response.clone().text());
-    const text = await response.text();
-    const payload = response.headers.get('content-type')?.startsWith('text/event-stream')
-      ? text.split('\n').find(line => line.startsWith('data: '))!.slice(6) : text;
-    return JSON.parse(payload);
-  } finally { await handler.close(); }
+  return wireRpc(bound, method, params, ['workflow_list']);
 }
 
 test('official MCP, direct Pi and CLI share flat schemas and exact results', { timeout: 3000 }, async () => {

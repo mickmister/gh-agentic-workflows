@@ -1,6 +1,7 @@
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { launchNativeEngine } from './native-engine-launch.ts';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -12,13 +13,13 @@ import { runnerAdmission, type RunnerBinding } from '../../workflow-tools/src/wo
 import { pinnedResources } from './workflow-profile.ts';
 import { piAgentTurnHost, serveAgentInvocation } from './agent-invocation.ts';
 import { DevelopmentMechanics } from './development-mechanics.ts';
-import type { ActionsProfile } from './actions-profile.ts';
+import type { DevelopmentProfile } from './local-profile.ts';
 const exec = promisify(execFile);
-export async function runDevelopment(options: { profile: ActionsProfile; authority: AdmissionAuthority; recovery: RecoveryAuthority;
+export async function runDevelopment(options: { profile: DevelopmentProfile; authority: AdmissionAuthority; recovery: RecoveryAuthority;
   binding: RunnerBinding; checkout: string; directory: string; home: string; remote: string; signal: AbortSignal; networkEnv?: NodeJS.ProcessEnv;
   push?: (candidate: string) => Promise<void> }) {
   const { profile, authority, recovery, binding, home } = options;
-  if (digest(profile.execution.runtime) !== digest(binding.runtime) || profile.execution.workspace !== binding.workspace || profile.execution.github.installationId !== binding.installationId) throw Error('Profile binding mismatch');
+  if (digest(profile.execution.runtime) !== digest(binding.runtime) || profile.execution.workspace !== binding.workspace || profile.execution.github?.installationId !== binding.installationId) throw Error('Profile binding mismatch');
   const retained = await authority.records.read(binding.execution);
   if (!retained || retained.value.launch?.policyDigest !== digest(profile) || digest(retained.value.receipt.resolved.definition) !== digest(profile.execution.definition)) throw Error('Definition mismatch');
   const git = (args: string[]) => exec('git', ['-C', options.checkout, ...args], { maxBuffer: 1000000 });
@@ -66,23 +67,20 @@ export async function runDevelopment(options: { profile: ActionsProfile; authori
     const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
       DEVELOPMENT_SOCKET: socket, DEVELOPMENT_TOKEN: token, DEVELOPMENT_HELPER: join(options.checkout, 'agent-workflows/development/helper.ts') };
     // Inference credentials are restricted to trusted invocation host, never native shell/check env.
-      const project = join(home, 'engine'); await mkdir(join(project, '.specify/workflows'), { recursive: true });
+      const project = join(home, 'engine'); await mkdir(project, { mode: 0o700 });
+      await mkdir(join(project, '.specify/workflows'), { recursive: true, mode: 0o700 });
       await exec(cli, ['workflow', 'add', join(options.checkout, 'packages/workflow-runtime/resources/spec-kit/agent-invocation'), '--dev'], { cwd: project, env });
       const graph = (await git(['show', `${binding.runtime.commit}:${profile.execution.definition.path}`])).stdout;
       const graphFile = join(project, 'workflow.yml'); await writeFile(graphFile, graph, { mode: 0o600 });
-      const child = spawn(cli, ['workflow', 'run', graphFile, '--json', '--input', `execution=${binding.execution}`, '--input', `model=${profile.model}`], { cwd: project, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      let stdout = '', stderr = ''; const kill = () => { if (child.pid) try { process.kill(-child.pid, 'SIGKILL'); } catch {} bridge.cancel(signal.reason); };
-      signal.addEventListener('abort', kill, { once: true });
-      for (const [stream, append] of [[child.stdout, (v: string) => stdout += v], [child.stderr, (v: string) => stderr += v]] as const) stream.on('data', b => { if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + b.length > 2000000) kill(); else append(String(b)); });
-      let code: number | null;
-      try { code = await new Promise<number | null>((ok, fail) => { child.once('error', fail); child.once('close', ok); }); }
-      finally { signal.removeEventListener('abort', kill); }
+      const { code, stdout, runId } = await launchNativeEngine({ authority, execution: binding.execution, owner, fence: 1, project, cli, graph: graphFile,
+        env, inputs: { execution: binding.execution, model: profile.model }, signal, active, cancel: reason => bridge.cancel(reason) });
       await bridge.quiesce();
-      await writeFile(join(home, 'engine-output.json'), JSON.stringify({ code, stdout, stderr }), { mode: 0o600 });
       const history = JSON.parse(stdout);
-      if (!/^[a-f0-9]{8}$/.test(history.run_id)) throw Error('Missing native run identity');
-      const checkpoint = JSON.parse(await readFile(join(project, '.specify/workflows/runs', history.run_id, 'state.json'), 'utf8'));
-      if (checkpoint.status !== 'completed' || checkpoint.workflow_id !== 'development') throw Error('Native final checkpoint incomplete');
+      if (history.run_id !== runId) throw Error('Native run identity mismatch');
+      await active();
+      const checkpoint = JSON.parse(await readFile(join(project, '.specify/workflows/runs', runId, 'state.json'), 'utf8'));
+      if (checkpoint.run_id !== runId || checkpoint.inputs?.execution !== binding.execution
+        || checkpoint.status !== 'completed' || checkpoint.workflow_id !== 'development') throw Error('Native final checkpoint incomplete or foreign');
       if (!Array.isArray(history.workflow_scopes) || !history.workflow_scopes.some((scope: any) => scope.workflow_id === 'agent-invocation' && scope.status === 'completed')) throw Error('Missing native child scopes');
       const current = (await authority.records.read(binding.execution))!;
       const facts = current.value.receipt.result ?? {}, delivery = facts.delivery as any, check = facts.check as any, review = facts.review as any;

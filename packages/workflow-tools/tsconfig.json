@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "build.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "build.ts", "closure-audit.ts"]
 }

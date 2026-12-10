@@ -11,7 +11,7 @@ async function invoke(context: Invocation, tool: ToolName, input: Record<string,
   return receipt.parse(await invokeTool(context, tool, input));
 }
 
-function fixture() {
+function fixture(local = false) {
   const rows = new Map<string, Versioned>(); let generation = 0, resolutions = 0, dispatches = 0;
   let lost = false;
   const records: ConditionalRecords = {
@@ -25,19 +25,21 @@ function fixture() {
     },
   };
   const authority = new AdmissionAuthority(records);
-  const principal: Principal = { kind: 'github-app-user', userId: '123', installationId: 1, role: 'write', actions: 'write', repository: 'test/runtime', workspace: 'test', sourceEffects: ['source'] };
+  const github: Extract<Principal, { kind: 'github-app-user' }> = { kind: 'github-app-user', userId: '123', installationId: 1, role: 'write', actions: 'write', repository: 'test/runtime', workspace: 'test', sourceEffects: ['source'] };
+  const principal: Principal = local ? { kind: 'local-host', hostId: '11111111-1111-4111-8111-111111111111',
+    repository: github.repository, workspace: github.workspace, policyDigest: 'f'.repeat(64), sourceEffects: ['source'] } : github;
   const pin = { repository: 'test/runtime', commit: 'a'.repeat(40), path: 'workflow.yml' };
   const services = workflowServices(authority, {
     async principal() { return principal; }, async catalog() { return []; },
     async resolve(intent) { resolutions++; return { intent, runtime: pin, definition: pin, sources: [], policies: { standaloneResult: 'receipt', onboardingStorage: 'configured-store', workflowPublication: 'explicit' } }; },
     async dispatch() { dispatches++; }, async evidence() { return {}; },
   });
-  const context: Invocation = { actor: 'github:123', callId: 'call', signal: new AbortController().signal, async authorize() {}, services };
+  const context: Invocation = { actor: local ? 'local:11111111-1111-4111-8111-111111111111' : 'github:123', callId: 'call', signal: new AbortController().signal, async authorize() {}, services };
   const input = { workspace: 'test', key: 'key', workflow: 'development', input: { task: 'change' } };
-  const binding = (execution: string): RunnerBinding => ({ execution, actor: context.actor, installationId: 1, workspace: 'test', runtime: pin,
+  const binding = (execution: string): RunnerBinding => ({ execution, actor: context.actor, ...(local ? { hostId: '11111111-1111-4111-8111-111111111111' } : { installationId: 1 }), workspace: 'test', runtime: pin,
     provider: { repository: 'test/runtime', runId: '1', attempt: 1, job: 'native' }, occurrence: 'development',
     contextDigest: 'b'.repeat(64), environmentDigest: 'c'.repeat(64), deadline: 10000 });
-  return { rows, authority, context, principal, input, pin, binding, lose() { lost = true; }, counts: () => ({ resolutions, dispatches }) };
+  return { rows, authority, context, principal: github, input, pin, binding, lose() { lost = true; }, counts: () => ({ resolutions, dispatches }) };
 }
 
 test('same-key retry retains pins before mutable resolution; distinct keys dispatch independently', async () => {
@@ -65,7 +67,7 @@ test('App user, selected installation, role and workspace are mandatory; foreign
   await assert.rejects(invoke(f.context, 'workflow_run', { ...f.input, workspace: 'foreign' }), /Verified App user/);
   f.principal.installationId = 0;
   await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified App user/);
-  f.principal.installationId = 1; f.principal.role = 'read' as Principal['role'];
+  f.principal.installationId = 1; f.principal.role = 'read' as Extract<Principal, { kind: 'github-app-user' }>['role'];
   await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified App user/);
 });
 

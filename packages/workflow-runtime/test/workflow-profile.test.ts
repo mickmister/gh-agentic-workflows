@@ -8,19 +8,29 @@ import { workflowProfile, pinnedResources, profileRecords } from '../src/workflo
 
 function profile() {
   const pin = { repository: 'owner/runtime', commit: 'a'.repeat(40), path: 'workflow.yml' };
-  return { version: 1 as const, workspace: 'test', runtime: pin, definition: pin, resources: ['roles/worker.md'],
+  return { version: 2 as const, workspace: 'test', runtime: pin, definition: pin, resources: ['roles/worker.md'],
     github: { repository: 'owner/runtime', workflow: 'workflow-dogfood.yml' as const, installationId: 1 },
-    authority: { provider: 'r2' as const, endpoint: 'https://example.invalid', bucket: 'authority', scope: 'test', accessKey: 'AUTH_ACCESS', secretKey: 'AUTH_SECRET', enforcement: 'dedicated-bucket-credential' as const },
-    evidence: { bucket: 'evidence', accessKey: 'EVIDENCE_ACCESS', secretKey: 'EVIDENCE_SECRET', private: true as const },
+    storage: { endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`, accountId: 'a'.repeat(32), bucket: 'existing-bucket',
+      authorityPrefix: 'workflow/authority/', evidencePrefix: 'workflow/evidence/', accessKey: 'AUTH_ACCESS', secretKey: 'AUTH_SECRET', ttlSeconds: 600 },
     timeoutSeconds: 600, retentionReserveSeconds: 60 };
 }
-test('profile refuses shared authority/evidence bindings and fails closed on missing or reused credentials', () => {
+test('profile requires disjoint enforced-prefix credentials and fails closed on missing parent keys', () => {
   const value = profile();
   assert.equal(workflowProfile.safeParse(value).success, true);
-  assert.equal(workflowProfile.safeParse({ ...value, evidence: { ...value.evidence, bucket: 'authority' } }).success, false);
-  assert.equal(workflowProfile.safeParse({ ...value, evidence: { ...value.evidence, accessKey: 'AUTH_ACCESS' } }).success, false);
-  assert.throws(() => profileRecords(value, {}, new AbortController().signal), /Separate dedicated/);
-  assert.throws(() => profileRecords(value, { AUTH_ACCESS: 'same', EVIDENCE_ACCESS: 'same', AUTH_SECRET: 'one', EVIDENCE_SECRET: 'two' }, new AbortController().signal), /Separate dedicated/);
+  assert.equal(workflowProfile.safeParse({ ...value, storage: { ...value.storage, evidencePrefix: 'workflow/authority/sub/' } }).success, false);
+  assert.equal(workflowProfile.safeParse({ ...value, storage: { ...value.storage, ttlSeconds: 60 } }).success, false);
+  assert.throws(() => profileRecords(value, {}, new AbortController().signal), /parent credentials/);
+});
+test('legacy v1 dedicated Actions binding remains valid and cannot silently become scoped v1', () => {
+  const { storage: _storage, ...base } = profile();
+  const legacy = { ...base, version: 1, authority: { provider: 'r2', endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`,
+    bucket: 'authority', scope: 'test', accessKey: 'AUTH_ACCESS', secretKey: 'AUTH_SECRET', enforcement: 'dedicated-bucket-credential' },
+    evidence: { bucket: 'evidence', accessKey: 'EVIDENCE_ACCESS', secretKey: 'EVIDENCE_SECRET', private: true } };
+  assert.equal(workflowProfile.safeParse(legacy).success, true);
+  assert.equal(workflowProfile.safeParse({ ...legacy, github: undefined }).success, false);
+  assert.equal(workflowProfile.safeParse({ ...legacy, evidence: { ...legacy.evidence, bucket: 'authority' } }).success, false);
+  assert.equal(workflowProfile.safeParse({ ...profile(), version: 1 }).success, false);
+  assert.throws(() => profileRecords(workflowProfile.parse(legacy), { AUTH_ACCESS: 'same', EVIDENCE_ACCESS: 'same', AUTH_SECRET: 'a', EVIDENCE_SECRET: 'b' }, new AbortController().signal), /Separate dedicated/);
 });
 test('pinned resources read Git object bytes, reject changed pins and unlisted resources', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workflow-resource-'));

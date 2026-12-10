@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { join, resolve } from 'node:path';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { loadActionsProfile } from '../../../packages/workflow-runtime/src/actions-profile.ts';
-import { profileRecords } from '../../../packages/workflow-runtime/src/workflow-profile.ts';
+import { profileRecords, profileStorage } from '../../../packages/workflow-runtime/src/workflow-profile.ts';
+
 import { actionsService, serveActionsService } from '../../../packages/workflow-runtime/src/actions-service.ts';
 import { runDevelopment } from '../../../packages/workflow-runtime/src/development-native.ts';
 import { AdmissionAuthority, digest } from '../../../packages/workflow-tools/src/admission.ts';
@@ -29,8 +30,9 @@ if (operation === 'serve') {
   await mkdir(home, { recursive: true, mode: 0o700 });
   if (operation === 'retain') {
     // Observation only: cannot run engine, change status or publish source.
-    const client = new S3Client({ endpoint: profile.execution.authority.endpoint, region: 'auto', maxAttempts: 1,
-      credentials: { accessKeyId: process.env[profile.execution.evidence.accessKey]!, secretAccessKey: process.env[profile.execution.evidence.secretKey]! } });
+    const storage = profileStorage(profile.execution, process.env);
+    const client = new S3Client({ endpoint: storage.endpoint, region: 'auto', maxAttempts: 1,
+      credentials: storage.evidence.credentials });
     const files = await readdir(home, { recursive: true, withFileTypes: true });
     const observations: Record<string, string> = {};
     let bytes = 0;
@@ -42,8 +44,9 @@ if (operation === 'serve') {
       observations[relative] = content.toString('base64');
     }
     const latest = await records.read(execution);
-    await client.send(new PutObjectCommand({ Bucket: profile.execution.evidence.bucket,
-      Key: `executions/${execution}/observations/${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}.json`,
+    await client.send(new PutObjectCommand({ Bucket: storage.evidence.bucket,
+      Key: `${storage.evidence.prefix}${execution}/observations/${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}.json`,
+      IfNoneMatch: '*',
       Body: JSON.stringify({ execution, receipt: latest?.value.receipt, observations }), ContentType: 'application/json' }));
   } else {
     if (process.env.WORKFLOW_PROFILE_DIGEST !== digest(profile) || process.env.GITHUB_REPOSITORY !== profile.execution.runtime.repository

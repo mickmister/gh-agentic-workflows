@@ -24,10 +24,22 @@ const stored = z.strictObject({
   version: z.literal(1), generation: z.string().uuid(), actor: z.string().min(1).max(200),
   digest: hash, phase: z.enum(['known-unsent', 'attempted', 'acknowledged']),
   receipt, cancellationRequested: z.boolean(), recovery: recovery.optional(), session: sessionHead.optional(),
-  launch: z.strictObject({ kind: z.literal('github-app-user'), userId: z.string().regex(/^\d+$/),
+  launch: z.union([z.strictObject({ kind: z.literal('local-host'), hostId: z.string().uuid(), installationId: z.never().optional(), userId: z.never().optional(),
+    repository: z.string().min(1), workspace: z.string().min(1), policyDigest: hash, sourceEffects: z.array(z.string()) }),
+    z.strictObject({ kind: z.literal('github-app-user'), userId: z.string().regex(/^\d+$/),
     installationId: z.number().int().positive(), repository: z.string().min(1), workspace: z.string().min(1),
-    role: z.enum(['write', 'maintain', 'admin']), actions: z.literal('write'), policyDigest: hash.optional(), sourceEffects: z.array(z.string()) }).optional(),
+    role: z.enum(['write', 'maintain', 'admin']), actions: z.literal('write'), policyDigest: hash.optional(), sourceEffects: z.array(z.string()) })]).optional(),
   completion: turnCompletion.optional(),
+  nativeAttempts: z.strictObject({ origins: z.array(hash).max(16), runs: z.array(z.string().regex(/^[a-f0-9]{8}$/)).max(4) }).optional(),
+  // Independent host observations never rewrite completed native/delivery facts.
+  hostLifecycle: z.strictObject({
+    stage: z.enum(['bootstrap', 'execution', 'retention', 'settled', 'unresolved']),
+    observedAt: z.number().int().nonnegative().safe(),
+    execution: z.enum(['not-started', 'active', 'settled', 'unknown']),
+    retention: z.enum(['not-started', 'partial', 'unknown', 'retained']),
+    objects: z.number().int().nonnegative().max(1024), bytes: z.number().int().nonnegative().max(24000000),
+    manifest: hash.optional(), manifestLocator: z.string().max(2000).optional(), manifestVersion: z.string().max(200).optional(), reason: z.string().max(200).optional(),
+  }).optional(),
 });
 export type Admission = z.infer<typeof stored>;
 export type Versioned = { value: Admission; version: string };
@@ -51,7 +63,7 @@ export function decodeRecord(text: string): Admission {
   const { workspace, key } = value.receipt.resolved.intent;
   if (value.receipt.workspace !== workspace || value.receipt.id !== digest([workspace, value.actor, key])
     || value.digest !== digest(value.receipt.resolved)) throw new Error('Stored admission identity mismatch');
-  if (value.launch && (value.actor !== `github:${value.launch.userId}` || value.receipt.workspace !== value.launch.workspace)) throw new Error('Launch principal mismatch');
+  if (value.launch && (value.actor !== (value.launch.kind === 'local-host' ? `local:${value.launch.hostId}` : `github:${value.launch.userId}`) || value.receipt.workspace !== value.launch.workspace)) throw new Error('Launch principal mismatch');
   if (value.recovery && (value.recovery.fence !== value.recovery.continuations + 1 || value.phase !== 'acknowledged'
     || value.recovery.state !== 'active' && !value.recovery.stoppedEvidence
     || value.recovery.state === 'checkpointed' && !value.recovery.checkpoint)) throw new Error('Invalid recovery lifecycle');
@@ -97,8 +109,17 @@ export class AdmissionAuthority {
     if (current.value.actor !== actor || current.value.digest !== normalized) throw new Error('Intent key conflict');
     return { current, created: !!created };
   }
-  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery' | 'session' | 'completion'>>) {
+  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery' | 'session' | 'completion' | 'hostLifecycle' | 'nativeAttempts'>>) {
     const value = { ...current.value, ...patch, generation: randomUUID() };
+    const beforeAttempts = current.value.nativeAttempts, afterAttempts = value.nativeAttempts;
+    if (beforeAttempts && (!afterAttempts || beforeAttempts.origins.some(id => !afterAttempts.origins.includes(id))
+      || beforeAttempts.runs.some(id => !afterAttempts.runs.includes(id)))) throw Error('Native attempt links are append-only');
+    const beforeHost = current.value.hostLifecycle, afterHost = value.hostLifecycle;
+    if (beforeHost && (!afterHost || afterHost.observedAt < beforeHost.observedAt
+      || afterHost.objects < beforeHost.objects || afterHost.bytes < beforeHost.bytes
+      || beforeHost.retention === 'retained' && (afterHost.retention !== 'retained' || afterHost.manifest !== beforeHost.manifest)))
+      throw Error('Host lifecycle facts cannot regress');
+    if (afterHost?.retention === 'retained' && !afterHost.manifest) throw Error('Retained evidence requires verified manifest');
     // Delivery is a factual original effect, independent of finalizer/status.
     // Once attempted its identity cannot change, and known delivery is sticky.
     const delivery = current.value.receipt.result?.delivery as Record<string, unknown> | undefined;

@@ -2,21 +2,24 @@
 // extended with content-addressed checkpoint generations. Never use cache/B2
 // configuration as an implicit authority or fall back to ordinary PUT.
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { storagePrefix, credentialProvider, type TemporaryCredentials } from './r2-credentials.ts';
 import { digest, encodeRecord, decodeRecord, recordLimit, type Admission, type ConditionalRecords, type Versioned } from '../../workflow-tools/src/admission.ts';
 import { encodeCheckpoint, decodeCheckpoint, checkpointLimit, type Checkpoint, type CheckpointObjects } from '../../workflow-tools/src/recovery.ts';
 
 export class R2ExecutionRecords implements ConditionalRecords, CheckpointObjects {
   private client: S3Client;
   private bucket: string;
-  private scope: string;
+  private prefix: string;
   private signal?: AbortSignal;
-  constructor(client: S3Client, bucket: string, scope: string, signal?: AbortSignal) {
-    this.client = client; this.bucket = bucket; this.scope = scope; this.signal = signal;
+  constructor(client: S3Client, bucket: string, scope: string, signal?: AbortSignal, prefix = `executions/${scope}/`) {
+    storagePrefix.parse(prefix);
+    this.client = client; this.bucket = bucket; this.prefix = prefix; this.signal = signal;
     if (!/^[a-zA-Z0-9][\w-]{0,159}$/.test(scope) || !bucket) throw new Error('Explicit installation scope required');
   }
+  destroy() { this.client.destroy(); }
   private key(id: string, checkpoint?: string) {
     if (!/^[a-f0-9]{64}$/.test(id) || checkpoint !== undefined && !/^[a-f0-9]{64}$/.test(checkpoint)) throw new Error('Invalid execution/checkpoint handle');
-    return `executions/${this.scope}/${id}${checkpoint ? `/checkpoints/${checkpoint}` : ''}.json`;
+    return `${this.prefix}${id}${checkpoint ? `/checkpoints/${checkpoint}` : ''}.json`;
   }
   private async readObject(key: string, limit: number) {
     this.signal?.throwIfAborted();
@@ -89,11 +92,12 @@ export class R2ExecutionRecords implements ConditionalRecords, CheckpointObjects
     if (!retained || digest(retained) !== sha256) throw new Error('Checkpoint readback mismatch');
   }
 }
-export function createR2ExecutionRecords(config: { endpoint: string; bucket: string; scope: string; signal?: AbortSignal;
-  credentials: { accessKeyId: string; secretAccessKey: string } }) {
+export function createR2ExecutionRecords(config: { endpoint: string; bucket: string; scope: string; signal?: AbortSignal; prefix?: string;
+  credentials: { accessKeyId: string; secretAccessKey: string } | TemporaryCredentials }) {
   const endpoint = new URL(config.endpoint);
   if (endpoint.protocol !== 'https:' || !endpoint.hostname.endsWith('.r2.cloudflarestorage.com') || endpoint.username || endpoint.password
     || endpoint.pathname !== '/' || endpoint.search || endpoint.hash) throw new Error('Expected explicit configured R2 endpoint');
-  return new R2ExecutionRecords(new S3Client({ endpoint: endpoint.href, region: 'auto', credentials: config.credentials, maxAttempts: 1,
-    requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }), config.bucket, config.scope, config.signal);
+  return new R2ExecutionRecords(new S3Client({ endpoint: endpoint.href, region: 'auto',
+    credentials: 'sessionToken' in config.credentials ? credentialProvider(config.credentials) : config.credentials, maxAttempts: 1,
+    requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }), config.bucket, config.scope, config.signal, config.prefix);
 }

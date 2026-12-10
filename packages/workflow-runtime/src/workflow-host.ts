@@ -21,7 +21,7 @@ export async function runWorkflowHost(options: {
   const { authority, recovery, binding, profile } = options;
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(Math.max(1, binding.deadline - Date.now()))]);
   if (digest(profile.runtime) !== digest(binding.runtime) || profile.workspace !== binding.workspace
-    || profile.github.installationId !== binding.installationId) throw new Error('Trusted profile binding mismatch');
+    || profile.github?.installationId !== binding.installationId) throw new Error('Trusted profile binding mismatch');
   signal.throwIfAborted();
   const admission = runnerAdmission(authority, binding);
   const claim = await admission.claim();
