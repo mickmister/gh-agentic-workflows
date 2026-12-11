@@ -1,0 +1,56 @@
+{
+  "name": "@mickmister/workflow-tools",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "dist/node",
+    "dist/mcp.mjs",
+    "dist/build-manifest.json",
+    "dist/agentic.patch",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    "./definitions": {
+      "types": "./dist/node/definitions.d.ts",
+      "import": "./dist/node/definitions.js"
+    },
+    "./pi": {
+      "types": "./dist/node/pi.d.ts",
+      "import": "./dist/node/pi.js"
+    },
+    "./mcp": {
+      "types": "./dist/node/mcp.d.ts",
+      "import": "./dist/mcp.mjs"
+    },
+    "./contracts": {
+      "types": "./dist/node/contracts.d.ts",
+      "import": "./dist/node/contracts.js"
+    }
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "check": "vp check --no-fmt --deny-warnings . --type-aware --type-check",
+    "check:tsc": "tsc --noEmit",
+    "test": "node --max-old-space-size=192 --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
+    "build": "node --experimental-strip-types build.ts",
+    "prepack": "pnpm run build && pnpm run bundle",
+    "bundle": "node --max-old-space-size=192 bundle.mjs"
+  },
+  "dependencies": {
+    "@devframes/agentic": "1.4.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "devframe": "1.4.0",
+    "yaml": "2.8.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-agent-core": "1.5.2",
+    "@modelcontextprotocol/client": "2.5.0",
+    "@types/node": "22.19.0",
+    "esbuild": "0.27.0",
+    "typescript": "5.9.3"
+  }
+}

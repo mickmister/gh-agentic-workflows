@@ -1,0 +1,1 @@
+This is a local deterministic conversation-continuity proof, not product work. Do not use tools. Remember the nonce proof-orchid-742. Reply in ordinary prose with that nonce and the result of 17 + 25. Keep the reply under 40 words.

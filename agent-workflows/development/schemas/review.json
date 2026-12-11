@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["candidate","verdict","feedback"],"properties":{"candidate":{"type":"string","pattern":"^[a-f0-9]{40}$"},"verdict":{"enum":["approve","reject"]},"feedback":{"type":"string","maxLength":12000}}}

@@ -1,0 +1,79 @@
+---
+options:
+  max_actions: 16
+  max_concurrent_actions: 1
+  crash_on_yield: false
+deadlock_detection: false
+---
+# Atomic CAS is a backend contract, not pre-read + ordinary PUT.
+MUTATION = "none"
+
+action Init:
+    stop_requested = False
+    joined = False
+    drained = False
+    published = False
+    readback = False
+    observed = [False, False]
+    winners = [False, False]
+    fence = 1
+    logical_generation = 1
+    stale_write = False
+    denied_attempt = False
+    published_safely = True
+
+atomic action RequestStop:
+    require not stop_requested
+    stop_requested = True
+
+atomic action Join:
+    require stop_requested and not joined
+    joined = True
+
+atomic action Drain:
+    require stop_requested and not drained
+    drained = True
+
+atomic action Publish:
+    require not published
+    require MUTATION == "early-publish" or (joined and drained)
+    published_safely = joined and drained
+    published = True
+
+atomic action ReadBack:
+    require published and not readback
+    readback = True
+
+atomic action ReadClaim:
+    require readback
+    w = oneof [i for i in range(2) if not observed[i]]
+    observed[w] = True
+
+atomic action ClaimCAS:
+    w = oneof [i for i in range(2) if observed[i] and not winners[i]]
+    require MUTATION == "ordinary-put" or fence == 1
+    winners[w] = True
+    fence += 1
+    if MUTATION == "generation-follows-fence":
+        logical_generation = fence
+
+atomic action OldWriter:
+    require fence > 1 and not denied_attempt
+    denied_attempt = True
+    if MUTATION == "stale-writer":
+        stale_write = True
+
+always assertion CheckpointAfterJoinAndDrain:
+    return not published or published_safely
+
+always assertion OneClaimWinner:
+    return not all(winners)
+
+always assertion StableLogicalGeneration:
+    return logical_generation == 1
+
+always assertion StaleAuthorityDenied:
+    return not stale_write
+
+exists assertion RecoveryReachable:
+    return fence == 2 and readback and joined and drained and denied_attempt

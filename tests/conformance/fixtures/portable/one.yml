@@ -1,0 +1,13 @@
+schema_version: '1.0'
+workflow:
+  id: portable-check
+  name: One command check
+  version: 0.1.0
+x-portable:
+  inputs: [message]
+  files: [fixtures/portable/check.test.mjs]
+steps:
+  - id: verify
+    type: capability
+    adapter: node-test
+    file: fixtures/portable/check.test.mjs
