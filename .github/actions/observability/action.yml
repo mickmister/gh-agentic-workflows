@@ -84,9 +84,8 @@ runs:
         s3-secret-access-key: ${{ inputs.s3-secret-access-key }}
     - name: Audit job network traffic
       id: network
-      uses: mickmister/cargowall-action@a561148bc2fde00ab8667080ed54d2ef717e44b1
+      uses: mickmister/cargowall-action/pre@fc16aca0149ee53a07c1d13eeff9976747a07219
       with:
-        start-phase: pre
         mode: ${{ inputs.network-mode }}
         offline: 'true'
         audit-summary: 'false'

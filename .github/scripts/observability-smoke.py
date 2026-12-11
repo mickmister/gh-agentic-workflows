@@ -38,6 +38,7 @@ def verify():
     from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
     env = os.environ
+    proofs = verify_public(env)
     store = transport.cache.S3(env)
     context_key, expected_context = transport.trace_context(env)
     context = json.loads(store.get(context_key, 4096))
@@ -58,6 +59,13 @@ def verify():
             names = archive.getnames()
             if not all(name in names for name in ('firewall/cargowall.log', 'firewall/cargowall-audit.json')):
                 raise RuntimeError('private firewall coverage missing')
+            audit = archive.extractfile('firewall/cargowall-audit.json').read().decode()
+            checked = subprocess.run(
+                ['node', '--experimental-strip-types', '.github/actions/cargowall-pre-probe/verify.ts'],
+                input=json.dumps({'audit': audit, 'proof': proofs[f'smoke ({profile})']}).encode(),
+                capture_output=True, check=False)
+            if checked.returncode:
+                raise RuntimeError('archived pre/main/post network evidence missing or invalid')
             for member in receipt['members']:
                 data = archive.extractfile(member['name']).read()
                 if hashlib.sha256(data).hexdigest() != member['sha256']:
@@ -79,8 +87,7 @@ def verify():
         if not count:
             raise RuntimeError('no useful trace spans retained')
         transport.publish_nugs(receipt, env)
-        print(f'{profile}: verified private payload/readback, firewall coverage, redaction and {count} trace spans.')
-    verify_public(env)
+        print(f'{profile}: verified private payload/readback, pre/main/post network evidence, redaction and {count} trace spans.')
 
 
 def verify_public(env):
@@ -96,10 +103,19 @@ def verify_public(env):
     if artifacts['total_count'] != 0 or artifacts['artifacts']:
         raise RuntimeError('workflow artifacts are forbidden, including trace-context metadata')
     jobs = json.loads(api(f'/runs/{env["GITHUB_RUN_ID"]}/jobs?per_page=100'))['jobs']
+    proofs = {}
     for job in jobs:
         if job['name'] not in ('smoke (light)', 'smoke (full)'):
             continue
         logs = api(f'/jobs/{job["id"]}/logs').decode()
+        if logs.count('Starting CargoWall Firewall') != 1 or logs.count('CargoWall is ready') != 1:
+            raise RuntimeError('expected exactly one completed CargoWall initialization')
+        if logs.index('CargoWall is ready') > logs.index('CargoWall pre probe:'):
+            raise RuntimeError('probe pre ran before CargoWall readiness')
+        markers = re.findall(r'CargoWall lifecycle proof: (\{[^\r\n]+\})', logs)
+        if len(markers) != 1:
+            raise RuntimeError('expected one completed lifecycle proof per smoke job')
+        proofs[job['name']] = json.loads(markers[0])
         if 'Audit summary disabled and API push not configured, skipping summary' not in logs:
             raise RuntimeError('firewall public summary suppression not verified')
         block = logs.split('Final cargowall log:', 1)[1].split('##[endgroup]', 1)[0]
@@ -110,6 +126,9 @@ def verify_public(env):
             raise RuntimeError('post-job private publication not verified')
     print('Zero workflow artifacts verified; OTel, firewall and cross-job trace context use private S3 only.')
     print('Public firewall summary is disabled and cleanup tails contain no daemon payload.')
+    if set(proofs) != {'smoke (light)', 'smoke (full)'}:
+        raise RuntimeError('missing light/full lifecycle proof')
+    return proofs
 
 
 if __name__ == '__main__':

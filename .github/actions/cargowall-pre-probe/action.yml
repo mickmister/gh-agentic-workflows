@@ -1,0 +1,8 @@
+name: CargoWall lifecycle proof
+description: Fixed network probes in native pre, main and post hooks; no model work
+runs:
+  using: node24
+  pre: pre.cjs
+  main: main.cjs
+  post: post.cjs
+  post-if: always()

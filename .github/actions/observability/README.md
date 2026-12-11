@@ -13,6 +13,13 @@ steps:
     with:
       profile: light
       service-name: my-project-build
+      s3-url: ${{ secrets.S3_CACHE_URL }}
+      s3-region: ${{ secrets.S3_CACHE_REGION }}
+      s3-bucket: ${{ secrets.S3_CACHE_BUCKET }}
+      s3-prefix: ${{ secrets.S3_CACHE_PREFIX }}
+      s3-path-style: ${{ secrets.S3_CACHE_PATH_STYLE }}
+      s3-access-key-id: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+      s3-secret-access-key: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
   - uses: actions/checkout@v4
   - run: ./build.sh
 ```
@@ -67,12 +74,17 @@ jobs:
 The `network-supported` output reports CargoWall activation. CargoWall remains
 offline (no CodeCargo API traffic); Thoth self-monitoring is disabled and its
 default GitHub-token redaction is retained. All three telemetry signals use
-deferred export to run artifacts.
+the private OTLP receiver and S3 publication/readback. Supply the existing
+`s3-*` inputs in each caller, including reusable workflows. See
+[`docs/observability.md`](../../../docs/observability.md) for storage and redaction requirements.
 
 ## Lifecycle and evidence
 
-Remote nested pre-hooks start CargoWall first, then Thoth, before ordinary job
-steps. Post-hooks clean up Thoth first, then CargoWall. Thoth exports its
+Remote nested pre-hooks prepare the private receiver, then initialize CargoWall
+through its generated `/pre` action, then Thoth, before ordinary job steps.
+CargoWall's main hook only publishes the completed startup result; it does not
+initialize again. Post-hooks clean up Thoth first, then report CargoWall status,
+then publish the final private payload. Thoth exports its
 configuration through `GITHUB_ENV`, so the selected profile covers subsequent
 steps. Input validation in the composite main phase occurs after pre-hooks;
 use workflow choice inputs to constrain interactive selections.
@@ -82,12 +94,19 @@ installers need both `OTEL_SHELL_CONFIG_OBSERVE_SUBPROCESSES: 'FALSE'` and
 `OTEL_SHELL_CONFIG_OBSERVE_SIGNALS: 'FALSE'` on that installer step to allow
 nested sudo. `light` already disables both.
 
-Thoth uploads signal artifacts automatically and CargoWall writes its job
-summary at cleanup. To retain raw CargoWall files as well, upload
-`/tmp/cargowall-audit.json` and `/tmp/cargowall.log` in an `if: always()` step
-at the end of the job. This is a pre-cleanup snapshot; uploading it inside the
-setup composite would capture only startup traffic. CI retains this explicit
-snapshot step and uses unique artifact names for matrix jobs.
+Thoth artifacts and CargoWall public audit summaries are disabled. The private
+transport moves the live daemon log away from CargoWall's public cleanup-tail
+path and archives it with the audit JSONL and telemetry after the other post
+hooks. Do not add workflow artifact uploads. Use a unique `job-instance` for
+each matrix job so private payloads cannot overwrite each other.
+
+The manual smoke workflow also uses a remotely pinned native action probe.
+It checks readiness before its pre-hook request and the same daemon identity
+through main and post. The final verify job correlates all three requests by
+PID, destination address, port and time in the archived private audit data.
+`workspace-context` is optional for this standalone smoke; supply it to retain
+the additional native execution-link publication checks. Without it, no
+workspace association or native session evidence is claimed.
 
 ## Adoption
 
@@ -96,6 +115,6 @@ both profiles; `github-ultimate` runs the cross-repository smoke and production
 build/browser/Pages consumers. Prefer `light` for mechanical CI. Select `full`
 explicitly for agent workflows when deep process/runtime traces are useful.
 Existing agent workflows can adopt the same setup step without changing their
-entrypoint or persistence contracts. Each job needs the permissions and final
-raw-audit snapshot described above. Keep consumer references pinned to a tested
+entrypoint or persistence contracts. Each job needs the permissions and private
+storage inputs described above. Keep consumer references pinned to a tested
 source SHA when promoting changes; the branch reference is for integration.
