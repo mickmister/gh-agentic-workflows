@@ -3,13 +3,13 @@ export type Phase = keyof typeof hosts;
 export type Probe = { host: string; pid: number; started: number; ended: number; address: string };
 export type Proof = { daemon: string; pre: Probe; main: Probe; post: Probe };
 export type MainProof = Omit<Proof, 'pre'> & {
-  startup: 'main'; beforeMainAbsent: true; supported: true; outputPid: number;
+  startup: 'main'; beforeMain: 'absent'; supported: 'active'; outputPid: number;
 };
 
 export function assertEvidence(audit: string, proof: Proof | MainProof): void {
   if (!/^\d+:\d+$/.test(proof.daemon)) throw new Error('Invalid daemon identity');
-  if ('startup' in proof && (proof.startup !== 'main' || proof.beforeMainAbsent !== true ||
-      proof.supported !== true || proof.outputPid !== Number(proof.daemon.split(':')[0]))) {
+  if ('startup' in proof && (proof.startup !== 'main' || proof.beforeMain !== 'absent' ||
+      proof.supported !== 'active' || proof.outputPid !== Number(proof.daemon.split(':')[0]))) {
     throw new Error('Invalid regular-action startup/output proof');
   }
   // The live file may end in a partially written record. Never ignore a corrupt

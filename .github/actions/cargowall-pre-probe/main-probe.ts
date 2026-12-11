@@ -19,7 +19,10 @@ export async function run(phase: 'main' | 'post'): Promise<void> {
   } else {
     if (daemon !== JSON.parse(process.env.STATE_daemon!)) throw new Error('Regular daemon changed');
     const proof: MainProof = {
-      startup: 'main', beforeMainAbsent: true, supported: true,
+      // Avoid boolean literals in public proof JSON: GitHub may mask "true"
+      // when an existing configured secret has that value, making invalid JSON.
+      // Main already checked the actual action input/output strings above.
+      startup: 'main', beforeMain: 'absent', supported: 'active',
       outputPid: Number(process.env.INPUT_PID), daemon,
       main: JSON.parse(process.env.STATE_main!), post: await request('post'),
     };

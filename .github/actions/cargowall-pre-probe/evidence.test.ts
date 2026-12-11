@@ -46,14 +46,18 @@ test('rejects empty audit, missing phases, invalid complete JSON and wrong phase
   assert.throws(() => assertEvidence(jsonl(events()), reversed), /phase ordering/);
 });
 
-const regular: MainProof = { startup: 'main', beforeMainAbsent: true, supported: true,
+const regular: MainProof = { startup: 'main', beforeMain: 'absent', supported: 'active',
   outputPid: 123, daemon: proof.daemon, main: proof.main, post: proof.post };
 test('regular action requires only subsequent main/post traffic, not retroactive pre coverage', () => {
   assertEvidence(jsonl(events().slice(1)), regular);
   assert.throws(() => assertEvidence(jsonl(events().slice(1, 2)), regular), /Missing post/);
 });
 test('regular action rejects missing before-main proof and mismatched actual outputs', () => {
-  for (const change of [{ beforeMainAbsent: false }, { supported: false }, { outputPid: 999 }, { startup: 'other' }]) {
+  for (const change of [{ beforeMain: 'present' }, { supported: 'inactive' }, { outputPid: 999 }, { startup: 'other' }]) {
     assert.throws(() => assertEvidence(jsonl(events()), { ...regular, ...change } as MainProof), /startup\/output/);
   }
+});
+test('compact regular proof remains valid JSON when GitHub masks literal true', () => {
+  const masked = JSON.stringify(regular).replaceAll('true', '***');
+  assertEvidence(jsonl(events()), JSON.parse(masked));
 });
