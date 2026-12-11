@@ -159,7 +159,7 @@ jobs:
           OTEL_SHELL_CONFIG_OBSERVE_PIPES: 'FALSE'
           OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: no_content
       - name: Prove regular outputs and main/post network coverage
-        uses: mickmister/gh-agentic-workflows/.github/actions/cargowall-main-probe@4d3a7c635a4219abe0870e2c6c36285fb2ffce42
+        uses: mickmister/gh-agentic-workflows/.github/actions/cargowall-main-probe@c6b713328e20e8ba163749cb0b88dad1819001a1
         with:
           before-main-absent: ${{ steps.config.outputs.absent }}
           supported: ${{ steps.network.outputs.supported }}
