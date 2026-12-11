@@ -84,8 +84,96 @@ jobs:
           root = Path(os.environ['PRIVATE_OBSERVABILITY_DIR'])
           print(json.dumps({kind: len(list(root.glob('*.' + kind))) for kind in ('traces', 'metrics', 'logs')}))
           PY
+  regular:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OBSERVABILITY_REDACTION: >-
+        {"github_token":${{ toJSON(github.token) }},
+         "S3_CACHE_URL":${{ toJSON(secrets.S3_CACHE_URL) }},
+         "S3_CACHE_REGION":${{ toJSON(secrets.S3_CACHE_REGION) }},
+         "S3_CACHE_BUCKET":${{ toJSON(secrets.S3_CACHE_BUCKET) }},
+         "S3_CACHE_PREFIX":${{ toJSON(secrets.S3_CACHE_PREFIX) }},
+         "S3_CACHE_PATH_STYLE":${{ toJSON(secrets.S3_CACHE_PATH_STYLE) }},
+         "S3_CACHE_ACCESS_KEY_ID":${{ toJSON(secrets.S3_CACHE_ACCESS_KEY_ID) }},
+         "S3_CACHE_SECRET_ACCESS_KEY":${{ toJSON(secrets.S3_CACHE_SECRET_ACCESS_KEY) }}}
+    steps:
+      - name: Prepare private regular-action evidence
+        uses: mickmister/gh-agentic-workflows/.github/actions/private-observability@a05bdc5bac211041aebf6e5b511cdc30c7cc7545
+        with:
+          job-instance: regular
+          secrets-to-redact: ${{ env.OBSERVABILITY_REDACTION }}
+          s3-url: ${{ secrets.S3_CACHE_URL }}
+          s3-region: ${{ secrets.S3_CACHE_REGION }}
+          s3-bucket: ${{ secrets.S3_CACHE_BUCKET }}
+          s3-prefix: ${{ secrets.S3_CACHE_PREFIX }}
+          s3-path-style: ${{ secrets.S3_CACHE_PATH_STYLE }}
+          s3-access-key-id: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+          s3-secret-access-key: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
+      - name: Produce regular-action inputs before startup
+        id: config
+        shell: bash
+        run: |
+          test ! -e /tmp/cargowall-ready
+          test ! -e /tmp/cargowall.pid
+          test ! -e /tmp/cargowall.log
+          test ! -e /tmp/cargowall-audit.json
+          if pgrep -x cargowall >/dev/null; then exit 1; fi
+          echo 'Regular CargoWall absent before main.'
+          echo 'absent=true' >> "$GITHUB_OUTPUT"
+          echo 'json={"mode":"audit","marker":"produced-before-regular-action"}' >> "$GITHUB_OUTPUT"
+      - name: Start regular CargoWall
+        id: network
+        uses: mickmister/cargowall-action@fc16aca0149ee53a07c1d13eeff9976747a07219
+        timeout-minutes: 8
+        with:
+          # This must evaluate after the preceding producer, not during pre.
+          mode: ${{ fromJSON(steps.config.outputs.json).mode }}
+          offline: 'true'
+          audit-summary: 'false'
+          fail-on-unsupported: 'true'
+        env:
+          LATE_CONFIG: ${{ fromJSON(steps.config.outputs.json).marker }}
+      - name: Instrument regular-action caller
+        uses: mickmister/Thoth/actions/instrument/job@8519efd79c06b84a2df4ea7c6165987c964f2383
+        with:
+          artifacts: disabled
+          traceparent: ${{ env.PRIVATE_OBSERVABILITY_TRACEPARENT }}
+          release_repository: plengauer/Thoth
+          self_monitoring: 'false'
+          cache: 'true'
+          secrets_to_redact: ${{ env.OBSERVABILITY_REDACTION }}
+          debug: ''
+        env:
+          OTEL_SERVICE_NAME: agentic-observability-smoke-regular
+          OTEL_TRACES_EXPORTER: otlp
+          OTEL_METRICS_EXPORTER: otlp
+          OTEL_LOGS_EXPORTER: otlp
+          OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+          OTEL_EXPORTER_OTLP_ENDPOINT: ${{ env.PRIVATE_OBSERVABILITY_ENDPOINT }}
+          OTEL_GITHUB_JOB_SHUTDOWN_TIMEOUT: '60'
+          OTEL_SHELL_CONFIG_INJECT_DEEP: 'FALSE'
+          OTEL_SHELL_CONFIG_OBSERVE_SUBPROCESSES: 'FALSE'
+          OTEL_SHELL_CONFIG_OBSERVE_SIGNALS: 'FALSE'
+          OTEL_SHELL_CONFIG_OBSERVE_STDERR: 'FALSE'
+          OTEL_SHELL_CONFIG_OBSERVE_PIPES: 'FALSE'
+          OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: no_content
+      - name: Prove regular outputs and main/post network coverage
+        uses: mickmister/gh-agentic-workflows/.github/actions/cargowall-main-probe@4d3a7c635a4219abe0870e2c6c36285fb2ffce42
+        with:
+          before-main-absent: ${{ steps.config.outputs.absent }}
+          supported: ${{ steps.network.outputs.supported }}
+          pid: ${{ steps.network.outputs.pid }}
+      - name: Verify regular caller continues normally
+        env:
+          CONFIG_MARKER: ${{ fromJSON(steps.config.outputs.json).marker }}
+        run: |
+          test "$CONFIG_MARKER" = produced-before-regular-action
+          test "$OTEL_SERVICE_NAME" = agentic-observability-smoke-regular
+          test ! -s /tmp/cargowall.log
+          test -s "$PRIVATE_OBSERVABILITY_DIR/firewall/cargowall.log"
   verify:
-    needs: [off, smoke]
+    needs: [off, smoke, regular]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
