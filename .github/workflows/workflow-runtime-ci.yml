@@ -21,13 +21,13 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run lint
       - run: pnpm run check:v2
-      - run: pnpm run check && pnpm test && pnpm run bundle
-        working-directory: packages/workflow-tools
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: '0.13.7'
           enable-cache: false
       - run: uv sync --project toolchains/spec-kit --frozen --python 3.12.16 --no-dev
+      - run: pnpm run check && pnpm test && pnpm run bundle
+        working-directory: packages/workflow-tools
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: mickmister/github-ultimate
