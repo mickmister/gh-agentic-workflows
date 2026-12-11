@@ -3,8 +3,8 @@ on:
   workflow_dispatch:
     inputs:
       workspace-context:
-        description: Native nugs workspace context JSON for this private storage acceptance run
-        required: true
+        description: Optional native nugs workspace context JSON for execution-link publication; empty runs standalone S3/lifecycle verification
+        required: false
         type: string
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
           test ! -e /tmp/cargowall-audit.json
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -30,8 +30,8 @@ jobs:
       # Same-repository callers still use remote syntax to preserve pre-hooks.
       - name: Observe smoke test
         id: observe
-        uses: mickmister/gh-agentic-workflows/.github/actions/observability@vk/46e5-vd-multi-instanc
-        timeout-minutes: 2
+        uses: mickmister/gh-agentic-workflows/.github/actions/observability@cb2f4996185720e1a85d97c811f9d2dda8f5a9e9
+        timeout-minutes: 8
         with:
           profile: ${{ matrix.profile }}
           job-instance: smoke-${{ matrix.profile }}
@@ -52,6 +52,8 @@ jobs:
              "S3_CACHE_PATH_STYLE":${{ toJSON(secrets.S3_CACHE_PATH_STYLE) }},
              "S3_CACHE_ACCESS_KEY_ID":${{ toJSON(secrets.S3_CACHE_ACCESS_KEY_ID) }},
              "S3_CACHE_SECRET_ACCESS_KEY":${{ toJSON(secrets.S3_CACHE_SECRET_ACCESS_KEY) }}}
+      - name: Prove native pre/main/post network coverage
+        uses: mickmister/gh-agentic-workflows/.github/actions/cargowall-pre-probe@cb2f4996185720e1a85d97c811f9d2dda8f5a9e9
       - name: Verify profile survives into caller steps
         env:
           PROFILE: ${{ matrix.profile }}
@@ -89,13 +91,20 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Test lifecycle evidence correlation
+        run: node --test .github/actions/cargowall-pre-probe/evidence.test.ts
       - id: app-auth
+        if: inputs.workspace-context != ''
         uses: ./.github/actions/nugs-app-auth
         with:
           app-id: ${{ secrets.AGENT_APP_ID }}
           private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
           storage-url: ${{ secrets.NUGS_STORAGE_URL }}
       - name: Restore nugs context for after-the-fact execution links
+        if: inputs.workspace-context != ''
         env:
           NUGS_WORKSPACE_SEED: ${{ inputs.workspace-context }}
           NUGS_STORAGE_URL: ${{ secrets.NUGS_STORAGE_URL }}
