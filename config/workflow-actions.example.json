@@ -6,7 +6,7 @@
     "definition": {"repository": "OWNER/RUNTIME", "commit": "0000000000000000000000000000000000000000", "path": "agent-workflows/development/workflow.yml"},
     "resources": ["agent-workflows/development/roles/implement.md", "agent-workflows/development/roles/review.md", "agent-workflows/development/schemas/review.json", "agent-workflows/development/policies/implementer.json", "agent-workflows/development/policies/reviewer.json"],
     "github": {"repository": "OWNER/RUNTIME", "workflow": "workflow-dogfood.yml", "installationId": 1},
-    "storage": {"endpoint": "https://00000000000000000000000000000000.r2.cloudflarestorage.com", "accountId": "00000000000000000000000000000000", "bucket": "workflow-private", "authorityPrefix": "example/authority/", "evidencePrefix": "example/evidence/", "accessKey": "WORKFLOW_PARENT_ACCESS", "secretKey": "WORKFLOW_PARENT_SECRET", "ttlSeconds": 3600},
+    "storage": {"endpoint": "https://00000000000000000000000000000000.r2.cloudflarestorage.com", "accountId": "00000000000000000000000000000000", "bucket": "workflow-private", "authorityPrefix": "example/authority/", "evidencePrefix": "example/evidence/", "accessKey": "S3_CACHE_ACCESS_KEY_ID", "secretKey": "S3_CACHE_SECRET_ACCESS_KEY", "ttlSeconds": 3600},
     "timeoutSeconds": 1800,
     "retentionReserveSeconds": 120
   },

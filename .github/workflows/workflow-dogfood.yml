@@ -18,10 +18,6 @@ jobs:
       WORKFLOW_PROFILE: config/workflow-actions.json
       WORKFLOW_EXECUTION: ${{ inputs.execution }}
       WORKFLOW_PROFILE_DIGEST: ${{ inputs.profile_digest }}
-      WORKFLOW_AUTH_ACCESS: ${{ secrets.WORKFLOW_AUTH_ACCESS }}
-      WORKFLOW_AUTH_SECRET: ${{ secrets.WORKFLOW_AUTH_SECRET }}
-      WORKFLOW_EVIDENCE_ACCESS: ${{ secrets.WORKFLOW_EVIDENCE_ACCESS }}
-      WORKFLOW_EVIDENCE_SECRET: ${{ secrets.WORKFLOW_EVIDENCE_SECRET }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {persist-credentials: false}
@@ -37,6 +33,16 @@ jobs:
         env:
           WORKFLOW_PROFILE_JSON: ${{ vars.WORKFLOW_PROFILE_JSON }}
         run: node --experimental-strip-types .github/integrations/workflows/profile.ts
+      - name: Read-only runner deployment preflight
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          S3_CACHE_ACCESS_KEY_ID: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+          S3_CACHE_SECRET_ACCESS_KEY: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
+          WORKFLOW_AUTH_ACCESS: ${{ secrets.WORKFLOW_AUTH_ACCESS }}
+          WORKFLOW_AUTH_SECRET: ${{ secrets.WORKFLOW_AUTH_SECRET }}
+          WORKFLOW_EVIDENCE_ACCESS: ${{ secrets.WORKFLOW_EVIDENCE_ACCESS }}
+          WORKFLOW_EVIDENCE_SECRET: ${{ secrets.WORKFLOW_EVIDENCE_SECRET }}
+        run: node --experimental-strip-types .github/integrations/workflows/preflight.ts runner "$WORKFLOW_PROFILE" --github
       - name: Resolve source token target from trusted profile
         id: target
         run: node --experimental-strip-types .github/integrations/workflows/target.ts
@@ -50,6 +56,12 @@ jobs:
           permission-contents: write
       - name: Run retained native execution
         env:
+          S3_CACHE_ACCESS_KEY_ID: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+          S3_CACHE_SECRET_ACCESS_KEY: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
+          WORKFLOW_AUTH_ACCESS: ${{ secrets.WORKFLOW_AUTH_ACCESS }}
+          WORKFLOW_AUTH_SECRET: ${{ secrets.WORKFLOW_AUTH_SECRET }}
+          WORKFLOW_EVIDENCE_ACCESS: ${{ secrets.WORKFLOW_EVIDENCE_ACCESS }}
+          WORKFLOW_EVIDENCE_SECRET: ${{ secrets.WORKFLOW_EVIDENCE_SECRET }}
           GITHUB_TOKEN: ${{ github.token }}
           WORKFLOW_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
           INFERENCE_BASE_URL: ${{ secrets.INFERENCE_BASE_URL }}
@@ -60,4 +72,11 @@ jobs:
         run: node --experimental-strip-types .github/integrations/workflows/main.ts run
       - name: Retain private observations without replay or publication
         if: always()
+        env:
+          S3_CACHE_ACCESS_KEY_ID: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+          S3_CACHE_SECRET_ACCESS_KEY: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
+          WORKFLOW_AUTH_ACCESS: ${{ secrets.WORKFLOW_AUTH_ACCESS }}
+          WORKFLOW_AUTH_SECRET: ${{ secrets.WORKFLOW_AUTH_SECRET }}
+          WORKFLOW_EVIDENCE_ACCESS: ${{ secrets.WORKFLOW_EVIDENCE_ACCESS }}
+          WORKFLOW_EVIDENCE_SECRET: ${{ secrets.WORKFLOW_EVIDENCE_SECRET }}
         run: node --experimental-strip-types .github/integrations/workflows/main.ts retain
