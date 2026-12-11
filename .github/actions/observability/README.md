@@ -108,6 +108,14 @@ PID, destination address, port and time in the archived private audit data.
 the additional native execution-link publication checks. Without it, no
 workspace association or native session evidence is claimed.
 
+The smoke also invokes the regular CargoWall root action directly in a separate
+job. A producer step proves CargoWall is absent and supplies JSON inputs and
+step environment values that must be evaluated only when the action's main step
+runs. The test checks both `supported` and the actual daemon `pid` output,
+captures subsequent main/post requests in the final private archive, and checks
+one initialization and normal post cleanup. Unlike `/pre`, the regular action
+does not cover Thoth installation or any other earlier pre-hook traffic.
+
 ## Adoption
 
 `.github/workflows/observability-smoke.yml` exercises same-repository use with

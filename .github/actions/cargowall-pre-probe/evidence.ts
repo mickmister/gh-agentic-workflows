@@ -2,9 +2,16 @@ export const hosts = { pre: 'example.com', main: 'example.org', post: 'example.n
 export type Phase = keyof typeof hosts;
 export type Probe = { host: string; pid: number; started: number; ended: number; address: string };
 export type Proof = { daemon: string; pre: Probe; main: Probe; post: Probe };
+export type MainProof = Omit<Proof, 'pre'> & {
+  startup: 'main'; beforeMainAbsent: true; supported: true; outputPid: number;
+};
 
-export function assertEvidence(audit: string, proof: Proof): void {
+export function assertEvidence(audit: string, proof: Proof | MainProof): void {
   if (!/^\d+:\d+$/.test(proof.daemon)) throw new Error('Invalid daemon identity');
+  if ('startup' in proof && (proof.startup !== 'main' || proof.beforeMainAbsent !== true ||
+      proof.supported !== true || proof.outputPid !== Number(proof.daemon.split(':')[0]))) {
+    throw new Error('Invalid regular-action startup/output proof');
+  }
   // The live file may end in a partially written record. Never ignore a corrupt
   // complete record. The archived file must be complete (checked by verify.ts).
   const lines = audit.split('\n');
@@ -12,8 +19,10 @@ export function assertEvidence(audit: string, proof: Proof): void {
   const events = lines.filter(Boolean).map((line) => {
     try { return JSON.parse(line); } catch { throw new Error('Invalid audit JSONL'); }
   });
-  for (const phase of Object.keys(hosts) as Phase[]) {
-    const probe = proof[phase];
+  const probes: [Phase, Probe][] = 'startup' in proof
+    ? [['main', proof.main], ['post', proof.post]]
+    : [['pre', proof.pre], ['main', proof.main], ['post', proof.post]];
+  for (const [phase, probe] of probes) {
     if (!probe || probe.host !== hosts[phase] || !Number.isSafeInteger(probe.pid) || probe.pid <= 0 ||
         !Number.isFinite(probe.started) || !Number.isFinite(probe.ended) ||
         probe.started > probe.ended || !probe.address) throw new Error(`Invalid ${phase} proof`);
@@ -27,10 +36,10 @@ export function assertEvidence(audit: string, proof: Proof): void {
     });
     if (!found) throw new Error(`Missing ${phase} network evidence`);
   }
-  if (proof.pre.ended > proof.main.started || proof.main.ended > proof.post.started) {
+  if (probes.some(([, probe], index) => index > 0 && probes[index - 1][1].ended > probe.started)) {
     throw new Error('Invalid phase ordering');
   }
-  if (new Set([proof.pre.pid, proof.main.pid, proof.post.pid]).size !== 3) {
+  if (new Set(probes.map(([, probe]) => probe.pid)).size !== probes.length) {
     throw new Error('Expected separate hook processes');
   }
 }

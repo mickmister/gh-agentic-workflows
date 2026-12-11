@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assertEvidence, hosts } from './evidence.ts';
 import type { Phase, Proof } from './evidence.ts';
+import type { MainProof } from './evidence.ts';
 
 const phases = Object.keys(hosts) as Phase[];
 const proof = { daemon: '123:456' } as Proof;
@@ -43,4 +44,16 @@ test('rejects empty audit, missing phases, invalid complete JSON and wrong phase
   const reversed = structuredClone(proof);
   reversed.pre.ended = reversed.main.started + 1;
   assert.throws(() => assertEvidence(jsonl(events()), reversed), /phase ordering/);
+});
+
+const regular: MainProof = { startup: 'main', beforeMainAbsent: true, supported: true,
+  outputPid: 123, daemon: proof.daemon, main: proof.main, post: proof.post };
+test('regular action requires only subsequent main/post traffic, not retroactive pre coverage', () => {
+  assertEvidence(jsonl(events().slice(1)), regular);
+  assert.throws(() => assertEvidence(jsonl(events().slice(1, 2)), regular), /Missing post/);
+});
+test('regular action rejects missing before-main proof and mismatched actual outputs', () => {
+  for (const change of [{ beforeMainAbsent: false }, { supported: false }, { outputPid: 999 }, { startup: 'other' }]) {
+    assert.throws(() => assertEvidence(jsonl(events()), { ...regular, ...change } as MainProof), /startup\/output/);
+  }
 });

@@ -3,9 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { get } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assertEvidence, hosts } from './evidence.ts';
-import type { Phase, Probe, Proof } from './evidence.ts';
+import type { MainProof, Phase, Probe, Proof } from './evidence.ts';
 
-function daemonIdentity(): string {
+export function daemonIdentity(): string {
   const pid = readFileSync('/tmp/cargowall.pid', 'utf8').trim();
   if (!/^[1-9]\d*$/.test(pid)) throw new Error('Missing CargoWall PID');
   execFileSync('sudo', ['-n', 'kill', '-0', pid], { stdio: 'ignore' });
@@ -20,11 +20,11 @@ function daemonIdentity(): string {
   return `${pid}:${startTicks}`;
 }
 
-function save(name: string, value: unknown): void {
+export function save(name: string, value: unknown): void {
   appendFileSync(process.env.GITHUB_STATE!, `${name}=${JSON.stringify(value)}\n`);
 }
 
-async function request(phase: Phase): Promise<Probe> {
+export async function request(phase: Phase): Promise<Probe> {
   const host = hosts[phase];
   const started = Date.now();
   return new Promise((resolve, reject) => {
@@ -55,14 +55,18 @@ export async function run(phase: Phase): Promise<void> {
     const proof: Proof = {
       daemon, pre: JSON.parse(process.env.STATE_pre!), main: JSON.parse(process.env.STATE_main!), post: probe,
     };
-    const deadline = Date.now() + 15000;
-    while (true) {
-      try { assertEvidence(readFileSync('/tmp/cargowall-audit.json', 'utf8'), proof); break; }
-      catch (error) { if (Date.now() >= deadline) throw error; await delay(250); }
-    }
-    // Only fixed public destinations, hook PIDs/time windows and daemon identity.
-    // The private audit/daemon payload is never printed.
-    console.log(`CargoWall lifecycle proof: ${JSON.stringify(proof)}`);
+    await verifyAndPublish(proof);
   }
   console.log(`CargoWall ${phase} probe: ready, same live daemon, HTTPS success.`);
+}
+
+export async function verifyAndPublish(proof: Proof | MainProof): Promise<void> {
+  const deadline = Date.now() + 15000;
+  while (true) {
+    try { assertEvidence(readFileSync('/tmp/cargowall-audit.json', 'utf8'), proof); break; }
+    catch (error) { if (Date.now() >= deadline) throw error; await delay(250); }
+  }
+  // Only fixed public destinations, hook PIDs/time windows and daemon identity.
+  // The private audit/daemon payload is never printed.
+  console.log(`CargoWall lifecycle proof: ${JSON.stringify(proof)}`);
 }

@@ -46,10 +46,12 @@ def verify():
         raise RuntimeError('private cross-job trace context mismatch')
     expected_trace = bytes.fromhex(context['traceparent'].split('-')[1])
     types = {'traces': ExportTraceServiceRequest, 'metrics': ExportMetricsServiceRequest, 'logs': ExportLogsServiceRequest}
-    for profile in ('light', 'full'):
-        key = f'observability/github/{env["GITHUB_REPOSITORY"]}/{env["GITHUB_RUN_ID"]}-{env["GITHUB_RUN_ATTEMPT"]}/smoke-{profile}'
+    cases = [('light', 'smoke-light', 'smoke (light)'), ('full', 'smoke-full', 'smoke (full)'),
+             ('regular', 'regular', 'regular')]
+    for profile, instance, job_name in cases:
+        key = f'observability/github/{env["GITHUB_REPOSITORY"]}/{env["GITHUB_RUN_ID"]}-{env["GITHUB_RUN_ATTEMPT"]}/{instance}'
         receipt = json.loads(store.get(key + '/receipt.json', 1024 * 1024))
-        if 'workspace_ref' in receipt or not receipt['verified'] or receipt['github_job_instance'] != 'smoke-' + profile:
+        if 'workspace_ref' in receipt or not receipt['verified'] or receipt['github_job_instance'] != instance:
             raise RuntimeError('private receipt identity mismatch')
         payload = store.get(key + '/payload.tgz', receipt['bytes'])
         if hashlib.sha256(payload).hexdigest() != receipt['sha256']:
@@ -62,10 +64,10 @@ def verify():
             audit = archive.extractfile('firewall/cargowall-audit.json').read().decode()
             checked = subprocess.run(
                 ['node', '--experimental-strip-types', '.github/actions/cargowall-pre-probe/verify.ts'],
-                input=json.dumps({'audit': audit, 'proof': proofs[f'smoke ({profile})']}).encode(),
+                input=json.dumps({'audit': audit, 'proof': proofs[job_name]}).encode(),
                 capture_output=True, check=False)
             if checked.returncode:
-                raise RuntimeError('archived pre/main/post network evidence missing or invalid')
+                raise RuntimeError('archived lifecycle network evidence missing or invalid')
             for member in receipt['members']:
                 data = archive.extractfile(member['name']).read()
                 if hashlib.sha256(data).hexdigest() != member['sha256']:
@@ -87,7 +89,8 @@ def verify():
         if not count:
             raise RuntimeError('no useful trace spans retained')
         transport.publish_nugs(receipt, env)
-        print(f'{profile}: verified private payload/readback, pre/main/post network evidence, redaction and {count} trace spans.')
+        phases = 'main/post' if profile == 'regular' else 'pre/main/post'
+        print(f'{profile}: verified private payload/readback, {phases} network evidence, redaction and {count} trace spans.')
 
 
 def verify_public(env):
@@ -105,12 +108,19 @@ def verify_public(env):
     jobs = json.loads(api(f'/runs/{env["GITHUB_RUN_ID"]}/jobs?per_page=100'))['jobs']
     proofs = {}
     for job in jobs:
-        if job['name'] not in ('smoke (light)', 'smoke (full)'):
+        if job['name'] not in ('smoke (light)', 'smoke (full)', 'regular'):
             continue
         logs = api(f'/jobs/{job["id"]}/logs').decode()
         if logs.count('Starting CargoWall Firewall') != 1 or logs.count('CargoWall is ready') != 1:
             raise RuntimeError('expected exactly one completed CargoWall initialization')
-        if logs.index('CargoWall is ready') > logs.index('CargoWall pre probe:'):
+        if job['name'] == 'regular':
+            if logs.index('Regular CargoWall absent before main.') > logs.index('Starting CargoWall Firewall'):
+                raise RuntimeError('regular action started before its caller producer step')
+            if any(step['name'] == 'Pre Start regular CargoWall' for step in job['steps']):
+                raise RuntimeError('regular action unexpectedly registered a pre hook')
+            if logs.count('CargoWall cleanup complete') != 1:
+                raise RuntimeError('regular action cleanup not verified')
+        elif logs.index('CargoWall is ready') > logs.index('CargoWall pre probe:'):
             raise RuntimeError('probe pre ran before CargoWall readiness')
         markers = re.findall(r'CargoWall lifecycle proof: (\{[^\r\n]+\})', logs)
         if len(markers) != 1:
@@ -126,8 +136,8 @@ def verify_public(env):
             raise RuntimeError('post-job private publication not verified')
     print('Zero workflow artifacts verified; OTel, firewall and cross-job trace context use private S3 only.')
     print('Public firewall summary is disabled and cleanup tails contain no daemon payload.')
-    if set(proofs) != {'smoke (light)', 'smoke (full)'}:
-        raise RuntimeError('missing light/full lifecycle proof')
+    if set(proofs) != {'smoke (light)', 'smoke (full)', 'regular'}:
+        raise RuntimeError('missing pre-start or regular lifecycle proof')
     return proofs
 
 

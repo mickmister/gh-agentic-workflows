@@ -1,0 +1,17 @@
+name: Regular CargoWall lifecycle proof
+description: Verify the regular action's outputs and main/post traffic after main-only startup
+inputs:
+  before-main-absent:
+    description: Prior caller step verified that CargoWall had not started
+    required: true
+  supported:
+    description: Actual supported output from the regular CargoWall action
+    required: true
+  pid:
+    description: Actual PID output from the regular CargoWall action
+    required: true
+runs:
+  using: node24
+  main: main.cjs
+  post: post.cjs
+  post-if: always()
