@@ -23,6 +23,18 @@
       "types": "./dist/node/mcp.d.ts",
       "import": "./dist/mcp.mjs"
     },
+    "./remote": {
+      "types": "./dist/node/remote-services.d.ts",
+      "import": "./dist/node/remote-services.js"
+    },
+    "./remote-contract": {
+      "types": "./dist/node/remote-contract.d.ts",
+      "import": "./dist/node/remote-contract.js"
+    },
+    "./remote-github": {
+      "types": "./dist/node/remote-github.d.ts",
+      "import": "./dist/node/remote-github.js"
+    },
     "./contracts": {
       "types": "./dist/node/contracts.d.ts",
       "import": "./dist/node/contracts.js"
