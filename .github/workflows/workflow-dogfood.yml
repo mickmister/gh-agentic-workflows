@@ -37,21 +37,10 @@ jobs:
         env:
           WORKFLOW_PROFILE_JSON: ${{ vars.WORKFLOW_PROFILE_JSON }}
         run: node --experimental-strip-types .github/integrations/workflows/profile.ts
-      - name: Resolve source token target from trusted profile
-        id: target
-        run: node --experimental-strip-types .github/integrations/workflows/target.ts
-      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
-        id: source
-        with:
-          app-id: ${{ secrets.AGENT_APP_ID }}
-          private-key: ${{ secrets.AGENT_APP_PRIVATE_KEY }}
-          owner: ${{ steps.target.outputs.owner }}
-          repositories: ${{ steps.target.outputs.repository }}
-          permission-contents: write
       - name: Run retained native execution
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          WORKFLOW_SOURCE_TOKEN: ${{ steps.source.outputs.token }}
+          WORKFLOW_SOURCE_TOKEN: ${{ secrets.AGENT_GITHUB_PAT }}
           INFERENCE_BASE_URL: ${{ secrets.INFERENCE_BASE_URL }}
           INFERENCE_API_KEY: ${{ secrets.INFERENCE_API_KEY }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
