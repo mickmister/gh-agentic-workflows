@@ -9,7 +9,7 @@ import { definitions, invoke, type Invocation, type ContextFactory, type ToolNam
 /** Genuine Devframe projection. The reviewed local dependency extension supplies
  * SDK per-call cancellation; Web Request.signal alone does not cover SDK cancel.
  * Authority is bound by the trusted factory, never by tool arguments. */
-function projection(contextFor: ContextFactory, allowed: readonly ToolName[]) {
+export function workflowMcpProjection(contextFor: ContextFactory, allowed: readonly ToolName[]) {
   if (allowed.includes('agent_invoke')) throw new Error('Internal native capability cannot be exposed over MCP');
   const calls = new AsyncLocalStorage<Invocation>();
   const requests = new AsyncLocalStorage<AbortSignal>();
@@ -49,7 +49,7 @@ export function disableServicePackages(services: { install: unknown }) {
 export async function createWorkflowMcpHandler(contextFor: ContextFactory, allowed: readonly ToolName[],
   authorization: (request: Request) => boolean | Promise<boolean>, drainMs = 5000) {
   if (!Number.isInteger(drainMs) || drainMs < 1 || drainMs > 30000) throw Error('Explicit bounded MCP drain required');
-  const projected = projection(contextFor, allowed);
+  const projected = workflowMcpProjection(contextFor, allowed);
   const ctx = await createHostContext({ cwd: tmpdir(), mode: 'dev', host: {
     mountStatic() {}, resolveOrigin: () => 'http://127.0.0.1', getStorageDir: () => tmpdir(),
   } });

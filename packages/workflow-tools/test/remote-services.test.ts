@@ -146,7 +146,7 @@ test('REMOTE-06: real canonical MCP handshake/list/read with controlled host, no
 });
 
 test('REMOTE-06 browser entry: real remote services + canonical definitions bundle without Node/local dependencies', async () => {
-  const bundle = await build({ entryPoints: ['src/remote-services.ts', 'src/remote-github.ts'], outdir: 'remote-browser-proof', bundle: true, platform: 'browser', format: 'esm', write: false, metafile: true,
+  const bundle = await build({ absWorkingDir: new URL('..', import.meta.url).pathname, entryPoints: ['src/remote-services.ts', 'src/remote-github.ts'], outdir: 'remote-browser-proof', bundle: true, platform: 'browser', format: 'esm', write: false, metafile: true,
     plugins: [portableRemotePlugin], define: { 'process.env.NODE_ENV': '"production"' } });
   assertPortableRemote(bundle);
   const inputs = Object.keys(bundle.metafile!.inputs);

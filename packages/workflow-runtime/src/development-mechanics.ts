@@ -11,11 +11,11 @@ export type DevelopmentState = { cycle: number; integration: number; reviews: nu
 export class DevelopmentMechanics {
   state: DevelopmentState = { cycle: 0, integration: 0, reviews: 0, candidate: '', base: '', reviewer: '', implementer: '', checked: '', approved: '', feedback: '', delivered: '' };
   readonly options: {
-    profile: DevelopmentProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
+    profile: Pick<DevelopmentProfile, 'source'>; authority: AdmissionAuthority; execution: string; directory: string; home: string;
     remote: string; signal: AbortSignal; active(): Promise<unknown>; networkEnv?: NodeJS.ProcessEnv;
     push?: (candidate: string) => Promise<void>;
   };
-  constructor(options: { profile: DevelopmentProfile; authority: AdmissionAuthority; execution: string; directory: string; home: string;
+  constructor(options: { profile: Pick<DevelopmentProfile, 'source'>; authority: AdmissionAuthority; execution: string; directory: string; home: string;
     remote: string; signal: AbortSignal; active(): Promise<unknown>; networkEnv?: NodeJS.ProcessEnv;
     push?: (candidate: string) => Promise<void> }) { this.options = options; }
   private async git(args: string[], network = false, factual = false) {

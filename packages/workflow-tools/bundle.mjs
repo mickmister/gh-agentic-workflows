@@ -11,8 +11,8 @@ const unusedNodeHash = { name: 'unused-devframe-node-hash', setup(builder) {
   builder.onResolve({ filter: /^node:crypto$/ }, () => ({ path: 'node:crypto', external: true, sideEffects: false }));
 } };
 const manifest = [];
-for (const entry of ['pi', 'mcp']) {
-  const nodeHost = entry === 'mcp';
+for (const entry of ['pi', 'mcp', 'remote-stdio']) {
+  const nodeHost = entry !== 'pi';
   const result = await build({ entryPoints: [`src/${entry}.ts`], outfile: `dist/${entry}.mjs`, bundle: true, minify: nodeHost,
     platform: nodeHost ? 'node' : 'browser', conditions: nodeHost ? ['node'] : ['browser', 'workerd'], format: 'esm', target: nodeHost ? 'node22' : 'es2022',
     metafile: true, plugins: nodeHost ? [] : [unusedNodeHash] });

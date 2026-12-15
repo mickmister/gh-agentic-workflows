@@ -1,7 +1,7 @@
 // Credential-owning extension/stdio adapter. No server, local runtime or fallback.
 import { z } from 'zod';
 import { commit, descriptor, developmentInput, jsonObject, name, path, pin, repository } from './contracts.ts';
-import { remoteDigest, stableJson, type RemoteSpecification, type RemoteThread } from './remote-contract.ts';
+import { remoteExecutionSettings, remoteDigest, stableJson, type RemoteSpecification, type RemoteThread } from './remote-contract.ts';
 import type { Invocation } from './definitions.ts';
 import type { RemoteHost, RemotePrincipal } from './remote-services.ts';
 
@@ -14,7 +14,7 @@ export const remoteBinding = z.strictObject({
   sources: z.array(z.strictObject({ member: name, repository, branch: ref })).min(1).max(16)
     .refine(items => new Set(items.map(item => item.member)).size === items.length, 'Duplicate source member'),
   // Standing grant, set by trusted connection settings, never a descriptor.
-  workflows: z.array(name).min(1),
+  workflows: z.array(name).min(1), execution: remoteExecutionSettings.optional(),
 });
 export type RemoteBinding = z.infer<typeof remoteBinding>;
 export const managedRemoteCatalog = z.strictObject({ version: z.literal(1), workflows: z.array(z.strictObject({
@@ -129,7 +129,8 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       // Verify complete declared closure exists before admission, including actual
       // workflow YAML. Native Spec Kit still owns execution/interface semantics.
       for (const resource of resources) await file(resource);
-      return { version: 1, intent: input,
+      return { version: 1, intent: input, ...(binding.execution ? { execution: { ...binding.execution,
+        sources: binding.execution.sources.filter(source => authored.repos.includes(source.member)) } } : {}),
         deployment: { repository: binding.deployment.repository, ref: `refs/heads/${binding.deployment.branch}`, commit: deploymentSha, workflow: binding.deployment.workflow },
         runtime: binding.runtime, definition: selected.descriptor.definition, resources,
         resolved: { intent: input, runtime: binding.runtime, definition: selected.descriptor.definition, sources,
@@ -142,6 +143,9 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
         || !binding.workflows.includes(spec.intent.workflow) || spec.runtime.repository !== binding.runtime.repository
         || spec.runtime.path !== binding.runtime.path || spec.resolved.sources.some(source => !binding.sources.some(item => item.member === source.repo && item.repository === source.repository)))
         throw Error('Current deployment/runtime/source grants denied');
+      if (spec.execution && (!binding.execution || spec.execution.sources.some(source => !binding.execution!.sources.some(grant =>
+        stableJson(source) === stableJson(grant)) || !binding.sources.some(grant => grant.member === source.member
+          && grant.repository === source.repository && grant.branch === source.branch)))) throw Error('Current native source effect grants denied');
       // Historical SHA may differ from current defaults; verify its original
       // catalog and complete exact closure, not today's replacement descriptor.
       const selected = (await catalogAt(spec.deployment.commit, p)).find(item => item.descriptor.id === spec.intent.workflow);
@@ -169,6 +173,11 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       if (!provider) return { dispatch: record.phase, provider: 'unacknowledged', nativeCompletion: false };
       if (provider.repository !== record.specification.deployment.repository) throw Error('Provider repository mismatch');
       const run = await api(`/repos/${provider.repository}/actions/runs/${encodeURIComponent(provider.runId)}/attempts/${provider.attempt}`);
+      const spec = record.specification;
+      if (String(run.id) !== provider.runId || run.run_attempt !== provider.attempt || run.repository?.full_name !== provider.repository
+        || run.head_sha !== spec.deployment.commit || `refs/heads/${run.head_branch}` !== spec.deployment.ref
+        || `github:${run.actor?.id}` !== record.actor || run.path !== spec.deployment.workflow || run.event !== 'workflow_dispatch')
+        throw Error('Provider evidence correlation mismatch');
       return { repository: provider.repository, runId: provider.runId, attempt: provider.attempt,
         status: String(run.status), conclusion: run.conclusion === null ? null : String(run.conclusion), nativeCompletion: false };
     },

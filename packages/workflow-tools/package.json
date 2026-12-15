@@ -5,6 +5,7 @@
   "files": [
     "dist/node",
     "dist/mcp.mjs",
+    "dist/remote-stdio.mjs",
     "dist/build-manifest.json",
     "dist/agentic.patch",
     "README.md"
@@ -22,6 +23,10 @@
     "./mcp": {
       "types": "./dist/node/mcp.d.ts",
       "import": "./dist/mcp.mjs"
+    },
+    "./remote-stdio": {
+      "types": "./dist/node/remote-stdio.d.ts",
+      "import": "./dist/remote-stdio.mjs"
     },
     "./remote": {
       "types": "./dist/node/remote-services.d.ts",
