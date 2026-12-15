@@ -1,12 +1,15 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { fileURLToPath } from 'node:url';
 import { name } from '../../workflow-tools/src/contracts.ts';
 import { remoteBinding } from '../../workflow-tools/src/remote-github.ts';
+import { installationBinding, bindDiscoveredWorkspace, type WorkspaceManifest } from './remote-workspace.ts';
+import { stageNugsConfig } from './remote-nugs-config.ts';
+import { checkoutRemotePin } from './remote-checkout.ts';
 import { stableJson } from '../../workflow-tools/src/remote-contract.ts';
 import type { AgentTurnHost } from '../../workflow-tools/src/agent-invocation.ts';
 import { createRemoteS3Records, remoteStorage, type RemoteS3Records } from './remote-records.ts';
@@ -17,7 +20,7 @@ const exec = promisify(execFile);
 const receiverConnection = z.strictObject({ binding: remoteBinding,
   storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true }),
 });
-const installationConnection = z.strictObject({ binding: remoteBinding.omit({ workspace: true }),
+const installationConnection = z.strictObject({ binding: installationBinding,
   storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true, workspace: true }),
   discovery: z.strictObject({ target: z.string().min(1).max(160), configFile: z.string().startsWith('/').optional() }),
 });
@@ -30,13 +33,13 @@ export const remoteReceiverSettings = z.union([
 export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string) {
   const cli = fileURLToPath(new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url));
   const result = await exec(process.execPath, [cli, 'workspace', 'discover', '--target', target, '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
-    { env: { PATH: process.env.PATH, HOME: process.env.HOME }, signal, timeout: 30000, maxBuffer: 256000 });
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME }, cwd: configFile ? dirname(configFile) : undefined, signal, timeout: 30000, maxBuffer: 256000 });
   const value = JSON.parse(result.stdout).discovery;
   if (!Array.isArray(value?.workspaces) || value.workspaces.length > 32 || value.next_token) throw Error('Workspace discovery is ambiguous/truncated');
   const matches = value.workspaces.filter((item: any) => item.target === target && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
     && /^[a-f0-9]{40}$/.test(item.commit) && /^[a-f0-9]{40}$/.test(item.manifest_version));
   if (matches.length !== 1) throw Error('Workspace unavailable/ambiguous in authenticated discovery');
-  return matches[0].manifest as { workspace: string; repositories: { path: string; remotes: { url: string }[] }[] };
+  return matches[0].manifest as WorkspaceManifest;
 }
 export type RemoteBootstrapEffects = {
   // Controlled adapter tests may replace network checkout/install/import only.
@@ -64,13 +67,11 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
     const workspace = name.parse(required('REMOTE_WORKSPACE')), connection = settings.connection;
     if (connection.storage.actor !== `github:${facts.actorId}` || connection.storage.installationId !== connection.binding.installationId
       || !connection.binding.members.includes(facts.actorId)) throw Error('Installation actor scope denied');
-    const discoveryConfig = env.REMOTE_NUGS_CONFIG_FILE ?? connection.discovery.configFile;
+    const discoveryConfig = await stageNugsConfig({ ...env, ...(!env.REMOTE_NUGS_CONFIG_JSON && !env.REMOTE_NUGS_CONFIG_FILE && connection.discovery.configFile
+      ? { REMOTE_NUGS_CONFIG_FILE: connection.discovery.configFile } : {}) }, root);
     if (discoveryConfig && !discoveryConfig.startsWith('/')) throw Error('Private absolute nugs config file required');
     const discovered = await (effects.discover ?? discoverRemoteWorkspace)(connection.discovery.target, workspace, signal, discoveryConfig);
-    if (discovered.workspace !== workspace || connection.binding.sources.some(source => !discovered.repositories.some(member => member.path === source.member
-      && member.remotes.some(remote => remote.url === `https://github.com/${source.repository}.git` || remote.url === `https://github.com/${source.repository}`))))
-      throw Error('Discovered workspace/source mapping denied');
-    connections = [{ binding: { ...connection.binding, workspace }, storage: { ...connection.storage, workspace } }];
+    connections = [{ binding: bindDiscoveredWorkspace(connection.binding, workspace, discovered), storage: { ...connection.storage, workspace } }];
   } else connections = settings.connections;
   const candidates = connections.filter(connection => connection.storage.actor === `github:${facts.actorId}`
     && connection.binding.deployment.repository === facts.repository && connection.binding.deployment.workflow === facts.workflow.slice(facts.repository.length + 1).split('@')[0]);
@@ -100,14 +101,10 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
         // native shell/check env is separately reduced by remote-native.
         const networkEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: root, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
           GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}` };
-        const checkout = async (repository: string, commit: string, target: string) => {
+        const checkout = async (repository: string, commit: string, target: string, base?: string) => {
           await runner.active();
           if (effects.checkout) return effects.checkout(repository, commit, target);
-          await exec('git', ['init', target], { env: networkEnv });
-          await exec('git', ['-C', target, 'fetch', '--depth=1', '--no-tags', `https://github.com/${repository}.git`, commit], { env: networkEnv, timeout: 120000 });
-          await exec('git', ['-C', target, 'checkout', '--detach', 'FETCH_HEAD'], { env: networkEnv });
-          const actual = await exec('git', ['-C', target, 'rev-parse', 'HEAD'], { env: networkEnv });
-          if (actual.stdout.trim() !== commit) throw Error('Pinned checkout SHA mismatch');
+          await checkoutRemotePin(repository, commit, target, networkEnv, base);
         };
         const runtime = join(root, 'runtime'), source = join(root, 'source'), home = join(root, 'invocation');
         await checkout(spec.runtime.repository, spec.runtime.commit, runtime);
@@ -123,8 +120,8 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
           const setting = spec.execution.sources.find(item => item.member === selected.repo && item.repository === selected.repository);
           if (!setting) throw Error('Missing admitted member settings');
           const directory = join(source, selected.repo);
-          await checkout(selected.repository, selected.commit, directory);
-          members.push({ ...setting, base: selected.commit, directory, remote: `https://github.com/${selected.repository}.git` });
+          await checkout(selected.repository, selected.commit, directory, selected.base ?? selected.commit);
+          members.push({ ...setting, base: selected.base ?? selected.commit, checkoutTip: selected.commit, directory, remote: `https://github.com/${selected.repository}.git` });
         }
         const resources = new Map<string, { pin: typeof spec.definition; text: string }>();
         for (const pin of spec.resources) {

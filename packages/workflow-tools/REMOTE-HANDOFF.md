@@ -1,4 +1,6 @@
-# Remote runtime lane handoff (increment 3)
+# Remote runtime lane handoff (increment 3 historical; runtime-4 corrections)
+
+**Current correction:** see [`REMOTE-RUNTIME-4.md`](REMOTE-RUNTIME-4.md). Runtime-3 review rejected loss of distinct admitted base. Runtime-4 preserves declared base/checkout tip/destination independently, corrects different-workspace subset/ref discovery, and moves private nugs config staging from shell into trusted TypeScript. The increment-3 details below are historical where superseded.
 
 Increment 3 qualification: focused remote/native/Git/managed tests **24/24 pass**; workflow-tools full suite **102 pass, 1 skip / 103** including clean packed genuine stdio and browser bundle proof; `pnpm run check` passes all lint/type-aware checks. Actual published nugs local private Git store witnesses fresh second-workspace discovery. Native witnesses use real pinned Spec Kit/Pi with synthetic loopback inference and local private bare Git only. Final full runtime rerun: **328 pass, 0 fail, 8 skip / 336**, exit 0, 750 seconds (`/tmp/remote25-round3-runtime-final.log`); the first concurrent run had 327 pass/8 skip/1 failure from an in-progress test parsing empty configuration stdout, subsequently fixed and independently rerun.
 

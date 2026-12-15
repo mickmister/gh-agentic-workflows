@@ -8,9 +8,9 @@ import { sourceSubmission, submissionIdentity, bundleReview, type SourceSubmissi
 import { digest } from '../../workflow-tools/src/admission.ts';
 import { DevelopmentMechanics } from './development-mechanics.ts';
 const exec = promisify(execFile);
-export type GitMember = { member: string; repository: string; branch: string; base: string; directory: string; remote: string; check: string[] };
+export type GitMember = { member: string; repository: string; branch: string; base: string; checkoutTip: string; directory: string; remote: string; check: string[] };
 type Delivery = { bundle: string; entries: Landing[]; state: string };
-type Landing = { member: string; repository: string; branch: string; base: string; candidate: string; integrated: string;
+type Landing = { member: string; repository: string; branch: string; base: string; checkoutTip: string; destinationBase: string; candidate: string; integrated: string;
   state: 'known-unsent' | 'attempted' | 'delivered'; key: string };
 /** Remote-only source mechanics. Native Spec Kit owns sequencing; this class
  * only enforces Git capability, exact-vector evidence and publication fences. */
@@ -19,6 +19,7 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
   bundle?: SourceSubmission;
   submitted?: SourceSubmission;
   readonly bases = new Map<string, string>();
+  readonly destinationBases = new Map<string, string>();
   readonly pushMember?: (member: GitMember, tip: string) => Promise<void>;
   private busy = false;
   private readonly inspected = new Set<string>();
@@ -34,11 +35,16 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
   private member(raw: unknown) { const value = this.members.find(member => member.member === raw); if (!value) throw Error('Source member denied'); return value; }
   override async initialize() {
     const retained = (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.sources;
-    if (retained.length !== this.members.length || !this.members.length) throw Error('Complete source vector required');
+    if (retained.length !== this.members.length || !this.members.length || this.members.length > 16
+      || new Set(this.members.map(member => member.member)).size !== this.members.length
+      || new Set(this.members.map(member => member.repository)).size !== this.members.length) throw Error('Complete unambiguous source vector required');
     for (const member of this.members) {
-      if (!retained.some(pin => pin.repo === member.member && pin.repository === member.repository && pin.commit === member.base)
-        || await this.bundleGit(member, ['rev-parse', 'HEAD']) !== member.base) throw Error('Retained source vector mismatch');
+      if (!retained.some(pin => pin.repo === member.member && pin.repository === member.repository && pin.commit === member.checkoutTip && (pin.base ?? pin.commit) === member.base)
+        || await this.bundleGit(member, ['rev-parse', 'HEAD']) !== member.checkoutTip) throw Error('Retained source vector mismatch');
+      await this.bundleGit(member, ['merge-base', '--is-ancestor', member.base, member.checkoutTip]);
+      await this.clean(member, member.checkoutTip);
       this.bases.set(member.member, member.base);
+      this.destinationBases.set(member.member, member.base);
     }
     await this.save();
   }
@@ -54,8 +60,11 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
     if (value.entries.length !== this.members.length) throw Error('Incomplete submission vector');
     for (const entry of value.entries) {
       const member = this.member(entry.member);
-      if (entry.repository !== member.repository || entry.base !== this.bases.get(member.member)) throw Error('Wrong submission repository/base');
+      if (entry.repository !== member.repository || entry.base !== this.bases.get(member.member) || (entry.destinationBase ?? entry.base) !== this.destinationBases.get(member.member)) throw Error('Wrong submission repository/base');
       await this.bundleGit(member, ['merge-base', '--is-ancestor', entry.base, entry.tip]);
+      await this.bundleGit(member, ['merge-base', '--is-ancestor', member.checkoutTip, entry.tip]);
+      const commits = (await this.bundleGit(member, ['rev-list', '--max-count=129', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
+      if (commits.length > 128) throw Error('Commit inspection bound exceeded');
       const paths = (await this.bundleGit(member, ['diff', '--name-only', entry.base, entry.tip])).split('\n');
       if (paths.some(path => path === '.gitmodules' || path.startsWith('.github/'))) throw Error('Deployment/control changes denied');
       if (current) await this.clean(member, entry.tip);
@@ -74,11 +83,12 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         this.state.candidate = await submissionIdentity(bundle); this.state.checked = ''; this.state.approved = ''; await this.save(); return { bundle, identity: this.state.candidate }; });
     }
     const member = this.member(args.member);
-    if (operation === 'git-status') return { member: member.member, base: this.bases.get(member.member), tip: await this.bundleGit(member, ['rev-parse', 'HEAD']), status: await this.bundleGit(member, ['status', '--porcelain']) };
+    if (operation === 'git-status') return { member: member.member, base: this.bases.get(member.member), checkoutTip: member.checkoutTip, destinationBase: this.destinationBases.get(member.member), tip: await this.bundleGit(member, ['rev-parse', 'HEAD']), status: await this.bundleGit(member, ['status', '--porcelain']) };
     if (['git-log', 'git-diff', 'git-show'].includes(operation)) {
       const bundle = await this.assertBundle(), entry = bundle.entries.find(entry => entry.member === member.member)!;
       const commits = (await this.bundleGit(member, ['rev-list', '--max-count=129', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
       if (commits.length > 128) throw Error('Commit inspection bound exceeded');
+      const destinationBase = this.destinationBases.get(member.member)!;
       if (operation === 'git-log') {
         const log = await this.bundleGit(member, ['log', '--max-count=128', '--format=%H %P %s', `${entry.base}..${entry.tip}`]);
         if (policy === 'reviewer') this.inspected.add(`${this.state.candidate}:${member.member}:log`);
@@ -92,8 +102,9 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         return { bundle: this.state.candidate, member: member.member, diff };
       }
       const diff = await this.bundleGit(member, ['diff', '--no-ext-diff', '--no-textconv', entry.base, entry.tip, '--']);
+      const integratedDiff = await this.bundleGit(member, ['diff', '--no-ext-diff', '--no-textconv', destinationBase, entry.tip, '--']);
       if (policy === 'reviewer') this.inspected.add(`${this.state.candidate}:${member.member}:aggregate`);
-      return { bundle: this.state.candidate, member: member.member, diff };
+      return { bundle: this.state.candidate, member: member.member, base: entry.base, destinationBase, diff, integratedDiff };
     }
     if (operation === 'git-commit') {
       if (policy !== 'implementer') throw Error('Read-only reviewer');
@@ -126,7 +137,7 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         this.state.cycle++; this.state.checked = ''; this.state.approved = ''; await this.save();
         return { generation: `cycle-${this.state.cycle}-integration-${this.state.integration}`, session: this.state.implementer,
           payload: JSON.stringify({ task: (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.intent.input.task,
-            sources: this.members.map(({ member, repository }) => ({ member, repository, base: this.bases.get(member) })), feedback: this.state.feedback }) };
+            sources: this.members.map(({ member, repository, checkoutTip }) => ({ member, repository, base: this.bases.get(member), checkoutTip, destinationBase: this.destinationBases.get(member) })), feedback: this.state.feedback }) };
       }
       case 'freeze': { const bundle = await this.assertBundle(); this.state.candidate = await submissionIdentity(bundle); await this.retainSubmission(); await this.save(); return { bundle: this.state.candidate }; }
       case 'check': {
@@ -159,11 +170,12 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         if ((await this.options.authority.records.read(this.options.execution))!.value.receipt.result?.delivery) return { retry: false, moved: false }; // Never retarget attempted effects.
         for (const entry of bundle.entries) {
           const member = this.member(entry.member), head = await this.bundleRemoteHead(member);
-          if (head === entry.base) continue;
+          if (head === this.destinationBases.get(member.member)) continue;
           await this.bundleGit(member, ['fetch', '--no-tags', member.remote, `refs/heads/${member.branch}`], true);
           if (await this.bundleGit(member, ['rev-parse', 'FETCH_HEAD']) !== head) throw Error('Destination moved during fetch');
+          await this.bundleGit(member, ['merge-base', '--is-ancestor', entry.base, head]);
           await this.bundleGit(member, ['-c', 'user.name=Workflow', '-c', 'user.email=workflow@localhost', 'merge', '--no-edit', head]);
-          entry.base = head; entry.tip = await this.bundleGit(member, ['rev-parse', 'HEAD']); this.bases.set(member.member, head); moved = true;
+          entry.destinationBase = head; entry.tip = await this.bundleGit(member, ['rev-parse', 'HEAD']); this.destinationBases.set(member.member, head); moved = true;
         }
         if (moved) { this.bundle = bundle; this.state.candidate = await submissionIdentity(bundle); this.state.checked = ''; this.state.approved = ''; this.state.integration++; await this.retainSubmission(); await this.save(); }
         return { retry: moved, moved };
@@ -173,7 +185,9 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
     }
   }
   private async retainSubmission() {
-    const identity = this.state.candidate, submission = { identity, ...this.bundle!, submitted: this.submitted! };
+    const identity = this.state.candidate, submission = { identity, ...this.bundle!, submitted: this.submitted!,
+      initial: this.members.map(({ member, repository, base, checkoutTip }) => ({ member, repository, base, tip: checkoutTip })),
+      destinations: Object.fromEntries(this.destinationBases) };
     await this.journal(value => {
       const history = value.submissions ?? {};
       if (history[identity] && JSON.stringify(history[identity]) !== JSON.stringify(submission)) throw Error('Immutable Git bundle identity conflict');
@@ -192,9 +206,9 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
     if (existing && existing.bundle !== identity) throw Error('Publication bundle cannot change');
     if (!existing) {
       if (this.state.approved !== identity || this.state.checked !== identity) return { retry: true, rejected: true };
-      for (const entry of bundle.entries) if (await this.bundleRemoteHead(this.member(entry.member)) !== entry.base) return { retry: true, moved: true };
+      for (const entry of bundle.entries) if (await this.bundleRemoteHead(this.member(entry.member)) !== this.destinationBases.get(entry.member)) return { retry: true, moved: true };
       existing = { bundle: identity, state: 'partial', entries: bundle.entries.map(entry => ({ member: entry.member, repository: entry.repository, branch: this.member(entry.member).branch,
-        base: entry.base, candidate: this.submitted!.entries.find(item => item.member === entry.member)!.tip, integrated: entry.tip,
+        base: entry.base, checkoutTip: this.member(entry.member).checkoutTip, destinationBase: this.destinationBases.get(entry.member)!, candidate: this.submitted!.entries.find(item => item.member === entry.member)!.tip, integrated: entry.tip,
         key: digest([this.options.execution, 'git-publish', entry.member]), state: 'known-unsent' })) };
       const initial = existing; await this.journal(value => { if (value.delivery) throw Error('Existing publication intent'); return { ...value, delivery: initial }; });
     }
@@ -203,12 +217,12 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
       const entry = existing.entries[i], member = this.member(entry.member);
       if (entry.state === 'delivered') continue;
       if (entry.state === 'known-unsent') {
-        if (await this.bundleRemoteHead(member) !== entry.base) throw Error('Unsent destination moved after bundle publication began; explicit reconciliation required');
+        if (await this.bundleRemoteHead(member) !== entry.destinationBase) throw Error('Unsent destination moved after bundle publication began; explicit reconciliation required');
         const next: Delivery = structuredClone(existing); next.entries[i].state = 'attempted';
         await this.journal(value => { if (JSON.stringify(value.delivery) !== JSON.stringify(existing)) throw Error('Publication ownership changed'); return { ...value, delivery: next }; });
         existing = next; await this.options.active();
         try { if (this.pushMember) await this.pushMember(member, entry.integrated);
-          else await this.bundleGit(member, ['push', `--force-with-lease=refs/heads/${member.branch}:${entry.base}`, member.remote, `${entry.integrated}:refs/heads/${member.branch}`], true); } catch { /* Only factual reconciliation; never retry attempted push. */ }
+          else await this.bundleGit(member, ['push', `--force-with-lease=refs/heads/${member.branch}:${entry.destinationBase}`, member.remote, `${entry.integrated}:refs/heads/${member.branch}`], true); } catch { /* Only factual reconciliation; never retry attempted push. */ }
       }
       if (await this.bundleRemoteHead(member) !== entry.integrated) throw Error('Partial/uncertain Git publication; no automatic replay');
       existing.entries[i].state = 'delivered'; const retained = structuredClone(existing);

@@ -31,8 +31,14 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
   const lib = join(root, 'lib'), libRemote = join(root, 'lib.git'); await mkdir(lib); await mkdir(libRemote);
   git(lib, 'init', '-qb', 'main'); await writeFile(join(lib, 'value.txt'), 'before\n'); git(lib, 'add', '.'); git(lib, 'commit', '-qm', 'library base');
   const libBase = git(lib, 'rev-parse', 'HEAD'); git(libRemote, 'init', '--bare', '-q'); git(lib, 'push', libRemote, 'HEAD:refs/heads/main');
-  const members = [{ member: 'app', repository: 'fixture/source', branch: 'main', base, directory: source, remote, check: [process.execPath, '--test', 'test.cjs'] },
-    { member: 'lib', repository: 'fixture/lib', branch: 'main', base: libBase, directory: lib, remote: libRemote, check: [process.execPath, '-e', "if(require('fs').readFileSync('value.txt','utf8')!=='after\\n')process.exit(1)"] }];
+  // Admitted pre-existing human WIP range B -> WIP1 -> WIP2 (T).
+  if (!readOnly) {
+    await writeFile(join(source, 'value.txt'), 'human intermediate\n'); git(source, 'add', '.'); git(source, 'commit', '-qm', 'WIP first layer');
+    await writeFile(join(source, 'human.txt'), 'second human layer\n'); git(source, 'add', '.'); git(source, 'commit', '-qm', 'WIP second layer');
+  }
+  const checkoutTip = git(source, 'rev-parse', 'HEAD');
+  const members = [{ member: 'app', repository: 'fixture/source', branch: 'main', base, checkoutTip, directory: source, remote, check: [process.execPath, '--test', 'test.cjs'] },
+    { member: 'lib', repository: 'fixture/lib', branch: 'main', base: libBase, checkoutTip: libBase, directory: lib, remote: libRemote, check: [process.execPath, '-e', "if(require('fs').readFileSync('value.txt','utf8')!=='after\\n')process.exit(1)"] }];
   const runtimePin = { repository: 'fixture/runtime', commit: 'b'.repeat(40), path: 'package.json' };
   const definition = { repository: 'fixture/deployment', commit: 'a'.repeat(40), path: 'agent-workflows/remote-development/workflow.yml' };
   const paths = ['agent-workflows/remote-development/workflow.yml', 'agent-workflows/remote-development/roles/implement.md', 'agent-workflows/remote-development/roles/review.md', 'agent-workflows/remote-development/schemas/review.json', 'agent-workflows/remote-development/policies/implementer.json', 'agent-workflows/remote-development/policies/reviewer.json'];
@@ -40,7 +46,7 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
   const specification = { version: 1 as const, intent, runtime: runtimePin, definition, resources: paths.map(path => ({ ...definition, path })),
     deployment: { repository: 'fixture/deployment', ref: 'refs/heads/accepted', commit: definition.commit, workflow: '.github/workflows/workflow-remote.yml' },
     execution: { ...(readOnly ? { adapter: 'native-read' as const } : {}), model: 'fixture', timeoutSeconds: 150, sources: readOnly ? [] : members.map(({ member, repository, branch, check }) => ({ member, repository, branch, check })) },
-    resolved: { intent, runtime: runtimePin, definition, sources: readOnly ? [] : members.map(({ member, repository, base }) => ({ repo: member, repository, commit: base, base })),
+    resolved: { intent, runtime: runtimePin, definition, sources: readOnly ? [] : members.map(({ member, repository, base, checkoutTip }) => ({ repo: member, repository, commit: checkoutTip, base })),
       policies: { standaloneResult: 'receipt' as const, onboardingStorage: 'configured-store' as const, workflowPublication: 'explicit' as const } } };
   const id = await remoteDigest(['remote-v1', 'one', 'github:123', intent.key]);
   let remoteRow: RemoteVersioned = { version: '1', value: await validateRemoteRecord({ version: 1, id, actor: 'github:123', installationId: 7, phase: 'attempted', specification,
@@ -61,11 +67,10 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
   } };
   let reviews = 0, writes = 0, inspections = 0;
   const implementationCalls = [
-    ['write', { member: 'app', path: 'value.txt', text: 'intermediate\n' }], ['git-commit', { member: 'app', message: 'WIP first layer' }],
-    ['write', { member: 'app', path: 'value.txt', text: 'after\n' }], ['git-commit', { member: 'app', message: 'WIP second layer' }],
+    ['write', { member: 'app', path: 'value.txt', text: 'after\n' }], ['git-commit', { member: 'app', message: 'Agent additional commit' }],
     ['write', { member: 'lib', path: 'value.txt', text: 'after\n' }], ['git-commit', { member: 'lib', message: 'library change' }],
   ];
-  const bundle = () => ({ entries: members.map(member => ({ member: member.member, repository: member.repository, base: git(member.remote, 'rev-parse', 'refs/heads/main'), tip: git(member.directory, 'rev-parse', 'HEAD') })) });
+  const bundle = () => ({ entries: members.map(member => ({ member: member.member, repository: member.repository, base: member.base, ...(git(member.remote, 'rev-parse', 'refs/heads/main') !== member.base ? { destinationBase: git(member.remote, 'rev-parse', 'refs/heads/main') } : {}), tip: git(member.directory, 'rev-parse', 'HEAD') })) });
   const model = createServer(async (req, res) => {
     let text = ''; for await (const part of req) text += part;
     const input = JSON.parse(text), lastUser = input.messages.findLastIndex((message: any) => message.role === 'user');
@@ -82,6 +87,8 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const [operation, args] = calls[count]; if (reviewing) inspections++; else if (operation === 'write') writes++;
       delta = { role: 'assistant', content: '', tool_calls: [{ index: 0, id: `git-${count}`, type: 'function', function: { name: 'workspace_operation', arguments: JSON.stringify({ area: 'source', operation, args }) } }] }; reason = 'tool_calls';
     } else if (reviewing) {
+      const inspectedBytes = JSON.stringify(input.messages);
+      for (const expected of ['human intermediate', 'second human layer', 'Agent additional commit', 'diff --git']) assert.ok(inspectedBytes.includes(expected), `Missing actual Git evidence: ${expected}`);
       const identity = await submissionIdentity(bundle()); reviews++;
       if (reviews === 1) { // Actual destination movement AFTER original candidate inspection.
         const advance = join(root, 'advance'); git(root, 'clone', remote, advance); git(advance, 'checkout', 'main');
@@ -110,12 +117,20 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const settled = await runner.retain('completed', result); assert.equal(settled.receipt.state, 'completed');
       assert.equal(git(source, 'rev-parse', 'HEAD'), base); return;
     }
-    assert.ok(reviews > 0); assert.equal(writes, 3); assert.ok(inspections >= 6);
+    assert.ok(reviews > 0); assert.equal(writes, 2); assert.ok(inspections >= 6);
     const settled = await runner.retain('completed', result);
     assert.equal(settled.receipt.state, 'completed'); assert.equal(settled.receipt.provider?.repository, 'fixture/deployment');
     assert.equal((settled.receipt.result!.delivery as any).entries[0].integrated, git(remote, 'rev-parse', 'refs/heads/main'));
     assert.equal((settled.receipt.result!.delivery as any).entries[1].integrated, git(libRemote, 'rev-parse', 'refs/heads/main'));
     assert.equal(git(source, 'log', '--format=%s', `${base}..HEAD`).split('\n').filter(line => line.startsWith('WIP')).length, 2);
+    const delivery = (settled.receipt.result!.delivery as any).entries[0];
+    assert.equal(delivery.base, base); assert.equal(delivery.checkoutTip, checkoutTip);
+    assert.notEqual(delivery.destinationBase, base);
+    assert.equal(git(source, 'merge-base', '--is-ancestor', checkoutTip, delivery.candidate), '');
+    assert.ok(git(source, 'diff', base, delivery.candidate).includes('+second human layer'));
+    assert.ok(git(source, 'diff', base, delivery.integrated).includes('+destination moved'));
+    const submitted = (settled.receipt.result!.submission as any).submitted.entries[0];
+    assert.deepEqual(submitted, { member: 'app', repository: 'fixture/source', base, tip: delivery.candidate });
     assert.ok(reviews >= 2); assert.notEqual((settled.receipt.result!.delivery as any).entries[0].candidate, (settled.receipt.result!.delivery as any).entries[0].integrated);
     assert.notEqual(specification.runtime.repository, specification.definition.repository);
     assert.equal((result.native.independentSessions as string[]).length, 2);

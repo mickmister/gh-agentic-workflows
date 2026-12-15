@@ -22,17 +22,9 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         with: {version: '0.13.7', enable-cache: false}
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Stage optional private nugs discovery configuration
-        env:
-          REMOTE_NUGS_CONFIG_JSON: ${{ secrets.REMOTE_NUGS_CONFIG_JSON }}
-        run: |
-          if [ -n "$REMOTE_NUGS_CONFIG_JSON" ]; then
-            umask 077
-            printf '%s' "$REMOTE_NUGS_CONFIG_JSON" > "$RUNNER_TEMP/remote-nugs.json"
-            printf 'REMOTE_NUGS_CONFIG_FILE=%s\n' "$RUNNER_TEMP/remote-nugs.json" >> "$GITHUB_ENV"
-          fi
       - name: Load exact admitted specification, verify provider and claim before native work
         env:
+          REMOTE_NUGS_CONFIG_JSON: ${{ secrets.REMOTE_NUGS_CONFIG_JSON }}
           REMOTE_WORKSPACE: ${{ inputs.workspace }}
           REMOTE_EXECUTION: ${{ inputs.execution }}
           REMOTE_SPECIFICATION_DIGEST: ${{ inputs.specification_digest }}
