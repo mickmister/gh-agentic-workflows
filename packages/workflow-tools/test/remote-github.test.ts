@@ -32,7 +32,7 @@ function fixture() {
       const content = route.includes('remote-catalog.json') ? JSON.stringify({ version: 1, workflows: [{
         descriptor: { id: 'development', title: 'Fixture managed development', interfaceEncoding: 'spec-kit-native', inputSchema: {}, outputSchema: {}, capabilities: [], effects: 'source-write', qualification: ['controlled adapter fixture'] },
         definition: tampered ? '../outside.yml' : 'agent-workflows/development.yml', resources: ['agent-workflows/prompt.md'],
-      }] }) : 'name: controlled-fixture\n';
+      }] }) : 'workflow: {id: development}\ninputs: {execution: {type: string}, model: {type: string}}\n';
       result = { type: 'file', encoding: 'base64', size: new TextEncoder().encode(content).length, content: btoa(content) };
     } else if (init?.method === 'POST' && route.endsWith('/dispatches')) return new Response(null, { status: 204 });
     else throw Error('Unexpected fixture route ' + route);
@@ -55,7 +55,7 @@ test('production adapter authenticates App user, resolves separate deployment/ru
   assert.equal(sends.length, 1);
   assert.equal(sends[0].url, 'https://api.github.com/repos/fixture/deployment/actions/workflows/remote.yml/dispatches');
   assert.equal(typeof sends[0].init?.body, 'string');
-  assert.deepEqual(JSON.parse(sends[0].init?.body as string), { ref: 'accepted', inputs: { execution: record.id, specification_digest: record.specDigest } });
+  assert.deepEqual(JSON.parse(sends[0].init?.body as string), { ref: 'accepted', inputs: { execution: record.id, specification_digest: record.specDigest, workspace: record.specification.intent.workspace } });
   f.move();
   await assert.rejects(host.dispatch(record, p), /moved/);
   assert.equal(f.requests.filter(item => item.init?.method === 'POST').length, 1);

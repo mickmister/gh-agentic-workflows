@@ -7,12 +7,13 @@ import { promisify } from 'node:util';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { validateManagedGraph } from '../../workflow-tools/src/managed-graph.ts';
 import { AdmissionAuthority, digest, decodeRecord, encodeRecord, type ConditionalRecords, type Admission } from '../../workflow-tools/src/admission.ts';
 import { RecoveryAuthority } from '../../workflow-tools/src/recovery.ts';
 import { AgentInvocationService, type AgentTurnHost } from '../../workflow-tools/src/agent-invocation.ts';
 import type { RemoteRecord } from '../../workflow-tools/src/remote-contract.ts';
 import { piAgentTurnHost, serveAgentInvocation } from './agent-invocation.ts';
-import { DevelopmentMechanics } from './development-mechanics.ts';
+import { GitSubmissionMechanics, type GitMember } from './git-submission.ts';
 import { launchNativeEngine } from './native-engine-launch.ts';
 import type { RemoteS3Records } from './remote-records.ts';
 import type { RemoteRunnerClaim } from './remote-receiver.ts';
@@ -42,12 +43,16 @@ export async function runRemoteDevelopment(options: {
   runtime: string; source: string; home: string; remote: string; signal: AbortSignal;
   resource: AgentTurnHost['resource']; graph: string; active(): Promise<void>; networkEnv?: NodeJS.ProcessEnv;
   push?: (candidate: string) => Promise<void>;
+  members?: GitMember[]; pushMember?: (member: GitMember, tip: string) => Promise<void>;
 }) {
   const { record, claim, home, signal } = options, spec = record.specification, settings = spec.execution;
-  if (!settings || spec.intent.workflow !== 'development' || spec.resolved.sources.length !== 1 || settings.sources.length !== 1)
-    throw Error('Remote development requires one admitted source and native settings');
-  const source = settings.sources[0], retainedSource = spec.resolved.sources[0];
-  if (source.member !== retainedSource.repo || source.repository !== retainedSource.repository) throw Error('Native source settings mismatch');
+  if (!settings) throw Error('Remote native settings required');
+  const readOnly = settings.adapter === 'native-read';
+  if (!readOnly && !options.members) throw Error('Remote Git development requires per-member commit submission mechanics');
+  if (readOnly) validateManagedGraph(options.graph, spec.intent.workflow, 'native-read', spec.resources.map(pin => pin.path));
+  if (!readOnly && spec.intent.workflow !== 'development') throw Error('Development adapter requires development contract');
+  const source = settings.sources[0] ?? { member: 'none', repository: 'none/none', branch: 'none', check: ['false'] }, retainedSource = spec.resolved.sources[0];
+  if (!readOnly && (source.member !== retainedSource.repo || source.repository !== retainedSource.repository)) throw Error('Native source settings mismatch');
   await options.active();
   const authority = new AdmissionAuthority(options.records);
   const resolved = { ...spec.resolved, intent: { ...spec.intent, key: record.id } };
@@ -60,16 +65,24 @@ export async function runRemoteDevelopment(options: {
   const active = async () => { signal.throwIfAborted(); await options.active(); await recovery.assertActive(execution, claim.owner, 1); };
   await mkdir(home, { recursive: true, mode: 0o700 });
   // Only source mechanics need this subset; no profile storage/runtime singleton.
-  const mechanics = new DevelopmentMechanics({ profile: { source: { ...source, effects: ['read', 'edit', 'check', 'publish'] } },
-    authority, execution, directory: options.source, home, remote: options.remote, signal, active, networkEnv: options.networkEnv, push: options.push });
-  await mechanics.initialize();
+  const common = { profile: { source: { ...source, effects: ['read', 'edit', 'check', 'publish'] as ('read' | 'edit' | 'check' | 'publish')[] } },
+    authority, execution, directory: options.source, home, remote: options.remote, signal, active, networkEnv: options.networkEnv, push: options.push };
+  const mechanics = new GitSubmissionMechanics({ ...common, members: options.members ?? [], pushMember: options.pushMember });
+  if (!readOnly) await mechanics.initialize();
+  const observedOrigins = new Set<string>();
   const host = piAgentTurnHost({ root: join(home, 'native'), outputBytes: 1000000, resource: options.resource,
     async tools(policy) {
       if (!policy) throw Error('Immutable policy required');
-      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write'])) }).parse(JSON.parse(policy.text));
-      if (role.role === 'reviewer' && role.allowed.includes('write')) throw Error('Reviewer writes forbidden');
+      if (readOnly) {
+        const ceiling = z.strictObject({ role: z.literal('reader'), allowed: z.array(z.never()).max(0) }).parse(JSON.parse(policy.text));
+        return { async call() { throw Error(`Native ${ceiling.role} has no task effects`); } };
+      }
+      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-log', 'git-show', 'git-diff'])) }).parse(JSON.parse(policy.text));
+      if (role.role === 'reviewer' && role.allowed.some(op => ['write', 'git-commit', 'git-submit'].includes(op))) throw Error('Reviewer writes forbidden');
       return { async call(call) { if (!role.allowed.includes(call.args.operation as never)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
     } });
+  const originalRun = host.run.bind(host);
+  host.run = async input => { const result = await originalRun(input); observedOrigins.add(input.origin); return result; };
   const bridge = await serveAgentInvocation(join(home, 'invoke.sock'), new AgentInvocationService(authority, recovery, host),
     { actor: record.actor, execution, owner: claim.owner, fence: 1, signal }, async tool => { if (tool !== 'agent_invoke') throw Error('Parent tool denied'); await active(); });
   const token = randomBytes(32).toString('hex'), socket = join(home, 'mechanics.sock');
@@ -93,15 +106,26 @@ export async function runRemoteDevelopment(options: {
     await exec(cli, ['workflow', 'add', join(options.runtime, 'packages/workflow-runtime/resources/spec-kit/agent-invocation'), '--dev'], { cwd: project, env });
     const graph = join(project, 'workflow.yml'); await writeFile(graph, options.graph, { mode: 0o600 });
     const result = await launchNativeEngine({ authority, execution, owner: claim.owner, fence: 1, project, cli, graph, env,
-      inputs: { execution, model: settings.model }, signal, active, cancel: reason => bridge.cancel(reason) });
+      inputs: { ...spec.intent.input, execution, model: settings.model }, signal, active, cancel: reason => bridge.cancel(reason) });
     await bridge.quiesce(); await active();
     const history = JSON.parse(result.stdout), checkpoint = JSON.parse(await readFile(join(project, '.specify/workflows/runs', result.runId, 'state.json'), 'utf8'));
     const current = (await authority.records.read(execution))!, facts = current.value.receipt.result ?? {};
+    if (readOnly) {
+      if (result.code !== 0 || history.run_id !== result.runId || history.status !== 'completed' || checkpoint.run_id !== result.runId
+        || checkpoint.inputs?.execution !== execution || checkpoint.workflow_id !== spec.intent.workflow || checkpoint.status !== 'completed') throw Error('Native managed graph evidence incomplete');
+      const origins = [...observedOrigins];
+      if (!origins.length) throw Error('Managed graph must invoke a native agent');
+      for (const origin of origins) { const row = (await authority.records.read(origin))!; await host.prior(origin, row.value.session!); }
+      const parent = (await authority.records.read(execution))!;
+      return { ...parent.value.receipt.result, nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
+        sourceEffects: 'none', native: { execution, runId: result.runId, checkpointDigest: digest(checkpoint), independentSessions: origins } };
+    }
     const delivery = facts.delivery as Record<string, unknown> | undefined, check = facts.check as Record<string, unknown> | undefined, review = facts.review as Record<string, unknown> | undefined;
     if (result.code !== 0 || history.run_id !== result.runId || history.status !== 'completed' || checkpoint.run_id !== result.runId
       || checkpoint.inputs?.execution !== execution || checkpoint.workflow_id !== 'development' || checkpoint.status !== 'completed'
-      || delivery?.state !== 'delivered' || check?.candidate !== delivery.candidate || check?.passed !== true
-      || review?.candidate !== delivery.candidate || review?.approved !== true) throw Error('Native/check/review/delivery evidence incomplete');
+      || delivery?.state !== 'delivered' || check?.passed !== true || review?.approved !== true
+      || (options.members ? check?.bundle !== delivery.bundle || review?.bundle !== delivery.bundle
+        : check?.candidate !== delivery.candidate || review?.candidate !== delivery.candidate)) throw Error('Native/check/review/delivery evidence incomplete');
     const origins = [mechanics.state.implementer.slice(8), mechanics.state.reviewer.slice(8)];
     if (!origins[0] || !origins[1] || origins[0] === origins[1]) throw Error('Independent native sessions required');
     for (const origin of origins) { const row = (await authority.records.read(origin))!; await host.prior(origin, row.value.session!); }

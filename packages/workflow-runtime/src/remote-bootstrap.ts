@@ -4,6 +4,8 @@ import { mkdir, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
+import { fileURLToPath } from 'node:url';
+import { name } from '../../workflow-tools/src/contracts.ts';
 import { remoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import { stableJson } from '../../workflow-tools/src/remote-contract.ts';
 import type { AgentTurnHost } from '../../workflow-tools/src/agent-invocation.ts';
@@ -15,11 +17,32 @@ const exec = promisify(execFile);
 const receiverConnection = z.strictObject({ binding: remoteBinding,
   storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true }),
 });
-export const remoteReceiverSettings = z.strictObject({ version: z.literal(1), connections: z.array(receiverConnection).min(1).max(64) });
+const installationConnection = z.strictObject({ binding: remoteBinding.omit({ workspace: true }),
+  storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true, workspace: true }),
+  discovery: z.strictObject({ target: z.string().min(1).max(160), configFile: z.string().startsWith('/').optional() }),
+});
+export const remoteReceiverSettings = z.union([
+  z.strictObject({ version: z.literal(2), connection: installationConnection }),
+  z.strictObject({ version: z.literal(1), connections: z.array(receiverConnection).min(1).max(64) }),
+]);
+/** Published pinned nugs CLI, authenticated via operator's installed target.
+ * A hint only narrows bounded discovery; neither hint nor remote record grants scope. */
+export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string) {
+  const cli = fileURLToPath(new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url));
+  const result = await exec(process.execPath, [cli, 'workspace', 'discover', '--target', target, '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME }, signal, timeout: 30000, maxBuffer: 256000 });
+  const value = JSON.parse(result.stdout).discovery;
+  if (!Array.isArray(value?.workspaces) || value.workspaces.length > 32 || value.next_token) throw Error('Workspace discovery is ambiguous/truncated');
+  const matches = value.workspaces.filter((item: any) => item.target === target && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
+    && /^[a-f0-9]{40}$/.test(item.commit) && /^[a-f0-9]{40}$/.test(item.manifest_version));
+  if (matches.length !== 1) throw Error('Workspace unavailable/ambiguous in authenticated discovery');
+  return matches[0].manifest as { workspace: string; repositories: { path: string; remotes: { url: string }[] }[] };
+}
 export type RemoteBootstrapEffects = {
   // Controlled adapter tests may replace network checkout/install/import only.
   // The production entry never accepts these through settings or tool JSON.
   store?: (config: unknown, signal: AbortSignal) => RemoteS3Records;
+  discover?: typeof discoverRemoteWorkspace;
   checkout?(repository: string, commit: string, target: string): Promise<void>;
   prepareRuntime?(runtime: string): Promise<void>;
   loadRuntime?(runtime: string): Promise<{ runRemoteDevelopment: typeof runRemoteDevelopment }>;
@@ -36,7 +59,20 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
   const signal = AbortSignal.timeout(21_000_000);
   // Bounded exact-ID reads under operator-approved namespaces. No bucket scan,
   // workspace selected by tool input, or mutable per-execution profile variable.
-  const candidates = settings.connections.filter(connection => connection.storage.actor === `github:${facts.actorId}`
+  let connections: z.infer<typeof receiverConnection>[];
+  if (settings.version === 2) {
+    const workspace = name.parse(required('REMOTE_WORKSPACE')), connection = settings.connection;
+    if (connection.storage.actor !== `github:${facts.actorId}` || connection.storage.installationId !== connection.binding.installationId
+      || !connection.binding.members.includes(facts.actorId)) throw Error('Installation actor scope denied');
+    const discoveryConfig = env.REMOTE_NUGS_CONFIG_FILE ?? connection.discovery.configFile;
+    if (discoveryConfig && !discoveryConfig.startsWith('/')) throw Error('Private absolute nugs config file required');
+    const discovered = await (effects.discover ?? discoverRemoteWorkspace)(connection.discovery.target, workspace, signal, discoveryConfig);
+    if (discovered.workspace !== workspace || connection.binding.sources.some(source => !discovered.repositories.some(member => member.path === source.member
+      && member.remotes.some(remote => remote.url === `https://github.com/${source.repository}.git` || remote.url === `https://github.com/${source.repository}`))))
+      throw Error('Discovered workspace/source mapping denied');
+    connections = [{ binding: { ...connection.binding, workspace }, storage: { ...connection.storage, workspace } }];
+  } else connections = settings.connections;
+  const candidates = connections.filter(connection => connection.storage.actor === `github:${facts.actorId}`
     && connection.binding.deployment.repository === facts.repository && connection.binding.deployment.workflow === facts.workflow.slice(facts.repository.length + 1).split('@')[0]);
   let selected: { connection: z.infer<typeof receiverConnection>; store: ReturnType<typeof createRemoteS3Records> } | undefined;
   try {
@@ -59,7 +95,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
       try {
         await mkdir(root, { recursive: true, mode: 0o700 });
         const spec = runner.record.specification;
-        if (spec.resolved.sources.length !== 1 || spec.execution?.sources.length !== 1) throw Error('Remote development supports exactly one source');
+        if (!spec.execution) throw Error('Admitted execution settings required');
         // Network credentials exist only for trusted Git checkout/publication;
         // native shell/check env is separately reduced by remote-native.
         const networkEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: root, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
@@ -82,8 +118,14 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
           await exec('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
           await exec('uv', ['sync', '--project', 'toolchains/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
         }
-        const selected = spec.resolved.sources[0];
-        await checkout(selected.repository, selected.commit, source);
+        const members = [];
+        for (const selected of spec.resolved.sources) {
+          const setting = spec.execution.sources.find(item => item.member === selected.repo && item.repository === selected.repository);
+          if (!setting) throw Error('Missing admitted member settings');
+          const directory = join(source, selected.repo);
+          await checkout(selected.repository, selected.commit, directory);
+          members.push({ ...setting, base: selected.commit, directory, remote: `https://github.com/${selected.repository}.git` });
+        }
         const resources = new Map<string, { pin: typeof spec.definition; text: string }>();
         for (const pin of spec.resources) {
           await runner.active();
@@ -106,8 +148,8 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
         const module = effects.loadRuntime ? await effects.loadRuntime(runtime)
           : await import(pathToFileURL(join(runtime, 'packages/workflow-runtime/src/remote-native.ts')).href) as { runRemoteDevelopment: typeof runRemoteDevelopment };
         const result = await module.runRemoteDevelopment({ record: runner.record, claim: runner.claim,
-          records: new RemoteNativeRecords(store, id, () => runner.active()), runtime, source, home,
-          remote: `https://github.com/${selected.repository}.git`, signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, runner.claim.deadline - Date.now()))]),
+          records: new RemoteNativeRecords(store, id, () => runner.active()), runtime, source, home, members,
+          remote: members[0]?.remote ?? '', signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, runner.claim.deadline - Date.now()))]),
           graph: graph.text, resource, active: () => runner.active(), networkEnv });
         const evidence = await retainRemoteEvidence(store, id, runner.claim, home);
         return await runner.retain('completed', { ...result, evidence });

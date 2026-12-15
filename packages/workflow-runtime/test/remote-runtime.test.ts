@@ -69,7 +69,7 @@ function controlledGitHub() {
     if (route.includes('/git/ref/')) return Response.json({ object: { sha } });
     if (route.includes('/git/commits/')) return Response.json({ sha: route.split('/').at(-1) });
     if (route.includes('/contents/')) {
-      const text = route.includes('remote-catalog.json') ? JSON.stringify({ version: 1, workflows: [{ descriptor: { id: 'development', title: 'Controlled', inputSchema: {}, outputSchema: {}, capabilities: [], effects: 'source-write', qualification: [] }, definition: 'graph.yml', resources: [] }] }) : 'name: development\n';
+      const text = route.includes('remote-catalog.json') ? JSON.stringify({ version: 1, workflows: [{ descriptor: { id: 'development', title: 'Controlled', inputSchema: {}, outputSchema: {}, capabilities: [], effects: 'source-write', qualification: [] }, definition: 'graph.yml', resources: [] }] }) : 'workflow: {id: development}\ninputs: {execution: {type: string}, model: {type: string}}\n';
       return Response.json({ type: 'file', encoding: 'base64', size: Buffer.byteLength(text), content: Buffer.from(text).toString('base64') });
     }
     if (route.includes('/actions/runs/')) return Response.json({ id: 900, run_attempt: 1, repository: { full_name: facts.repository }, head_sha: providerTampered ? runtime : sha,
@@ -148,15 +148,27 @@ test('actual workflow inputs and production bootstrap load scoped record before 
   const checkouts: string[] = [];
   try {
     const workflow = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote.yml', import.meta.url), 'utf8'));
-    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ['execution', 'specification_digest']);
-    const env = { GITHUB_REPOSITORY: facts.repository, GITHUB_REF: facts.ref, GITHUB_SHA: facts.sha, GITHUB_WORKFLOW_REF: facts.workflow,
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ['execution', 'specification_digest', 'workspace']);
+    assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_S3_SESSION_TOKEN, '${{ secrets.REMOTE_S3_SESSION_TOKEN }}');
+    const env = { REMOTE_WORKSPACE: 'one', GITHUB_REPOSITORY: facts.repository, GITHUB_REF: facts.ref, GITHUB_SHA: facts.sha, GITHUB_WORKFLOW_REF: facts.workflow,
       GITHUB_ACTOR: facts.actor, GITHUB_ACTOR_ID: facts.actorId, GITHUB_RUN_ID: facts.runId, GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: facts.event,
       REMOTE_EXECUTION: record.id, REMOTE_SPECIFICATION_DIGEST: record.specDigest, REMOTE_APP_USER_TOKEN: 'ghu_fixture',
       REMOTE_S3_ACCESS_KEY_ID: 'fixture', REMOTE_S3_SECRET_ACCESS_KEY: 'fixture' };
     const { accessKeyId: _a, secretAccessKey: _s, ...storage } = config;
-    const settings = remoteReceiverSettings.parse({ version: 1, connections: [{ binding, storage }, { binding: { ...binding, workspace: 'two' }, storage: { ...storage, workspace: 'two' } }] });
+    const { workspace: _w, ...installationBinding } = binding, { workspace: _sw, ...installationStorage } = storage;
+    const settings = remoteReceiverSettings.parse({ version: 2, connection: { binding: installationBinding, storage: installationStorage, discovery: { target: 'approved' } } });
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, GITHUB_ACTOR_ID: '999' }, root, g.fetcher, {
+      async discover() { assert.fail('Actor scope must be checked before discovery'); },
+    }), /actor scope denied/);
+    await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, {
+      async discover(_target, workspace) { return { workspace, repositories: [{ path: 'app', remotes: [{ url: 'https://github.com/foreign/source.git' }] }] }; },
+    }), /source mapping denied/);
+    await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, {
+      async discover() { throw Error('Workspace discovery is ambiguous/truncated'); },
+    }), /ambiguous\/truncated/);
     const result = await runRemoteBootstrap(settings, env, root, g.fetcher, {
       store(raw) { return s.store(raw as RemoteStorage); },
+      async discover(target, workspace) { assert.equal(target, 'approved'); return { workspace, repositories: [{ path: 'app', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
       async checkout(repository, commit, target) {
         const retained = (await s.store().read(record.id))!;
         assert.equal(retained.value.receipt.state, 'running'); // Claim precedes executable checkout.
@@ -165,7 +177,7 @@ test('actual workflow inputs and production bootstrap load scoped record before 
       async prepareRuntime() {},
       async loadRuntime() { return { async runRemoteDevelopment(options) {
         assert.equal(options.record.specification.execution?.model, 'fixture');
-        assert.equal(options.graph, 'name: development\n');
+        assert.match(options.graph, /workflow: \{id: development\}/);
         await assert.rejects(options.resource({} as never, 'outside.md'), /outside admitted/);
         await mkdir(options.home); await writeFile(join(options.home, 'engine-output.json'), '{"fixture":true}');
         return { nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
@@ -177,5 +189,22 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     assert.ok(result.receipt.result?.evidence);
     assert.ok([...s.objects.keys()].some(key => key.includes('/evidence/') && key.includes('/manifest-')));
     assert.equal(g.sends(), 1);
+    const second = await admit(s, g, 'two');
+    const secondEnv = { ...env, REMOTE_WORKSPACE: 'two', REMOTE_EXECUTION: second.record.id, REMOTE_SPECIFICATION_DIGEST: second.record.specDigest };
+    let loaded = false;
+    // Fresh namespace is discovered with byte-identical trusted connection settings.
+    await assert.rejects(runRemoteBootstrap(settings, secondEnv, join(root, 'second'), g.fetcher, {
+      store(raw) { loaded = true; return s.store(raw as RemoteStorage); },
+      async discover(_target, workspace) { return { workspace, repositories: [{ path: 'app', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
+      async checkout() { throw Error('fixture stops after second workspace claim'); },
+    }), /Remote execution failed/);
+    assert.equal(loaded, true); assert.equal((await second.store.read(second.record.id))!.value.receipt.provider?.runId, '900');
+    await assert.rejects(runRemoteBootstrap(settings, { ...secondEnv, REMOTE_WORKSPACE: 'foreign' }, root, g.fetcher, {
+      async discover() { throw Error('Workspace unavailable/ambiguous in authenticated discovery'); },
+    }), /unavailable\/ambiguous/);
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_WORKSPACE: 'two' }, root, g.fetcher, {
+      store(raw) { return s.store(raw as RemoteStorage); },
+      async discover(_target, workspace) { return { workspace, repositories: [{ path: 'app', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
+    }), /unavailable in approved namespaces/);
   } finally { s.client.destroy(); await rm(root, { recursive: true, force: true }); }
 });

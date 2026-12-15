@@ -32,10 +32,10 @@ export class DevelopmentMechanics {
     if (await this.git(['rev-parse', 'HEAD']) !== this.state.base) throw Error('Source checkout must match retained source pin');
     await this.save();
   }
-  private async save() { await writeFile(join(this.options.home, 'development-state.json'), JSON.stringify(this.state), { mode: 0o600 }); }
+  protected async save() { await writeFile(join(this.options.home, 'development-state.json'), JSON.stringify(this.state), { mode: 0o600 }); }
   /** Mechanical record CAS, not a workflow scheduling loop. Factual delivery
    * persists despite cancellation/deadline; it grants no permission for effects. */
-  private async journal(change: (value: Record<string, any>) => Record<string, any>) {
+  protected async journal(change: (value: Record<string, any>) => Record<string, any>) {
     for (let i = 0; i < 12; i++) {
       const current = await this.options.authority.records.read(this.options.execution);
       if (!current) throw Error('Missing execution');
@@ -45,7 +45,7 @@ export class DevelopmentMechanics {
     }
     throw Error('Journal contention; no new effect permitted');
   }
-  async worker(policy: string, call: { name: string; args: Record<string, any> }) {
+  async worker(policy: string, call: { name: string; args: Record<string, any> }): Promise<unknown> {
     await this.options.active();
     if (call.name !== 'workspace_operation' || call.args.area !== 'source') throw Error('Source capability denied');
     const { operation, args } = call.args;
@@ -120,12 +120,12 @@ export class DevelopmentMechanics {
       default: throw Error('Unknown development operation');
     }
   }
-  private async reviewPayload() {
+  protected async reviewPayload() {
     const task = (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.intent.input.task;
     return JSON.stringify({ task, candidate: this.state.candidate, base: this.state.base, checkPassed: this.state.checked === this.state.candidate, feedback: this.state.feedback });
   }
   private async validateSession(session: string, role: string) { await this.validateTurn(session, role); return session; }
-  private async validateTurn(session: string, role: string) {
+  protected async validateTurn(session: string, role: string) {
     if (!/^session:[a-f0-9]{64}$/.test(session)) throw Error('Invalid native session');
     const origin = await this.options.authority.records.read(session.slice(8));
     const row = origin?.value.session && await this.options.authority.records.read(origin.value.session.head);

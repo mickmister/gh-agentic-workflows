@@ -1,5 +1,6 @@
 // Browser-safe remote execution contract. No local-host/profile dependency.
 import { z } from 'zod';
+export { sourceSubmission, submissionIdentity, bundleReview, type SourceSubmission } from './source-submission.ts';
 import { intent, name, pin, repository, commit, path, resolved, receipt } from './contracts.ts';
 
 export const remoteTools = ['workflow_list', 'workflow_describe', 'workflow_validate', 'workflow_run', 'workflow_status', 'workflow_evidence'] as const;
@@ -14,10 +15,11 @@ export const threadContext = z.strictObject({
 // Optional additive v1 field: old records remain readable but cannot execute
 // until they contain admitted native settings. Current defaults never fill history.
 export const remoteExecutionSettings = z.strictObject({
+  adapter: z.enum(['git-development', 'native-read']).optional(),
   model: z.string().min(1).max(160), timeoutSeconds: z.number().int().min(60).max(21000),
   sources: z.array(z.strictObject({ member: name, repository, branch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/)
     .refine(value => !value.includes('..') && !value.endsWith('/') && !value.endsWith('.lock')),
-    check: z.array(z.string().min(1).max(2000)).min(1).max(32) })).min(1).max(16),
+    check: z.array(z.string().min(1).max(2000)).min(1).max(32) })).max(16),
 });
 export const remoteSpecification = z.strictObject({
   version: z.literal(1), intent,
@@ -33,6 +35,10 @@ export const remoteSpecification = z.strictObject({
     context.addIssue({ code: 'custom', message: 'Resolved pins mismatch' });
   if (new Set(value.resources.map(item => item.path)).size !== value.resources.length)
     context.addIssue({ code: 'custom', message: 'Duplicate/ambiguous resource path' });
+  if (value.execution?.adapter === 'native-read' && value.resolved.sources.length !== 0)
+    context.addIssue({ code: 'custom', message: 'Read-only native graph cannot carry source effects' });
+  if (value.execution?.adapter === 'git-development' && value.resolved.sources.length === 0)
+    context.addIssue({ code: 'custom', message: 'Git development requires source members' });
   if (value.execution && (new Set(value.execution.sources.map(item => item.member)).size !== value.execution.sources.length
     || value.execution.sources.length !== value.resolved.sources.length
     || value.execution.sources.some(item => !value.resolved.sources.some(source => source.repo === item.member && source.repository === item.repository))))

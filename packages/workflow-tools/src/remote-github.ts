@@ -1,5 +1,6 @@
 // Credential-owning extension/stdio adapter. No server, local runtime or fallback.
 import { z } from 'zod';
+import { validateManagedGraph } from './managed-graph.ts';
 import { commit, descriptor, developmentInput, jsonObject, name, path, pin, repository } from './contracts.ts';
 import { remoteExecutionSettings, remoteDigest, stableJson, type RemoteSpecification, type RemoteThread } from './remote-contract.ts';
 import type { Invocation } from './definitions.ts';
@@ -20,6 +21,7 @@ export type RemoteBinding = z.infer<typeof remoteBinding>;
 export const managedRemoteCatalog = z.strictObject({ version: z.literal(1), workflows: z.array(z.strictObject({
   // Paths resolve against the exact catalog commit (no self-referential SHA).
   descriptor: descriptor.omit({ definition: true }), definition: path, resources: z.array(path).max(128),
+  execution: z.strictObject({ adapter: z.enum(['git-development', 'native-read']), capabilities: z.array(z.enum(['agent-invoke', 'source-git-read', 'source-git-write', 'source-git-publish'])).max(4) }).optional(),
 })).max(64) });
 export interface GitHubRemoteConnections {
   /** Origin mapping/stdio installation selects exactly one App user connection.
@@ -114,10 +116,14 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       const binding = checked(p), deploymentSha = await head(binding.deployment.repository, binding.deployment.branch);
       const selected = (await catalogAt(deploymentSha, p)).find(item => item.descriptor.id === input.workflow);
       if (!selected) throw Error('Managed workflow denied');
-      // First-development adapter deliberately validates that concrete interface.
-      // Catalog interfaces exist now; generic native workflows follow live CI.
-      if (input.workflow !== 'development') throw Error('Catalog workflow has no qualified execution adapter yet');
-      const authored = developmentInput.parse(input.input);
+      const adapter = selected.execution?.adapter ?? (input.workflow === 'development' ? 'git-development' : undefined);
+      if (!adapter) throw Error('Managed graph execution contract required');
+      if (adapter === 'native-read' && (selected.descriptor.effects !== 'read' || selected.execution?.capabilities.some(cap => cap !== 'agent-invoke')))
+        throw Error('Read graph capability ceiling denied');
+      const authored = adapter === 'git-development' ? developmentInput.parse(input.input) : { repos: [] as string[] };
+      if (adapter === 'native-read') validateManagedGraph(await file(selected.descriptor.definition), input.workflow, adapter, [selected.definition, ...selected.resources]);
+      if (adapter === 'native-read' && (selected.descriptor.interfaceEncoding !== 'spec-kit-native'
+        || Object.keys(input.input).some(key => !Object.hasOwn(selected.descriptor.inputSchema, key)))) throw Error('Managed native input interface denied');
       const sources = [];
       for (const member of authored.repos) {
         const source = binding.sources.find(item => item.member === member);
@@ -129,7 +135,7 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       // Verify complete declared closure exists before admission, including actual
       // workflow YAML. Native Spec Kit still owns execution/interface semantics.
       for (const resource of resources) await file(resource);
-      return { version: 1, intent: input, ...(binding.execution ? { execution: { ...binding.execution,
+      return { version: 1, intent: input, ...(binding.execution ? { execution: { ...binding.execution, adapter,
         sources: binding.execution.sources.filter(source => authored.repos.includes(source.member)) } } : {}),
         deployment: { repository: binding.deployment.repository, ref: `refs/heads/${binding.deployment.branch}`, commit: deploymentSha, workflow: binding.deployment.workflow },
         runtime: binding.runtime, definition: selected.descriptor.definition, resources,
@@ -150,6 +156,11 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       // catalog and complete exact closure, not today's replacement descriptor.
       const selected = (await catalogAt(spec.deployment.commit, p)).find(item => item.descriptor.id === spec.intent.workflow);
       const resources = selected && [...new Set([selected.descriptor.definition.path, ...selected.resources])].map(resource => ({ repository: binding.deployment.repository, commit: spec.deployment.commit, path: resource }));
+      if (spec.execution?.adapter === 'native-read') {
+        if (selected?.descriptor.effects !== 'read' || selected.execution?.capabilities.some(cap => cap !== 'agent-invoke')) throw Error('Read graph capability ceiling denied');
+        validateManagedGraph(await file(spec.definition), spec.intent.workflow, 'native-read', spec.resources.map(pin => pin.path));
+      }
+      if (spec.execution?.adapter && spec.execution.adapter !== (selected?.execution?.adapter ?? (spec.intent.workflow === 'development' ? 'git-development' : undefined))) throw Error('Managed adapter contract changed');
       if (!selected || stableJson(selected.descriptor.definition) !== stableJson(spec.definition) || stableJson(resources) !== stableJson(spec.resources))
         throw Error('Exact historical definition/resource closure denied');
       const runtimeCommit = await api(`/repos/${spec.runtime.repository}/git/commits/${spec.runtime.commit}`);
@@ -164,7 +175,7 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       if (await remoteDigest(spec) !== record.specDigest || await head(spec.deployment.repository, binding.deployment.branch) !== spec.deployment.commit)
         throw Error('Receiving deployment moved; attempted retained without replay');
       await api(`/repos/${spec.deployment.repository}/actions/workflows/${encodeURIComponent(spec.deployment.workflow.split('/').at(-1)!)}/dispatches`, 'POST', {
-        ref: binding.deployment.branch, inputs: { execution: record.id, specification_digest: record.specDigest },
+        ref: binding.deployment.branch, inputs: { execution: record.id, specification_digest: record.specDigest, workspace: spec.intent.workspace },
       });
     },
     async evidence(record, p): Promise<z.infer<typeof jsonObject>> {
