@@ -52,7 +52,7 @@ export async function admitActions(connectionRaw: unknown, launchRaw: unknown, e
     }
     const record = (await store.read(id))!.value;
     if (!record.specification.workspaceBinding || record.specification.workspaceBinding.workspaceRef !== launch.witness.workspaceRef || record.specification.workspaceBinding.engagement !== launch.witness.engagement || record.specification.workspaceBinding.manifestVersion !== launch.witness.manifestVersion || record.specification.workspaceBinding.manifestCommit !== launch.witness.manifestCommit) throw Error('Retained occurrence witness mismatch');
-    return { id, specDigest: record.specDigest, phase: record.phase, state: record.receipt.state, provider: record.receipt.provider ?? null }; 
+    return { id, specDigest: record.specDigest, phase: record.phase, state: record.receipt.state, provider: record.receipt.provider ?? null };
   } finally { store.destroy(); }
 }
 export async function stageActionsHome(env: NodeJS.ProcessEnv, root: string, engagement: string) {

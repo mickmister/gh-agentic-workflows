@@ -125,6 +125,27 @@ test('agent Git bundle preserves layered WIP; reviewer inspects each commit and 
     await assert.rejects(f.mechanics.operation('check'), /changed/);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
+test('concrete check errors reach both native payloads only for the exact current vector, without inherited credentials', async () => {
+  const f = await fixture(); try {
+    for (const member of f.members) {
+      member.check = [process.execPath, '-e', "if(process.env.DEVFRAME_AGENT_TOKEN||process.env.AWS_SECRET_ACCESS_KEY)throw Error('credential leak');console.error('Concrete build failure: missing generated module');process.exit(17)"];
+      await f.call('implementer', 'write', { member: member.member, path: 'value', text: 'candidate' });
+      await f.call('implementer', 'git-commit', { member: member.member, message: 'candidate' });
+    }
+    await f.submit(); assert.deepEqual(await f.mechanics.operation('check'), { passed: false });
+    for (const operation of ['review-input', 'begin']) {
+      const payload = JSON.parse((await f.mechanics.operation(operation)).payload);
+      assert.equal(payload.checks.bundle, f.mechanics.state.candidate);
+      assert.match(payload.checks.entries[0].stderr, /Concrete build failure: missing generated module/);
+      assert.doesNotMatch(payload.checks.entries[0].stderr, /credential leak/);
+    }
+    await f.call('implementer', 'write', { member: 'app', path: 'value', text: 'new candidate' });
+    assert.equal(JSON.parse((await f.mechanics.operation('begin')).payload).checks, null);
+    await f.call('implementer', 'git-commit', { member: 'app', message: 'correction' }); await f.submit();
+    assert.equal(JSON.parse((await f.mechanics.operation('review-input')).payload).checks, null);
+    assert.equal(JSON.parse((await f.mechanics.operation('begin')).payload).checks, null);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
 test('moved destination integrates exact trees and invalidates review/checks; lost ACK reconciles without duplicate Git pushes', async () => {
   const f = await fixture(); try {
     await f.call('implementer', 'write', { member: 'app', path: 'value', text: 'candidate' }); await f.call('implementer', 'git-commit', { member: 'app', message: 'candidate' }); await f.submit();

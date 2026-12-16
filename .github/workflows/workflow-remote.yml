@@ -23,7 +23,11 @@ jobs:
         with: {run_install: false}
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         with: {version: '0.13.7', enable-cache: false}
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare explicit shared pnpm directories
+        run: |
+          sudo mkdir -p /var/tmp/vibe-kanban/worktrees/.pnpm-store/v11 /home/vkuser/.cache/pnpm
+          sudo chown -R "$(id -u):$(id -g)" /var/tmp/vibe-kanban/worktrees/.pnpm-store /home/vkuser/.cache
+      - run: pnpm --store-dir /var/tmp/vibe-kanban/worktrees/.pnpm-store/v11 --cache-dir /home/vkuser/.cache/pnpm install --frozen-lockfile --ignore-scripts
       - name: Load exact admitted specification, verify provider and claim before native work
         env:
           NUGS_STORAGE_URL: ${{ secrets.NUGS_STORAGE_URL }}

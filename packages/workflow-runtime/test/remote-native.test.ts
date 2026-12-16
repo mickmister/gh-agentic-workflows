@@ -25,7 +25,7 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
   await symlink(join(sourceRoot, 'node_modules'), join(runtime, 'node_modules'));
   await mkdir(join(runtime, 'toolchains/spec-kit'), { recursive: true }); await symlink(join(sourceRoot, 'toolchains/spec-kit/.venv'), join(runtime, 'toolchains/spec-kit/.venv'));
   git(source, 'init', '-qb', 'main'); await writeFile(join(source, 'value.txt'), 'before\n');
-  await writeFile(join(source, 'test.cjs'), "require('node:assert/strict').match(require('node:fs').readFileSync('value.txt','utf8'),/^after(?: and destination moved)?\\n$/);if(process.env.INFERENCE_API_KEY||process.env.REMOTE_APP_USER_TOKEN)throw Error('credential leak');\n");
+  await writeFile(join(source, 'test.cjs'), "if(require('node:fs').readFileSync('value.txt','utf8')==='needs correction\\n')throw Error('Concrete source test failure: value requires correction');require('node:assert/strict').match(require('node:fs').readFileSync('value.txt','utf8'),/^after(?: and destination moved)?\\n$/);if(process.env.INFERENCE_API_KEY||process.env.REMOTE_APP_USER_TOKEN)throw Error('credential leak');\n");
   git(source, 'add', '.'); git(source, 'commit', '-qm', 'Controlled source'); const base = git(source, 'rev-parse', 'HEAD');
   git(remote, 'init', '--bare', '-q'); git(source, 'push', remote, 'HEAD:refs/heads/main');
   const lib = join(root, 'lib'), libRemote = join(root, 'lib.git'); await mkdir(lib); await mkdir(libRemote);
@@ -65,9 +65,10 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
     if ((rows.get(key)?.version ?? null) !== expected) return null;
     const row = { version: String(++revision), value: decodeRecord(encodeRecord(value)) }; rows.set(key, row); return structuredClone(row);
   } };
-  let reviews = 0, writes = 0, inspections = 0;
+  let reviews = 0, writes = 0, inspections = 0, reviewerDiagnostics = false, implementerDiagnostics = false;
+  const diagnosticPayloads: unknown[] = [];
   const implementationCalls = [
-    ['write', { member: 'app', path: 'value.txt', text: 'after\n' }], ['git-commit', { member: 'app', message: 'Agent additional commit' }],
+    ['write', { member: 'app', path: 'value.txt', text: 'needs correction\n' }], ['git-commit', { member: 'app', message: 'Agent additional commit' }],
     ['write', { member: 'lib', path: 'value.txt', text: 'after\n' }], ['git-commit', { member: 'lib', message: 'library change' }],
   ];
   const bundle = () => ({ entries: members.map(member => ({ member: member.member, repository: member.repository, base: member.base, ...(git(member.remote, 'rev-parse', 'refs/heads/main') !== member.base ? { destinationBase: git(member.remote, 'rev-parse', 'refs/heads/main') } : {}), tip: git(member.directory, 'rev-parse', 'HEAD') })) });
@@ -81,8 +82,15 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       ['git-diff', { member: 'app' }], ['git-log', { member: 'lib' }],
       ...git(lib, 'rev-list', `${libBase}..HEAD`).split('\n').filter(Boolean).map(commit => ['git-show', { member: 'lib', commit }]), ['git-diff', { member: 'lib' }]];
     const integration = !reviewing && JSON.stringify(input.messages.slice(0, lastUser + 1)).includes('resolveRequired');
-    const correction = integration && reviews >= 2;
-    const calls = reviewing ? reviewerCalls : correction ? [
+    const correction = integration && reviews >= 3;
+    if (!readOnly && count === 0 && reviews <= 1 && JSON.stringify(input.messages[lastUser]).includes('Concrete source test failure: value requires correction')) {
+      diagnosticPayloads.push(input.messages[lastUser]);
+      if (reviewing) reviewerDiagnostics = true; else implementerDiagnostics = true;
+    }
+    const calls = reviewing ? reviewerCalls : !integration && reviews === 1 ? [
+      ['write', { member: 'app', path: 'value.txt', text: 'after\n' }],
+      ['git-commit', { member: 'app', message: 'Agent corrects concrete source test failure' }], ['git-submit', bundle()],
+    ] : correction ? [
       ['write', { member: 'lib', path: 'review-correction.txt', text: 'Independent integrated review correction\n' }],
       ['git-commit', { member: 'lib', message: 'Agent addresses independent integrated review feedback' }], ['git-submit', bundle()],
     ] : integration ? [
@@ -99,11 +107,11 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const inspectedBytes = JSON.stringify(input.messages);
       for (const expected of ['human intermediate', 'second human layer', 'Agent additional commit', 'diff --git']) assert.ok(inspectedBytes.includes(expected), `Missing actual Git evidence: ${expected}`);
       const identity = await submissionIdentity(bundle()); reviews++;
-      if (reviews === 1) { // Actual destination movement AFTER original candidate inspection.
+      if (reviews === 2) { // Actual destination movement AFTER original candidate inspection.
         const advance = join(root, 'advance'); git(root, 'clone', remote, advance); git(advance, 'checkout', 'main');
         await writeFile(join(advance, 'value.txt'), 'destination moved\n'); git(advance, 'add', '.'); git(advance, 'commit', '-qm', 'Independent destination change'); git(advance, 'push', 'origin', 'HEAD:main');
       }
-      delta = { role: 'assistant', content: JSON.stringify({ bundle: identity, verdict: reviews === 2 ? 'revise' : 'approve', feedback: reviews === 2 ? 'Add review-correction.txt explaining the integrated result in lib; preserve all original and destination commits.' : '' }) };
+      delta = { role: 'assistant', content: JSON.stringify({ bundle: identity, verdict: reviews === 3 ? 'revise' : 'approve', feedback: reviews === 3 ? 'Add review-correction.txt explaining the integrated result in lib; preserve all original and destination commits.' : '' }) };
     }
     else delta = { role: 'assistant', content: 'Submitted Git refs.' };
     res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(`data: ${JSON.stringify({ id: 'synthetic', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\ndata: [DONE]\n\n`);
@@ -126,7 +134,9 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const settled = await runner.retain('completed', result); assert.equal(settled.receipt.state, 'completed');
       assert.equal(git(source, 'rev-parse', 'HEAD'), base); return;
     }
-    assert.ok(reviews > 0); assert.equal(writes, 4); assert.ok(inspections >= 6);
+    assert.ok(reviewerDiagnostics); assert.ok(implementerDiagnostics);
+    await writeFile(join(root, 'check-diagnostic-payloads.json'), JSON.stringify(diagnosticPayloads, null, 2));
+    assert.ok(reviews > 0); assert.equal(writes, 5); assert.ok(inspections >= 6);
     const settled = await runner.retain('completed', result);
     assert.equal(settled.receipt.state, 'completed'); assert.equal(settled.receipt.provider?.repository, 'fixture/deployment');
     assert.equal((settled.receipt.result!.delivery as any).entries[0].integrated, git(remote, 'rev-parse', 'refs/heads/main'));
@@ -142,7 +152,7 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
     assert.deepEqual(submitted, { member: 'app', repository: 'fixture/source', base, tip: delivery.candidate });
     assert.ok(git(source, 'log', '--format=%s', `${base}..HEAD`).includes('Agent resolves textual destination conflict'));
     assert.ok(git(lib, 'log', '--format=%s', `${libBase}..HEAD`).includes('Agent addresses independent integrated review feedback'));
-    assert.ok(reviews >= 3); assert.notEqual((settled.receipt.result!.delivery as any).entries[0].candidate, (settled.receipt.result!.delivery as any).entries[0].integrated);
+    assert.ok(reviews >= 4); assert.notEqual((settled.receipt.result!.delivery as any).entries[0].candidate, (settled.receipt.result!.delivery as any).entries[0].integrated);
     assert.notEqual(specification.runtime.repository, specification.definition.repository);
     assert.equal((result.native.independentSessions as string[]).length, 2);
     await assert.rejects(claimRemoteRunner(records, id, settled.specDigest, facts, async () => {}), /already claimed/);

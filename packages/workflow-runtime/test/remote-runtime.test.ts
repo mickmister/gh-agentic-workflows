@@ -1,7 +1,7 @@
 // Controlled HTTP/storage effects through production AWS SDK and GitHub adapter.
 // No live cloud, model inference, source publication or provider acceptance.
 import { admitActions, stageActionsHome } from '../src/remote-actions.ts';
-import { checkFormSource } from '../src/remote-source-check.ts';
+import { checkFormSource, sourcePnpmArgs, runSourceCommand } from '../src/remote-source-check.ts';
 import { execFileSync } from 'node:child_process';
 import { publishedWorkspaceContext } from '../src/remote-context.ts';
 import { discoverRemoteWorkspace } from '../src/remote-bootstrap.ts';
@@ -288,8 +288,15 @@ test('bounded source check prepares frozen workspace once and propagates install
     for (const file of ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']) { await mkdir(join(root, file, '..'), { recursive: true }); await writeFile(join(root, file), 'fixture'); }
     const calls: string[][] = [];
     await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (command, args, _cwd, env) => { assert.equal(command, 'pnpm'); assert.equal(env.DEVFRAME_AGENT_TOKEN, undefined); assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined); calls.push(args); });
-    assert.deepEqual(calls[0], ['install', '--frozen-lockfile', '--ignore-scripts']); assert.ok(calls.some(args => args.includes('webapp:build'))); assert.ok(calls.some(args => args.includes('form-description-code-blocks.spec.ts')));
+    assert.deepEqual(calls[0], [...sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts']); assert.ok(calls.some(args => args.includes('webapp:build'))); assert.ok(calls.some(args => args.includes('form-description-code-blocks.spec.ts')));
     for (const fail of ['install', 'webapp:build', 'vitest']) await assert.rejects(checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (_cmd, args) => { if (args.includes(fail)) throw Error('Controlled ' + fail + ' failure'); }), /failure/);
+    // Real subprocess exit, not a mocked runner exception; no dependency install.
+    await assert.rejects(runSourceCommand(process.execPath, ['-e', "console.error('concrete build failed');process.exit(23)"], root,
+      { PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8' }, AbortSignal.timeout(30000)), /Source check failed \(23\).*concrete build failed/s);
+    // Exercise the generated nested-pnpm wrapper with an existing harmless CLI.
+    await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (_cmd, _args, cwd, env) => {
+      await runSourceCommand('pnpm', [...sourcePnpmArgs, '--version'], cwd, env, AbortSignal.timeout(30000));
+    });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 test('actual workflow inputs and production bootstrap load scoped record before independently pinned checkout/native adapter/evidence retention', async () => {
@@ -302,6 +309,12 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_S3_SESSION_TOKEN, '${{ secrets.REMOTE_S3_SESSION_TOKEN }}');
     assert.equal(workflow.jobs.native.steps.at(-1).env.NUGS_STORAGE_URL, '${{ secrets.NUGS_STORAGE_URL }}');
     for (const [key, secret] of Object.entries({ DEVFRAME_AGENT_TOKEN: 'AGENT_GITHUB_PAT', AWS_ENDPOINT_URL_S3: 'S3_CACHE_URL', AWS_DEFAULT_REGION: 'S3_CACHE_REGION', S3_CACHE_BUCKET: 'S3_CACHE_BUCKET', AWS_ACCESS_KEY_ID: 'S3_CACHE_ACCESS_KEY_ID', AWS_SECRET_ACCESS_KEY: 'S3_CACHE_SECRET_ACCESS_KEY', INFERENCE_API_KEY: 'INFERENCE_API_KEY' })) assert.equal(workflow.jobs.native.steps.at(-1).env[key], '${{ secrets.' + secret + ' }}');
+    const baseline = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote-baseline.yml', import.meta.url), 'utf8'));
+    assert.equal(baseline.permissions.contents, 'read');
+    assert.equal(baseline.jobs.baseline.steps[1].with.ref, 'a70436ca1ded6ccff0f28be7bcd608b9723ce4b9');
+    assert.equal(baseline.jobs.baseline.steps[1].with['persist-credentials'], false);
+    assert.match(baseline.jobs.baseline.steps.at(-2).run, /env -i[\s\S]*--baseline/);
+    assert.doesNotMatch(JSON.stringify(baseline), /AWS_|INFERENCE_|workflow_run|git push/);
     const entry = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote-admit.yml', import.meta.url), 'utf8'));
     assert.equal(entry.jobs.admit.steps.at(-1).env.DEVFRAME_AGENT_TOKEN, '${{ secrets.AGENT_GITHUB_PAT }}');
     assert.ok(workflow.jobs.native.steps.every((step: any) => !step.run?.includes('printf') && !step.run?.includes('GITHUB_ENV')));

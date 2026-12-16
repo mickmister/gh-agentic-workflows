@@ -1,38 +1,73 @@
-// One fixed trusted check for the bounded hosted form repair. Not a worker shell.
+// Fixed trusted checks, never a worker-selected command or feature implementation.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { lstat, realpath, mkdir } from 'node:fs/promises';
-import { join, resolve, dirname } from 'node:path';
+import { lstat, realpath, mkdir, writeFile, access } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { join, resolve, dirname, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const exec = promisify(execFile);
 export const formCheck = 'devframe:github-ultimate-form';
-export async function checkFormSource(directory: string, home: string, signal: AbortSignal,
-  run: (command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<void> = async (command, args, cwd, env) => {
-    try { await exec(command, args, { cwd, env, signal, timeout: 600000, maxBuffer: 256000 }); }
-    catch (error) { const result = error as { stdout?: string; stderr?: string }; throw Error(`Source check failed: ${command} ${args.join(' ')}\n${result.stdout?.slice(-16000) ?? ''}\n${result.stderr?.slice(-16000) ?? ''}`); }
-  }) {
-  const root = await realpath(directory);
-  for (const path of ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']) {
+export const sourcePnpmArgs = ['--store-dir', '/var/tmp/vibe-kanban/worktrees/.pnpm-store/v11', '--cache-dir', '/home/vkuser/.cache/pnpm'];
+type Run = (command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<void>;
+export async function runSourceCommand(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+  try { await exec(command, args, { cwd, env, signal, timeout: 600000, maxBuffer: 256000 }); }
+  catch (error) { const result = error as { stdout?: string; stderr?: string; code?: string | number }; throw Error(`Source check failed (${result.code ?? 'interrupted'}): ${command} ${args.join(' ')}\n${result.stdout?.slice(-16000) ?? ''}\n${result.stderr?.slice(-16000) ?? ''}`); }
+}
+async function environment(home: string) {
+  // No source-selected executable/configuration or inherited credentials. All
+  // nested pnpm script invocations pass through the same explicit cache flags.
+  const checkHome = join(dirname(home), 'source-check-home'), bin = join(checkHome, 'bin');
+  await mkdir(bin, { recursive: true, mode: 0o700 });
+  let pnpm: string | undefined;
+  for (const directory of (process.env.PATH ?? '').split(delimiter)) {
+    try { const file = join(directory, 'pnpm'); await access(file, constants.X_OK); pnpm = await realpath(file); break; } catch { /* next trusted PATH entry */ }
+  }
+  if (!pnpm) throw Error('Trusted pnpm unavailable');
+  await writeFile(join(bin, 'pnpm'), `#!${process.execPath}\nconst {spawnSync}=require('node:child_process');const r=spawnSync(${JSON.stringify(pnpm)},[...${JSON.stringify(sourcePnpmArgs)},...process.argv.slice(2)],{stdio:'inherit',env:process.env});if(r.error)console.error(r.error.message);process.exit(r.status??1);\n`, { mode: 0o700 });
+  return { PATH: `${bin}${delimiter}${process.env.PATH}`, HOME: checkHome, LANG: 'C.UTF-8', CI: 'true', PLAYWRIGHT_BROWSERS_PATH: join(checkHome, 'playwright'),
+    npm_config_store_dir: sourcePnpmArgs[1], npm_config_cache_dir: sourcePnpmArgs[3] };
+}
+async function required(root: string, paths: string[]) {
+  for (const path of paths) {
     const file = resolve(root, path), info = await lstat(file);
     if (!info.isFile() || info.isSymbolicLink() || !(await realpath(file)).startsWith(root + '/')) throw Error(`Required source check fixture missing/unsafe: ${path}`);
   }
-  // Browser/package caches are not native evidence; keep them outside the
-  // bounded retained invocation tree, with no inherited credentials/config.
-  const checkHome = join(dirname(home), 'source-check-home'); await mkdir(checkHome, { recursive: true, mode: 0o700 });
-  const env = { PATH: process.env.PATH, HOME: checkHome, LANG: 'C.UTF-8', CI: 'true', PLAYWRIGHT_BROWSERS_PATH: join(checkHome, 'playwright') };
-  const install = ['install', '--frozen-lockfile', '--ignore-scripts'];
-  await run('pnpm', install, root, env);
-  // Explicit allowlist only: these published packages require their installed
-  // native/sidecar setup even though dependency lifecycle scripts were disabled.
-  await run('pnpm', ['rebuild', '@ast-grep/cli', '@mickmister/openlint', 'esbuild'], root, env);
-  for (const args of [
-    ['exec', 'vitest', 'run', 'tests/form-description-code-blocks.test.ts', 'tests/review-requests.test.ts'],
-    ['run', 'lint:ui'], ['run', 'test:ui-policy'], ['run', 'webapp:check'], ['run', 'webapp:build'],
-    ['exec', 'playwright', 'install', '--with-deps', 'chromium'],
+}
+const preparation = [['install', '--frozen-lockfile', '--ignore-scripts'], ['rebuild', '@ast-grep/cli', '@mickmister/openlint', 'esbuild']];
+const existingChecks = [['run', 'lint:ui'], ['run', 'test:ui-policy'], ['run', 'webapp:check'], ['run', 'webapp:build']];
+const browserPreparation = ['exec', 'playwright', 'install', '--with-deps', 'chromium'];
+export async function checkFormSource(directory: string, home: string, signal: AbortSignal, run?: Run) {
+  const root = await realpath(directory);
+  await required(root, ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']);
+  const env = await environment(home), invoke = run ?? ((command, args, cwd, env) => runSourceCommand(command, args, cwd, env, signal));
+  for (const args of [...preparation,
+    ['exec', 'vitest', 'run', 'tests/form-description-code-blocks.test.ts', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
     ['exec', 'playwright', 'test', '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing', 'form-description-code-blocks.spec.ts'],
-  ]) await run('pnpm', args, root, env);
+  ]) await invoke('pnpm', [...sourcePnpmArgs, ...args], root, env);
+}
+/** Read-only baseline qualification: no feature files are created or waived in
+ * the contribution check. Continue existing checks to report all baseline
+ * failures, then fail the qualification if any command failed. */
+export async function qualifyFormBaseline(directory: string, home: string, signal: AbortSignal) {
+  const root = await realpath(directory); await required(root, ['pnpm-lock.yaml', 'tests/review-requests.test.ts', 'tests/webapp-storybook/reviews.spec.ts']);
+  const env = await environment(home), report: { args: string[]; passed: boolean; diagnostic?: string }[] = [];
+  for (const args of [...preparation, ['exec', 'vitest', 'run', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
+    ['exec', 'playwright', 'test', '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing', 'reviews.spec.ts'],
+  ]) {
+    try { await runSourceCommand('pnpm', [...sourcePnpmArgs, ...args], root, env, signal); report.push({ args, passed: true }); }
+    catch (error) { report.push({ args, passed: false, diagnostic: String(error).slice(-32000) }); }
+    console.log(JSON.stringify(report.at(-1)));
+    // There is no meaningful qualification after failed preparation.
+    if (!report.at(-1)!.passed && preparation.includes(args)) break;
+  }
+  return report;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { await checkFormSource(process.cwd(), process.env.HOME!, AbortSignal.timeout(1200000)); }
-  catch (error) { console.error(error instanceof Error ? error.message : 'Source check failed'); process.exitCode = 1; }
+  try {
+    const signal = AbortSignal.timeout(3500000);
+    if (process.argv[2] === '--baseline') {
+      const report = await qualifyFormBaseline(process.cwd(), process.env.HOME!, signal);
+      if (report.some(row => !row.passed)) process.exitCode = 1;
+    } else await checkFormSource(process.cwd(), process.env.HOME!, signal);
+  } catch (error) { console.error(error instanceof Error ? error.message : 'Source check failed'); process.exitCode = 1; }
 }

@@ -141,7 +141,7 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         this.state.cycle++; this.state.checked = ''; this.state.approved = ''; await this.save();
         return { generation: `cycle-${this.state.cycle}-integration-${this.state.integration}`, session: this.state.implementer,
           payload: JSON.stringify({ task: (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.intent.input.task,
-            sources: this.members.map(({ member, repository, checkoutTip }) => ({ member, repository, base: this.bases.get(member), checkoutTip, destinationBase: this.destinationBases.get(member) })), feedback: this.state.feedback }) };
+            sources: this.members.map(({ member, repository, checkoutTip }) => ({ member, repository, base: this.bases.get(member), checkoutTip, destinationBase: this.destinationBases.get(member) })), feedback: this.state.feedback, checks: await this.checkDiagnostics() }) };
       }
       case 'integration-input': {
         const sources = this.members.map(({ member, repository, checkoutTip }) => ({ member, repository, base: this.bases.get(member), checkoutTip, destinationBase: this.destinationBases.get(member) }));
@@ -170,7 +170,7 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
             ? (await checkFormSource(member.directory, this.options.home, this.options.signal), { stdout: 'Frozen dependency preparation, form tests, UI policy, static/build and browser scenarios passed', stderr: '' })
             : await exec(member.check[0], member.check.slice(1), { cwd: member.directory, env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, timeout: 60000, maxBuffer: 128000, signal: this.options.signal });
             stdout = result.stdout; stderr = result.stderr; await this.clean(member, entry.tip); passed = true;
-          } catch (error: any) { stderr = error.stderr ?? error.message; }
+          } catch (error: any) { stdout = error.stdout ?? ''; stderr = error.stderr || error.message; }
           checks.push({ member: entry.member, repository: entry.repository, candidate: entry.tip, passed, stdout: stdout.slice(0, 16000), stderr: stderr.slice(0, 16000) });
         }
         const passed = checks.every(check => check.passed); this.state.checked = passed ? identity : ''; this.state.approved = ''; this.state.feedback = passed ? '' : 'Bundle checks failed';
@@ -228,10 +228,21 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
       return { ...value, submission, submissions: { ...history, [identity]: submission } };
     });
   }
+  private async checkDiagnostics() {
+    // Never present a previous vector's output as evidence for edited sources.
+    if (!this.bundle) return null;
+    try { await this.assertBundle(); } catch { return null; }
+    const identity = await submissionIdentity(this.bundle);
+    const check = (await this.options.authority.records.read(this.options.execution))!.value.receipt.result?.check as
+      { bundle: string; passed: boolean; entries: { member: string; repository: string; candidate: string; passed: boolean; stdout: string; stderr: string }[] } | undefined;
+    if (!check || check.bundle !== identity || check.entries.length !== this.bundle.entries.length
+      || !this.bundle.entries.every(entry => check.entries.some(row => row.member === entry.member && row.repository === entry.repository && row.candidate === entry.tip))) return null;
+    return { bundle: identity, passed: check.passed, entries: check.entries.map(row => ({ ...row, stdout: row.stdout.slice(-2000), stderr: row.stderr.slice(-2000) })) };
+  }
   protected override async reviewPayload() {
     const bundle = await this.assertBundle();
     return JSON.stringify({ task: (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.intent.input.task,
-      bundle, identity: await submissionIdentity(bundle), checkPassed: this.state.checked === this.state.candidate, feedback: this.state.feedback });
+      bundle, identity: await submissionIdentity(bundle), checkPassed: this.state.checked === this.state.candidate, feedback: this.state.feedback, checks: await this.checkDiagnostics() });
   }
   private async bundleRemoteHead(member: GitMember) { return (await this.bundleGit(member, ['ls-remote', member.remote, `refs/heads/${member.branch}`], true, true)).split(/\s/)[0]; }
   private async deliverBundle() {
