@@ -36,13 +36,19 @@ async function required(root: string, paths: string[]) {
 const preparation = [['install', '--frozen-lockfile', '--ignore-scripts'], ['rebuild', '@ast-grep/cli', '@mickmister/openlint', 'esbuild']];
 const existingChecks = [['run', 'lint:ui'], ['run', 'test:ui-policy'], ['run', 'webapp:check'], ['run', 'webapp:build']];
 const browserPreparation = ['exec', 'playwright', 'install', '--with-deps', 'chromium'];
+// Playwright --project is variadic: a following test filename becomes another
+// project. Keep the positional filter before options and project value last.
+export function formBrowserArgs(feature: boolean) {
+  return ['exec', 'playwright', 'test', feature ? 'form-description-code-blocks.spec.ts' : 'reviews.spec.ts',
+    '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing'];
+}
 export async function checkFormSource(directory: string, home: string, signal: AbortSignal, run?: Run) {
   const root = await realpath(directory);
   await required(root, ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']);
   const env = await environment(home), invoke = run ?? ((command, args, cwd, env) => runSourceCommand(command, args, cwd, env, signal));
   for (const args of [...preparation,
     ['exec', 'vitest', 'run', 'tests/form-description-code-blocks.test.ts', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
-    ['exec', 'playwright', 'test', '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing', 'form-description-code-blocks.spec.ts'],
+    formBrowserArgs(true),
   ]) await invoke('pnpm', [...sourcePnpmArgs, ...args], root, env);
 }
 /** Read-only baseline qualification: no feature files are created or waived in
@@ -52,7 +58,7 @@ export async function qualifyFormBaseline(directory: string, home: string, signa
   const root = await realpath(directory); await required(root, ['pnpm-lock.yaml', 'tests/review-requests.test.ts', 'tests/webapp-storybook/reviews.spec.ts']);
   const env = await environment(home), report: { args: string[]; passed: boolean; diagnostic?: string }[] = [];
   for (const args of [...preparation, ['exec', 'vitest', 'run', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
-    ['exec', 'playwright', 'test', '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing', 'reviews.spec.ts'],
+    formBrowserArgs(false),
   ]) {
     try { await runSourceCommand('pnpm', [...sourcePnpmArgs, ...args], root, env, signal); report.push({ args, passed: true }); }
     catch (error) { report.push({ args, passed: false, diagnostic: String(error).slice(-32000) }); }
