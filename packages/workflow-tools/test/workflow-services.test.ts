@@ -11,7 +11,7 @@ async function invoke(context: Invocation, tool: ToolName, input: Record<string,
   return receipt.parse(await invokeTool(context, tool, input));
 }
 
-function fixture(local = false) {
+function fixture(local = false, pat = false) {
   const rows = new Map<string, Versioned>(); let generation = 0, resolutions = 0, dispatches = 0;
   let lost = false;
   const records: ConditionalRecords = {
@@ -25,7 +25,7 @@ function fixture(local = false) {
     },
   };
   const authority = new AdmissionAuthority(records);
-  const github: Extract<Principal, { kind: 'github-app-user' }> = { kind: 'github-app-user', userId: '123', installationId: 1, role: 'write', actions: 'write', repository: 'test/runtime', workspace: 'test', sourceEffects: ['source'] };
+  const github: Extract<Principal, { kind: 'github-app-user' | 'github-pat-user' }> = { kind: pat ? 'github-pat-user' : 'github-app-user', userId: '123', installationId: 1, role: 'write', actions: 'write', repository: 'test/runtime', workspace: 'test', sourceEffects: ['source'] };
   const principal: Principal = local ? { kind: 'local-host', hostId: '11111111-1111-4111-8111-111111111111',
     repository: github.repository, workspace: github.workspace, policyDigest: 'f'.repeat(64), sourceEffects: ['source'] } : github;
   const pin = { repository: 'test/runtime', commit: 'a'.repeat(40), path: 'workflow.yml' };
@@ -61,14 +61,14 @@ test('concurrent same-key calls dispatch only the create/CAS winner', async () =
   assert.equal(f.counts().dispatches, 1);
 });
 
-test('App user, selected installation, role and workspace are mandatory; foreign handles deny', async () => {
-  const f = fixture(), receipt = await invoke(f.context, 'workflow_run', f.input);
-  await assert.rejects(invoke({ ...f.context, actor: 'github:456' }, 'workflow_status', { id: receipt.id }), /Verified App user/);
-  await assert.rejects(invoke(f.context, 'workflow_run', { ...f.input, workspace: 'foreign' }), /Verified App user/);
+for (const pat of [false, true]) test(`${pat ? 'PAT' : 'App'} user, configured scope, role and workspace are mandatory; foreign handles deny`, async () => {
+  const f = fixture(false, pat), receipt = await invoke(f.context, 'workflow_run', f.input);
+  await assert.rejects(invoke({ ...f.context, actor: 'github:456' }, 'workflow_status', { id: receipt.id }), /Verified GitHub user/);
+  await assert.rejects(invoke(f.context, 'workflow_run', { ...f.input, workspace: 'foreign' }), /Verified GitHub user/);
   f.principal.installationId = 0;
-  await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified App user/);
+  await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified GitHub user/);
   f.principal.installationId = 1; f.principal.role = 'read' as Extract<Principal, { kind: 'github-app-user' }>['role'];
-  await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified App user/);
+  await assert.rejects(invoke(f.context, 'workflow_status', { id: receipt.id }), /Verified GitHub user/);
 });
 
 test('competing runners and fresh reruns cannot start another engine', async () => {

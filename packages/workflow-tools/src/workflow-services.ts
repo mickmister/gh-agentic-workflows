@@ -6,15 +6,17 @@ import { AdmissionAuthority, digest, type Versioned } from './admission.ts';
 import { intent, resolved, descriptor, receipt, type Intent } from './contracts.ts';
 import { CapabilityError, type Invocation } from './definitions.ts';
 
-export type Principal = { kind: 'local-host'; hostId: string; repository: string; workspace: string;
-  policyDigest: string; sourceEffects: readonly string[]; userId?: never; installationId?: never; role?: never; actions?: never } | {
-  kind: 'github-app-user'; userId: string; installationId: number;
+type GitHubPrincipal = { userId: string; installationId: number;
   repository: string; role: 'write' | 'maintain' | 'admin';
   actions: 'write'; workspace: string; policyDigest?: string; sourceEffects: readonly string[];
 };
+export type Principal = { kind: 'local-host'; hostId: string; repository: string; workspace: string;
+  policyDigest: string; sourceEffects: readonly string[]; userId?: never; installationId?: never; role?: never; actions?: never }
+  | ({ kind: 'github-app-user' } & GitHubPrincipal) | ({ kind: 'github-pat-user' } & GitHubPrincipal);
 export type WorkflowHost = {
-  // Must verify /user, selected installation repository grants and repository
-  // role with the App USER token, not an installation-only token.
+  // Verify /user, configured scope and repository role with a user token.
+  // App users also require installation grants; PAT users require direct
+  // repository access. GitHub enforces token scopes on the actual effect.
   principal(): Promise<Principal>;
   catalog(principal: Principal): Promise<z.infer<typeof descriptor>[]>;
   resolve(input: Intent, principal: Principal): Promise<z.infer<typeof resolved>>;
@@ -30,10 +32,10 @@ export function workflowServices(authority: AdmissionAuthority, host: WorkflowHo
         throw new CapabilityError('Trusted local host and workspace required');
       return value;
     }
-    if (value.kind !== 'github-app-user' || !/^\d+$/.test(value.userId) || !Number.isSafeInteger(value.installationId)
+    if (!['github-app-user', 'github-pat-user'].includes(value.kind) || !/^\d+$/.test(value.userId) || !Number.isSafeInteger(value.installationId)
       || value.installationId <= 0 || !['write', 'maintain', 'admin'].includes(value.role) || value.actions !== 'write'
       || context.actor !== `github:${value.userId}` || workspace !== undefined && workspace !== value.workspace)
-      throw new CapabilityError('Verified App user, installation, role and workspace required');
+      throw new CapabilityError('Verified GitHub user, configured scope, role and workspace required');
     return value;
   }
   async function owned(input: Record<string, unknown>, context: Invocation) {

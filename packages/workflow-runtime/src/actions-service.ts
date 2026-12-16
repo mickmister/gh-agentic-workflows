@@ -8,7 +8,7 @@ import type { ActionsProfile } from './actions-profile.ts';
 
 const requestSchema = z.strictObject({ tool: z.enum(['workflow_list', 'workflow_describe', 'workflow_validate', 'workflow_run', 'workflow_status', 'workflow_evidence']),
   installationId: z.number().int().positive(), workspace: z.string(), input: z.record(z.string(), z.unknown()) });
-/** App USER token is reauthenticated here; browser principal projections are never trusted.
+/** GitHub user token is reauthenticated here; browser principal projections are never trusted.
  * Production API origin is fixed. An injected fetch is for isolated tests only. */
 export function actionsService(profile: ActionsProfile, authority: AdmissionAuthority, fetcher: typeof fetch = fetch) {
   return async (request: Request): Promise<Response> => {
@@ -19,7 +19,8 @@ export function actionsService(profile: ActionsProfile, authority: AdmissionAuth
     try {
       if (new URL(request.url).pathname !== '/v1/workflow' || request.method !== 'POST') return new Response('Not found', { status: 404 });
       const bearer = request.headers.get('authorization');
-      if (!bearer || !/^Bearer ghu_[A-Za-z0-9_]+$/.test(bearer)) throw Error('GitHub App USER token required');
+      if (!bearer || bearer.length > 1100 || !/^Bearer (?:ghu_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+)$/.test(bearer)) throw Error('GitHub user token required');
+      const pat = !bearer.startsWith('Bearer ghu_');
       const text = await request.text(); if (Buffer.byteLength(text) > 32000) throw Error('Request exceeds bound');
       const input = requestSchema.parse(JSON.parse(text));
       const p = profile.execution;
@@ -32,16 +33,26 @@ export function actionsService(profile: ActionsProfile, authority: AdmissionAuth
       };
       const user = await api('/user');
       if (!profile.members.includes(String(user.id)) || typeof user.login !== 'string') throw Error('Workspace member denied');
-      const installs = await api('/user/installations?per_page=100');
-      const install = installs.installations?.find((i: any) => i.id === input.installationId && i.app_id === profile.appId);
-      if (install?.permissions?.actions !== 'write') throw Error('App installation Actions grant denied');
-      const repos = await api(`/user/installations/${input.installationId}/repositories?per_page=100`);
+      let repos: any;
+      if (!pat) {
+        const installs = await api('/user/installations?per_page=100');
+        const install = installs.installations?.find((i: any) => i.id === input.installationId && i.app_id === profile.appId);
+        if (install?.permissions?.actions !== 'write') throw Error('App installation Actions grant denied');
+        repos = await api(`/user/installations/${input.installationId}/repositories?per_page=100`);
+      }
       for (const repository of new Set([p.runtime.repository, profile.source.repository])) {
-        if (!repos.repositories?.some((r: any) => r.full_name === repository)) throw Error('Installation repository denied');
+        if (!pat && !repos.repositories?.some((r: any) => r.full_name === repository)) throw Error('Installation repository denied');
+        if (pat) {
+          const visible = await api(`/repos/${repository}`);
+          if (visible.full_name !== repository) throw Error('PAT repository denied');
+          // Confirm Actions read access without dispatching any work. GitHub
+          // enforces the PAT Actions write scope on the actual dispatch below.
+          await api(`/repos/${repository}/actions/workflows?per_page=1`);
+        }
         const permission = await api(`/repos/${repository}/collaborators/${encodeURIComponent(user.login)}/permission`);
         if (!['write', 'maintain', 'admin'].includes(permission.permission)) throw Error('Repository role denied');
       }
-      const principal = { kind: 'github-app-user' as const, userId: String(user.id), installationId: input.installationId,
+      const principal = { kind: pat ? 'github-pat-user' as const : 'github-app-user' as const, userId: String(user.id), installationId: input.installationId,
         repository: p.runtime.repository, workspace: p.workspace, policyDigest: digest(profile), role: 'write' as const, actions: 'write' as const, sourceEffects: [profile.source.member] };
       const services = workflowServices(authority, {
         async principal() { return principal; },

@@ -30,11 +30,14 @@ function profile(commit: string): ActionsProfile {
 }
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-C', cwd, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: '/tmp', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } }).trim();
 
-test('authenticated production assembly denies foreign scope and retains same pins after dispatch ACK loss', async () => {
+for (const token of ['ghu_fixture', 'github_pat_fixture', 'ghp_fixture']) test(`${token.split('_')[0]}: authenticated production assembly denies foreign scope and retains same pins after dispatch ACK loss`, async () => {
   const p = profile('a'.repeat(40)), m = memory(), authority = new AdmissionAuthority(m.records); let dispatches = 0, resolutions = 0;
   const api = async (url: any, init: any) => {
-    assert.equal(init.headers.authorization, 'Bearer ghu_fixture'); const route = String(url);
+    assert.equal(init.headers.authorization, `Bearer ${token}`); const route = String(url);
+    if (!token.startsWith('ghu_')) assert(!route.includes('/installations'));
     if (route.endsWith('/user')) return Response.json({ id: 123, login: 'user' });
+    if (/\/repos\/owner\/(runtime|source)$/.test(route)) return Response.json({ full_name: route.endsWith('/runtime') ? 'owner/runtime' : 'owner/source' });
+    if (route.includes('/actions/workflows?')) return Response.json({ workflows: [] });
     if (route.includes('/user/installations?')) return Response.json({ installations: [{ id: 1, app_id: 2, permissions: { actions: 'write' } }] });
     if (route.includes('/repositories?')) return Response.json({ repositories: [{ full_name: 'owner/runtime' }, { full_name: 'owner/source' }] });
     if (route.endsWith('/permission')) return Response.json({ permission: 'write' });
@@ -45,7 +48,7 @@ test('authenticated production assembly denies foreign scope and retains same pi
   };
   const handler = actionsService(p, authority, api as typeof fetch);
   const body = { tool: 'workflow_run', installationId: 1, workspace: 'test', input: { workspace: 'test', key: 'key', workflow: 'development', input: { task: 'change', repos: ['source'] } } };
-  const request = (value: any, token = 'ghu_fixture') => handler(new Request('https://service/v1/workflow', { method: 'POST', headers: { authorization: `Bearer ${token}`, origin: 'https://ui.example' }, body: JSON.stringify(value) }));
+  const request = (value: any, credential = token) => handler(new Request('https://service/v1/workflow', { method: 'POST', headers: { authorization: `Bearer ${credential}`, origin: 'https://ui.example' }, body: JSON.stringify(value) }));
   assert.equal((await request({ ...body, workspace: 'foreign' })).status, 403);
   assert.equal((await request({ ...body, input: { ...body.input, input: { ...body.input.input, branch: 'foreign' } } })).status, 403);
   assert.equal((await request(body, 'installation-token')).status, 403);
@@ -53,6 +56,28 @@ test('authenticated production assembly denies foreign scope and retains same pi
   const retry = await request(body); assert.equal(retry.status, 200);
   const receipt = await retry.json() as any; assert.equal(receipt.resolved.sources[0].commit, 'b'.repeat(40));
   assert.equal(dispatches, 1); assert.equal(resolutions, 1);
+  assert.equal([...m.rows.values()][0].value.launch?.kind, token.startsWith('ghu_') ? 'github-app-user' : 'github-pat-user');
+});
+
+for (const denial of ['revoked', 'nonmember', 'hidden-source', 'wrong-repository', 'read-role', 'actions-scope']) test(`PAT service refuses ${denial} before admission or dispatch`, async () => {
+  const p = profile('a'.repeat(40)), m = memory();
+  let dispatches = 0;
+  const api: typeof fetch = async (url, init) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer github_pat_fixture');
+    assert(!path.includes('/installations'));
+    if (path === '/user') return denial === 'revoked' ? Response.json({}, { status: 401 }) : Response.json({ id: denial === 'nonmember' ? 999 : 123, login: 'user' });
+    if (path === '/repos/owner/source' && denial === 'hidden-source') return Response.json({}, { status: 404 });
+    if (/^\/repos\/owner\/(runtime|source)$/.test(path)) return Response.json({ full_name: denial === 'wrong-repository' ? 'foreign/source' : path.slice('/repos/'.length) });
+    if (path.endsWith('/actions/workflows')) return Response.json({}, { status: denial === 'actions-scope' ? 403 : 200 });
+    if (path.endsWith('/permission')) return Response.json({ permission: denial === 'read-role' ? 'read' : 'write' });
+    if (path.endsWith('/dispatches')) dispatches++;
+    throw Error(`Unexpected verification ${path}`);
+  };
+  const handler = actionsService(p, new AdmissionAuthority(m.records), api);
+  const response = await handler(new Request('https://service/v1/workflow', { method: 'POST', headers: { authorization: 'Bearer github_pat_fixture' }, body: JSON.stringify({ tool: 'workflow_run', installationId: 1, workspace: 'test', input: { workspace: 'test', key: 'key', workflow: 'development', input: { task: 'change', repos: ['source'] } } }) }));
+  assert.equal(response.status, 403); assert.equal(dispatches, 0); assert.equal(m.rows.size, 0);
+  assert(!JSON.stringify(await response.json()).includes('github_pat_fixture'));
 });
 
 for (const mode of ['success', 'late-cancel', 'check-failure', 'setup-failure']) test(`real Spec Kit/Pi development observation: ${mode}`, { timeout: 180000 }, async () => {

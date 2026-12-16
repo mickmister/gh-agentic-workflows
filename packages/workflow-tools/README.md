@@ -21,6 +21,29 @@ real OpenCode/browser acceptance still require implementation. No legacy executo
 has been wrapped as a Devframe service or switched on behind a fallback. Keep the
 candidate private until the complete replacement is qualified and released.
 
+## GitHub user authentication for the Actions service
+
+`packages/workflow-runtime/src/actions-service.ts` accepts GitHub App user tokens,
+fine-grained PATs and classic PATs. A PAT is a personal access token for a GitHub
+account. The service authenticates `/user` for every request and checks the configured
+member, workspace and repository scope. App user tokens still require matching
+installation grants. PATs require direct access to the configured runtime and source
+repositories, Actions read access and a write, maintain or admin account role.
+GitHub enforces Actions write on the actual dispatch. Read access alone does not
+prove that a token can dispatch. Failed or uncertain dispatches retain their logical
+key so retries cannot start duplicate work.
+
+Retained launches distinguish `github-pat-user` from `github-app-user`. For PATs,
+`installationId` is the configured service scope, not a claim of App membership.
+The caller cannot supply a verified principal or change the configured source branch.
+
+The operator must deploy the updated service behind its existing TLS proxy.
+The entry point is `node --experimental-strip-types .github/integrations/workflows/main.ts serve`
+with a valid `WORKFLOW_PROFILE`.
+`config/workflow-actions.example.json` is an example, not a production deployment.
+A mobile update alone does not update this service. Public tool definitions and
+invocation schemas stay compatible with the existing consumer package.
+
 ## Product environments (local candidate correction)
 
 Canonical definitions/contracts/deployment loading and the Pi projection remain

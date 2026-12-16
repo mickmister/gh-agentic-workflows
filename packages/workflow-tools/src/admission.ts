@@ -26,7 +26,7 @@ const stored = z.strictObject({
   receipt, cancellationRequested: z.boolean(), recovery: recovery.optional(), session: sessionHead.optional(),
   launch: z.union([z.strictObject({ kind: z.literal('local-host'), hostId: z.string().uuid(), installationId: z.never().optional(), userId: z.never().optional(),
     repository: z.string().min(1), workspace: z.string().min(1), policyDigest: hash, sourceEffects: z.array(z.string()) }),
-    z.strictObject({ kind: z.literal('github-app-user'), userId: z.string().regex(/^\d+$/),
+    z.strictObject({ kind: z.enum(['github-app-user', 'github-pat-user']), userId: z.string().regex(/^\d+$/),
     installationId: z.number().int().positive(), repository: z.string().min(1), workspace: z.string().min(1),
     role: z.enum(['write', 'maintain', 'admin']), actions: z.literal('write'), policyDigest: hash.optional(), sourceEffects: z.array(z.string()) })]).optional(),
   completion: turnCompletion.optional(),
