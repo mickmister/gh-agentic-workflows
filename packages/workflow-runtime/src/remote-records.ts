@@ -1,14 +1,15 @@
 // Node-only private S3 authority. The remote-v1 envelope is unchanged.
 import { S3Client, GetObjectCommand, PutObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { z } from 'zod';
+import { remoteScopeFields, sameRemoteScope } from '../../workflow-tools/src/remote-layout.ts';
 import { name } from '../../workflow-tools/src/contracts.ts';
-import { remoteDigest, stableJson, validateRemoteRecord, type RemoteRecord, type RemoteVersioned } from '../../workflow-tools/src/remote-contract.ts';
+import { remoteRecordPrefix, stableJson, validateRemoteRecord, type RemoteRecord, type RemoteVersioned } from '../../workflow-tools/src/remote-contract.ts';
 import type { RemoteRecords } from '../../workflow-tools/src/remote-services.ts';
 
 export const remoteStorage = z.strictObject({
   endpoint: z.string().url(), region: z.string().min(1), bucket: z.string().min(1),
   prefix: z.string().regex(/^[a-zA-Z0-9][\w/-]{0,159}\/$/).refine(value => !value.includes('//') && !value.includes('..')),
-  workspace: name, actor: z.string().regex(/^github:\d+$/), installationId: z.number().int().positive(),
+  workspace: name, actor: z.string().regex(/^github:\d+$/), ...remoteScopeFields,
   accessKeyId: z.string().min(1), secretAccessKey: z.string().min(1), sessionToken: z.string().min(1).optional(),
 });
 export type RemoteStorage = z.infer<typeof remoteStorage>;
@@ -16,8 +17,8 @@ export const remoteObjectLimit = 256000;
 export const remotePageSize = 32;
 /** Scope is selected by trusted connection/installation settings, never tool JSON.
  * LIST is authoritative over this exact scope, not a secondary index. */
-export async function remoteNamespace(config: Pick<RemoteStorage, 'prefix' | 'installationId' | 'workspace' | 'actor'>) {
-  return `${config.prefix}remote-v1/${config.installationId}/${await remoteDigest([config.workspace, config.actor])}/`;
+export async function remoteNamespace(config: Pick<RemoteStorage, 'prefix' | 'installationId' | 'accountScope' | 'engagement' | 'workspaceRef' | 'workspace' | 'actor'>) {
+  return (await remoteRecordPrefix(config.prefix, config)).slice(0, -'records/'.length);
 }
 export class RemoteS3Records implements RemoteRecords {
   readonly client: S3Client; readonly config: RemoteStorage; readonly signal?: AbortSignal;
@@ -28,7 +29,7 @@ export class RemoteS3Records implements RemoteRecords {
     return `${await this.namespace()}records/${id}.json`;
   }
   async assertScope(value: RemoteRecord) {
-    if (value.actor !== this.config.actor || value.installationId !== this.config.installationId || value.specification.intent.workspace !== this.config.workspace)
+    if (value.actor !== this.config.actor || !sameRemoteScope(value, this.config) || value.specification.intent.workspace !== this.config.workspace)
       throw Error('Remote record outside configured storage scope');
   }
   async get(key: string) {

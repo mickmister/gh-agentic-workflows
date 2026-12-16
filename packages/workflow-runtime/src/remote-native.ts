@@ -77,7 +77,7 @@ export async function runRemoteDevelopment(options: {
         const ceiling = z.strictObject({ role: z.literal('reader'), allowed: z.array(z.never()).max(0) }).parse(JSON.parse(policy.text));
         return { async call() { throw Error(`Native ${ceiling.role} has no task effects`); } };
       }
-      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-log', 'git-show', 'git-diff'])) }).parse(JSON.parse(policy.text));
+      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-history', 'git-log', 'git-show', 'git-diff'])) }).parse(JSON.parse(policy.text));
       if (role.role === 'reviewer' && role.allowed.some(op => ['write', 'git-commit', 'git-submit'].includes(op))) throw Error('Reviewer writes forbidden');
       return { async call(call) { if (!role.allowed.includes(call.args.operation as never)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
     } });

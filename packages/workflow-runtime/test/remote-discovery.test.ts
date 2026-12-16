@@ -1,11 +1,14 @@
 // Actual published nugs + private local Git store; no live provider effects.
 import { test } from 'node:test';
+import { Client } from '../../workflow-tools/node_modules/@modelcontextprotocol/client/dist/index.mjs';
+import { StdioClientTransport } from '../../workflow-tools/node_modules/@modelcontextprotocol/client/dist/stdio.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, lstat, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { discoverRemoteWorkspace, remoteReceiverSettings, runRemoteBootstrap } from '../src/remote-bootstrap.ts';
+import { contextualWorkspace, publishedWorkspaceContext } from '../src/remote-context.ts';
 import { stageNugsConfig } from '../src/remote-nugs-config.ts';
 import { bindDiscoveredWorkspace, githubManifestRepository } from '../src/remote-workspace.ts';
 const binding = { appId: 9, installationId: 7, members: ['123'], deployment: { repository: 'fixture/deployment', branch: 'main', workflow: '.github/workflows/workflow-remote.yml', catalog: 'catalog.json' },
@@ -51,6 +54,38 @@ test('clean Actions TS staging + published nugs discovers different repository/b
       try { execFileSync(process.execPath, [cli, 'documents', 'upsert', '--name', 'workspace/manifest.json', '--expected', current.document.version, '--file', manifestFile, '--config', config], { env, cwd: directory }); }
       catch (error: any) { throw Error(error.stdout?.toString() ?? 'Fixture manifest publication failed'); }
     }
+    await mkdir(join(home, '.config', 'nugs'), { recursive: true });
+    await writeFile(join(home, '.config', 'nugs', 'config.json'), await readFile(config));
+    const contexts = [];
+    for (const workspace of ['one', 'two']) {
+      const attached = await contextualWorkspace(join(root, workspace), env); contexts.push(attached);
+      assert.equal(attached.context.workspace, workspace); assert.equal(attached.context.engagement, 'fixture');
+      assert.ok(attached.context.workspace_ref.startsWith('ws-')); assert.equal(attached.manifest.repositories[0].path, 'app');
+      assert.equal((await attached.current()).context.workspace, workspace);
+    }
+    // Actual production contextual entry, actual SDK transport, no provider calls:
+    // tool listing proves startup/context/config composition without a fake host.
+    const { appId: _a, installationId: _i, ...accountBinding } = binding;
+    const shared = JSON.stringify({ version: 2, actor: 'github:123', connection: { binding: { ...accountBinding, accountScope: 'shared' }, storage: { prefix: 'records/' }, credential: { kind: 'env', name: 'DEVFRAME_AGENT_TOKEN' } } });
+    for (const workspace of ['one', 'two']) {
+      const client = new Client({ name: 'contextual-fixture', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
+      const transport = new StdioClientTransport({ command: process.execPath, args: ['--experimental-strip-types', new URL('../src/remote-stdio-main.ts', import.meta.url).pathname, '--account-env'],
+        cwd: join(root, workspace), env: { ...env, PATH: env.PATH ?? '', DEVFRAME_CONNECTION_JSON: shared, DEVFRAME_AGENT_TOKEN: 'classic-controlled', AWS_ENDPOINT_URL_S3: 'https://private.invalid', AWS_DEFAULT_REGION: 'auto', S3_CACHE_BUCKET: 'private', AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' }, stderr: 'pipe' });
+      try { await client.connect(transport); assert.equal((await client.listTools()).tools.length, 6); } finally { await client.close(); }
+    }
+    assert.notEqual(contexts[0].context.workspace_ref, contexts[1].context.workspace_ref);
+    await assert.rejects(publishedWorkspaceContext(root, env), /attachment/);
+    // Controlled corruption is confined to this fixture's private HOME; resolver
+    // itself is the actual published binary, not a substituted context function.
+    const registryFile = join(home, '.config', 'nugs', 'registry.json');
+    const originalRegistry = await readFile(registryFile, 'utf8'), registry = JSON.parse(originalRegistry);
+    registry.attachments.push({ root: join(root, 'one', 'app'), workspace_ref: contexts[1].context.workspace_ref });
+    await writeFile(registryFile, JSON.stringify(registry));
+    await assert.rejects(publishedWorkspaceContext(join(root, 'one', 'app'), env), /attachment/);
+    registry.attachments.pop(); registry.attachments.find((a: any) => a.root === join(root, 'one')).workspace_ref = contexts[1].context.workspace_ref;
+    await writeFile(registryFile, JSON.stringify(registry));
+    await assert.rejects(contexts[0].current(), /changed/);
+    await writeFile(registryFile, originalRegistry);
     const settings = remoteReceiverSettings.parse({ version: 2, connection: { binding, storage, discovery: { target: 'approved' } } });
     if (settings.version !== 2) throw Error('fixture');
     const raw = await readFile(config, 'utf8');

@@ -12,17 +12,20 @@ const binding: RemoteBinding = { workspace: 'one', appId: 9, installationId: 7, 
   runtime: { repository: 'fixture/runtime', commit: runtime, path: 'package.json' },
   sources: [{ member: 'app', repository: 'fixture/source', branch: 'main' }], workflows: ['development'] };
 const context: Invocation = { actor: 'github:123', callId: 'fixture', signal: new AbortController().signal, async authorize() {}, services: {} };
-function fixture() {
+function fixture(account = false) {
+  const selected = account ? { ...binding, appId: undefined, installationId: undefined, accountScope: 'shared', engagement: 'attached-engagement', workspaceRef: 'ws-' + '1'.repeat(32) } : binding;
+  let token = account ? 'classic-controlled-fixture' : 'ghu_fixture';
   const requests: { url: string; init?: RequestInit }[] = [];
   let moved = false, role = 'write', action = 'write', tampered = false;
   const fetcher: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url; requests.push({ url, init });
     assert.ok(url.startsWith('https://api.github.com/'));
-    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ghu_fixture');
+    assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${token}`);
     assert.equal(init?.redirect, 'error');
     let result: unknown;
     const route = url.slice('https://api.github.com'.length);
-    if (route === '/user') result = { id: 123, login: 'fixture-user' };
+    if (/^\/repos\/fixture\/[^/]+$/.test(route)) result = { full_name: route.slice('/repos/'.length), permissions: { push: role === 'write' } };
+    else if (route === '/user') result = { id: 123, login: 'fixture-user' };
     else if (route === '/user/installations?per_page=100') result = { installations: [{ id: 7, app_id: 9, permissions: { actions: action } }] };
     else if (route.startsWith('/user/installations/7/repositories?')) result = { repositories: ['fixture/deployment', 'fixture/runtime', 'fixture/source'].map(full_name => ({ full_name })) };
     else if (route.endsWith('/permission')) result = { permission: role };
@@ -38,8 +41,8 @@ function fixture() {
     else throw Error('Unexpected fixture route ' + route);
     return Response.json(result);
   };
-  const host = () => githubRemoteHost({ async binding() { return binding; }, async token() { return 'ghu_fixture'; }, async thread() { return undefined; } }, fetcher);
-  return { host, requests, move() { moved = true; }, revoke() { role = 'read'; }, readOnly() { action = 'read'; }, tamper() { tampered = true; } };
+  const host = () => githubRemoteHost({ async binding() { return selected; }, async token() { return token; }, async thread() { return undefined; } }, fetcher);
+  return { host, requests, rotate() { token = 'rotated-account-fixture'; }, move() { moved = true; }, revoke() { role = 'read'; }, readOnly() { action = 'read'; }, tamper() { tampered = true; } };
 }
 
 test('production adapter authenticates App user, resolves separate deployment/runtime/closure/source and sends exact correlation once', async () => {
@@ -87,6 +90,21 @@ test('connected canonical run uses production REST adapter and immutable remote 
   assert.equal([...rows.values()][0].value.specification.runtime.commit, runtime);
 });
 
+test('account principal uses current numeric identity/roles, not prefixes/installations; rotation preserves attempted admission', async () => {
+  const f = fixture(true), rows = new Map<string, RemoteVersioned>(); let version = 0;
+  const records: RemoteRecords = { async read(id) { return structuredClone(rows.get(id) ?? null); }, async page() { return { rows: [...rows.values()] }; },
+    async replace(id, expected, raw) { if ((rows.get(id)?.version ?? null) !== expected) return null;
+      const row = { value: await validateRemoteRecord(raw), version: String(++version) }; rows.set(id, row); return structuredClone(row); } };
+  const input = { workspace: 'one', key: 'rotate', workflow: 'development', input: { task: 'Controlled account', repos: ['app'] } };
+  const call = () => invoke({ ...context, services: remoteServices(records, f.host()).services }, 'workflow_run', input);
+  const first = await call(); f.rotate(); assert.deepEqual(await call(), first);
+  assert.equal(rows.size, 1); const row = [...rows.values()][0].value;
+  assert.equal(row.installationId, undefined); assert.equal(row.accountScope, 'shared');
+  assert.equal(f.requests.filter(request => request.init?.method === 'POST').length, 1);
+  assert.ok(!f.requests.some(request => request.url.includes('/installations')));
+  f.revoke(); await assert.rejects(call(), /effects denied|role denied/);
+  await assert.rejects(f.host().principal({ ...context, actor: 'github:999' }), /user denied/);
+});
 test('production adapter rejects read grants, foreign actor, unknown member and catalog path traversal', async () => {
   const read = fixture(); read.readOnly();
   await assert.rejects(read.host().principal(context), /Actions grant/);

@@ -83,6 +83,31 @@ steps:
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integrate
+      - id: integration-input
+        type: shell
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-input
+      - id: resolve-integration
+        type: workflow
+        workflow: agent-invocation
+        input:
+          execution_ref: '{{ inputs.execution }}'
+          invocation_key: implement
+          logical_generation: '{{ steps.integration-input.output.data.generation }}'
+          harness: pi
+          model: '{{ inputs.model }}'
+          prompt_ref: agent-workflows/remote-development/roles/implement.md
+          session_ref: '{{ steps.integration-input.output.data.session }}'
+          tool_policy_ref: agent-workflows/remote-development/policies/implementer.json
+          payload: '{{ steps.integration-input.output.data.payload }}'
+      - id: integration-completed
+        type: shell
+        strict: true
+        output_format: json
+        env:
+          SESSION: '{{ steps.resolve-integration.output.session-ref }}'
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-completed
       - id: destination-check
         type: shell
         strict: true

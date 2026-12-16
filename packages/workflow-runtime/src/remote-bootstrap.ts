@@ -10,7 +10,8 @@ import { remoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import { installationBinding, bindDiscoveredWorkspace, type WorkspaceManifest } from './remote-workspace.ts';
 import { stageNugsConfig } from './remote-nugs-config.ts';
 import { checkoutRemotePin } from './remote-checkout.ts';
-import { stableJson } from '../../workflow-tools/src/remote-contract.ts';
+import { accountConnection, accountStorage } from './remote-account-config.ts';
+import { sameRemoteScope, stableJson } from '../../workflow-tools/src/remote-contract.ts';
 import type { AgentTurnHost } from '../../workflow-tools/src/agent-invocation.ts';
 import { createRemoteS3Records, remoteStorage, type RemoteS3Records } from './remote-records.ts';
 import { claimRemoteRunner, receivingFacts, verifyRemoteStart } from './remote-receiver.ts';
@@ -25,6 +26,7 @@ const installationConnection = z.strictObject({ binding: installationBinding,
   discovery: z.strictObject({ target: z.string().min(1).max(160), configFile: z.string().startsWith('/').optional() }),
 });
 export const remoteReceiverSettings = z.union([
+  z.strictObject({ version: z.literal(3), connection: accountConnection }),
   z.strictObject({ version: z.literal(2), connection: installationConnection }),
   z.strictObject({ version: z.literal(1), connections: z.array(receiverConnection).min(1).max(64) }),
 ]);
@@ -32,14 +34,14 @@ export const remoteReceiverSettings = z.union([
  * A hint only narrows bounded discovery; neither hint nor remote record grants scope. */
 export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string) {
   const cli = fileURLToPath(new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url));
-  const result = await exec(process.execPath, [cli, 'workspace', 'discover', '--target', target, '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
+  const result = await exec(process.execPath, [cli, 'workspace', 'discover', ...(target ? ['--target', target] : []), '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
     { env: { PATH: process.env.PATH, HOME: process.env.HOME }, cwd: configFile ? dirname(configFile) : undefined, signal, timeout: 30000, maxBuffer: 256000 });
   const value = JSON.parse(result.stdout).discovery;
   if (!Array.isArray(value?.workspaces) || value.workspaces.length > 32 || value.next_token) throw Error('Workspace discovery is ambiguous/truncated');
-  const matches = value.workspaces.filter((item: any) => item.target === target && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
+  const matches = value.workspaces.filter((item: any) => (!target || item.target === target) && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
     && /^[a-f0-9]{40}$/.test(item.commit) && /^[a-f0-9]{40}$/.test(item.manifest_version));
   if (matches.length !== 1) throw Error('Workspace unavailable/ambiguous in authenticated discovery');
-  return matches[0].manifest as WorkspaceManifest;
+  return { ...matches[0].manifest, engagement: matches[0].engagement, workspaceRef: matches[0].workspace_ref } as WorkspaceManifest & { engagement?: string; workspaceRef?: string };
 }
 export type RemoteBootstrapEffects = {
   // Controlled adapter tests may replace network checkout/install/import only.
@@ -58,14 +60,30 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
     attempt: Number(required('GITHUB_RUN_ATTEMPT')), event: required('GITHUB_EVENT_NAME') });
   const id = required('REMOTE_EXECUTION'), digest = required('REMOTE_SPECIFICATION_DIGEST');
   if (!/^[a-f0-9]{64}$/.test(id) || !/^[a-f0-9]{64}$/.test(digest)) throw Error('Invalid remote dispatch inputs');
-  const token = required('REMOTE_APP_USER_TOKEN');
+  const token = settings.version === 3 ? (settings.connection.credential.kind === 'env' ? required(settings.connection.credential.name)
+    : (() => { throw Error('Actions receiver requires selected environment account credential'); })()) : required('REMOTE_APP_USER_TOKEN');
   const signal = AbortSignal.timeout(21_000_000);
   // Bounded exact-ID reads under operator-approved namespaces. No bucket scan,
   // workspace selected by tool input, or mutable per-execution profile variable.
   let connections: z.infer<typeof receiverConnection>[];
-  if (settings.version === 2) {
+  let revalidateContext = async () => {};
+  if (settings.version === 3) {
     const workspace = name.parse(required('REMOTE_WORKSPACE')), connection = settings.connection;
-    if (connection.storage.actor !== `github:${facts.actorId}` || connection.storage.installationId !== connection.binding.installationId
+    const engagement = required('REMOTE_ENGAGEMENT'), workspaceRef = required('REMOTE_WORKSPACE_REF');
+    if (!connection.binding.members.includes(facts.actorId)) throw Error('Account actor scope denied');
+    const discoveryConfig = await stageNugsConfig(env, root);
+    const discovered = await (effects.discover ?? discoverRemoteWorkspace)('', workspace, signal, discoveryConfig);
+    if ((discovered as WorkspaceManifest & { engagement?: string }).engagement !== engagement || (discovered as WorkspaceManifest & { workspaceRef?: string }).workspaceRef !== workspaceRef) throw Error('Account workspace engagement denied');
+    const binding = bindDiscoveredWorkspace({ ...connection.binding, engagement, workspaceRef }, workspace, discovered);
+    revalidateContext = async () => {
+      const fresh = await (effects.discover ?? discoverRemoteWorkspace)('', workspace, signal, discoveryConfig);
+      if (fresh.engagement !== engagement || (fresh as WorkspaceManifest & { workspaceRef?: string }).workspaceRef !== workspaceRef
+        || stableJson(bindDiscoveredWorkspace({ ...connection.binding, engagement, workspaceRef }, workspace, fresh)) !== stableJson(binding)) throw Error('Authenticated workspace effect binding changed');
+    };
+    connections = [{ binding, storage: { ...accountStorage(connection, env), workspace, actor: `github:${facts.actorId}`, accountScope: binding.accountScope, engagement, workspaceRef } }];
+  } else if (settings.version === 2) {
+    const workspace = name.parse(required('REMOTE_WORKSPACE')), connection = settings.connection;
+    if (connection.storage.actor !== `github:${facts.actorId}` || !sameRemoteScope(connection.storage, connection.binding)
       || !connection.binding.members.includes(facts.actorId)) throw Error('Installation actor scope denied');
     const discoveryConfig = await stageNugsConfig({ ...env, ...(!env.REMOTE_NUGS_CONFIG_JSON && !env.REMOTE_NUGS_CONFIG_FILE && connection.discovery.configFile
       ? { REMOTE_NUGS_CONFIG_FILE: connection.discovery.configFile } : {}) }, root);
@@ -78,10 +96,10 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
   let selected: { connection: z.infer<typeof receiverConnection>; store: ReturnType<typeof createRemoteS3Records> } | undefined;
   try {
     for (const connection of candidates) {
-      if (connection.storage.workspace !== connection.binding.workspace || connection.storage.installationId !== connection.binding.installationId)
+      if (connection.storage.workspace !== connection.binding.workspace || !sameRemoteScope(connection.storage, connection.binding))
         throw Error('Receiver storage/installation scope mismatch');
-      const candidate = (effects.store ?? createRemoteS3Records)({ ...connection.storage, accessKeyId: required('REMOTE_S3_ACCESS_KEY_ID'), secretAccessKey: required('REMOTE_S3_SECRET_ACCESS_KEY'),
-        ...(env.REMOTE_S3_SESSION_TOKEN ? { sessionToken: env.REMOTE_S3_SESSION_TOKEN } : {}) }, signal);
+      const candidate = (effects.store ?? createRemoteS3Records)({ ...connection.storage, accessKeyId: required(settings.version === 3 ? 'AWS_ACCESS_KEY_ID' : 'REMOTE_S3_ACCESS_KEY_ID'), secretAccessKey: required(settings.version === 3 ? 'AWS_SECRET_ACCESS_KEY' : 'REMOTE_S3_SECRET_ACCESS_KEY'),
+        ...((settings.version === 3 ? env.AWS_SESSION_TOKEN : env.REMOTE_S3_SESSION_TOKEN) ? { sessionToken: settings.version === 3 ? env.AWS_SESSION_TOKEN : env.REMOTE_S3_SESSION_TOKEN } : {}) }, signal);
       try {
         if (await candidate.read(id)) {
           if (selected) throw Error('Ambiguous remote namespace mapping');
@@ -91,7 +109,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
     }
     if (!selected) throw Error('Remote execution unavailable in approved namespaces');
     const { store, connection } = selected;
-    const runner = await claimRemoteRunner(store, id, digest, facts, record => verifyRemoteStart(record, facts, connection.binding, token, signal, fetcher));
+    const runner = await claimRemoteRunner(store, id, digest, facts, async record => { await revalidateContext(); return verifyRemoteStart(record, facts, connection.binding, token, signal, fetcher); });
     return await runner.start(async () => {
       try {
         await mkdir(root, { recursive: true, mode: 0o700 });

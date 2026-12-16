@@ -1,6 +1,7 @@
 // Separate remote-only composition. Safe to embed behind an extension's private
 // connections; neither this module nor its dependencies load a local executor.
 import { z } from 'zod';
+import { validRemoteScope, sameRemoteScope, remoteScopeIdentity, remoteExecutionId, type RemoteScope } from './remote-layout.ts';
 import { descriptor, intent, jsonObject, type Intent } from './contracts.ts';
 import { CapabilityError, type Invocation } from './definitions.ts';
 import { remoteDigest, remoteSpecification, stableJson, threadContext, validateRemoteRecord,
@@ -14,7 +15,7 @@ export interface RemoteRecords {
    * An optional secondary thread index cannot be the only implementation. */
   page(scope: { workspace: string; actor: string }, cursor?: string): Promise<{ rows: RemoteVersioned[]; cursor?: string }>;
 }
-export type RemotePrincipal = { actor: string; installationId: number; workspace: string };
+export type RemotePrincipal = RemoteScope & { actor: string; workspace: string };
 export interface RemoteHost {
   /** Reauthenticate current user/installation/role/standing dispatch scope. */
   principal(context: Invocation): Promise<RemotePrincipal>;
@@ -32,15 +33,14 @@ export interface RemoteHost {
 export function remoteServices(records: RemoteRecords, host: RemoteHost) {
   async function principal(context: Invocation, workspace?: string) {
     const p = await host.principal(context);
-    if (!/^github:\d+$/.test(p.actor) || p.actor !== context.actor || !Number.isSafeInteger(p.installationId)
-      || p.installationId <= 0 || workspace !== undefined && p.workspace !== workspace)
-      throw new CapabilityError('Verified remote App user and workspace required');
+    if (!/^github:\d+$/.test(p.actor) || p.actor !== context.actor || !validRemoteScope(p) || workspace !== undefined && p.workspace !== workspace)
+      throw new CapabilityError('Verified remote account and workspace required');
     return p;
   }
   async function owned(row: RemoteVersioned | null, p: RemotePrincipal) {
     if (!row) throw new CapabilityError('Remote execution unavailable');
     const value = await validateRemoteRecord(row.value);
-    if (value.actor !== p.actor || value.installationId !== p.installationId || value.specification.intent.workspace !== p.workspace)
+    if (value.actor !== p.actor || !sameRemoteScope(value, p) || value.specification.intent.workspace !== p.workspace)
       throw new CapabilityError('Remote execution outside current scope');
     await host.authorize(value.specification, p);
     return { ...row, value };
@@ -90,13 +90,13 @@ export function remoteServices(records: RemoteRecords, host: RemoteHost) {
     },
     workflow_run: async (raw: Record<string, unknown>, context: Invocation) => {
       const input = intent.parse(raw), p = await principal(context, input.workspace), origin = await thread(context);
-      const id = await remoteDigest(['remote-v1', input.workspace, p.actor, input.key]);
+      const id = await remoteExecutionId(p, input.key);
       let row = await records.read(id);
       if (!row) {
         context.signal.throwIfAborted();
         await context.authorize('workflow_run', input);
         const specification = await resolve(input, p, origin);
-        const value = await validateRemoteRecord({ version: 1, id, actor: p.actor, installationId: p.installationId,
+        const value = await validateRemoteRecord({ version: 1, id, actor: p.actor, ...remoteScopeIdentity(p),
           phase: 'known-unsent', specification, specDigest: await remoteDigest(specification),
           receipt: { id, workspace: input.workspace, state: 'dispatching', resolved: specification.resolved } });
         // Create may have committed before losing its ACK; reconcile the exact

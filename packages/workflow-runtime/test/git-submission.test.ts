@@ -10,7 +10,7 @@ import { submissionIdentity } from '../../workflow-tools/src/source-submission.t
 import { checkoutRemotePin } from '../src/remote-checkout.ts';
 import { GitSubmissionMechanics, type GitMember } from '../src/git-submission.ts';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', '-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-async function fixture(invalid?: 'base' | 'tip' | 'foreign') {
+async function fixture(invalid?: 'base' | 'tip' | 'foreign', productionPush = false) {
   const root = await mkdtemp(join(tmpdir(), 'git-vector-')), home = join(root, 'home'); await mkdir(home);
   const members: GitMember[] = [];
   for (const member of ['app', 'lib']) {
@@ -28,10 +28,14 @@ async function fixture(invalid?: 'base' | 'tip' | 'foreign') {
   const parent = await authority.admit('github:1', { id: 'parent', workspace: 'one', state: 'running', resolved: { intent: { workspace: 'one', key: 'git', workflow: 'development', input: { task: 'test', repos: ['app', 'lib'] } }, runtime: pin, definition: pin,
     sources: members.map(member => ({ repo: member.member, repository: member.repository, commit: member.base, base: member.base })),
     policies: { standaloneResult: 'receipt', onboardingStorage: 'configured-store', workflowPublication: 'explicit' } } });
+  const wrapper = join(root, 'bin'); await mkdir(wrapper);
+  if (productionPush) await writeFile(join(wrapper, 'git'), `#!${process.execPath}\nconst fs=require('fs'),cp=require('child_process'),marker=${JSON.stringify(join(root, 'race.json'))};
+if(process.argv.includes('push')&&fs.existsSync(marker)){const advance=JSON.parse(fs.readFileSync(marker));fs.unlinkSync(marker);cp.execFileSync('/usr/bin/git',['-C',advance,'push','origin','main'],{stdio:'ignore'});}
+const result=cp.spawnSync('/usr/bin/git',process.argv.slice(2),{stdio:'inherit'});process.exit(result.status??1);\n`, { mode: 0o700 });
   const pushes: string[] = []; let lost = false, blocked = false;
   const mechanics = new GitSubmissionMechanics({ authority, execution: parent.current.value.receipt.id, home, directory: members[0].directory, remote: members[0].remote, members,
-    profile: { source: { ...members[0], effects: ['read', 'edit', 'check', 'publish'] } }, signal: AbortSignal.timeout(60000), async active() {}, networkEnv: { GIT_ALLOW_PROTOCOL: 'file' },
-    async pushMember(member, tip) { pushes.push(member.member); if (blocked && member.member === 'lib') throw Error('fixture before send/unknown'); git(member.directory, 'push', member.remote, `${tip}:main`); if (lost) throw Error('fixture ACK lost'); } });
+    profile: { source: { ...members[0], effects: ['read', 'edit', 'check', 'publish'] } }, signal: AbortSignal.timeout(60000), async active() {}, networkEnv: { GIT_ALLOW_PROTOCOL: 'file', ...(productionPush ? { PATH: `${wrapper}:${process.env.PATH}` } : {}) },
+    ...(productionPush ? {} : { async pushMember(member: GitMember, tip: string) { pushes.push(member.member); if (blocked && member.member === 'lib') throw Error('fixture before send/unknown'); git(member.directory, 'push', member.remote, `${tip}:main`); if (lost) throw Error('fixture ACK lost'); } }) });
   if (invalid) {
     if (invalid === 'base') { const member = members[0]; git(member.directory, 'checkout', '--orphan', 'unrelated'); git(member.directory, 'commit', '--allow-empty', '-qm', 'unrelated'); member.base = git(member.directory, 'rev-parse', 'HEAD'); git(member.directory, 'checkout', '--detach', member.checkoutTip);
       const row = (await authority.records.read(parent.current.value.receipt.id))!; row.value.receipt.resolved.sources[0].base = member.base;
@@ -92,7 +96,7 @@ test('agent Git bundle preserves layered WIP; reviewer inspects each commit and 
       const session = 'session:' + 'c'.repeat(64);
       const child = await f.authority.admit('github:1', { id: key, workspace: 'one', state: 'running', resolved: {
         ...(await f.authority.records.read(f.execution))!.value.receipt.resolved,
-        intent: { workspace: 'one', key, workflow: 'agent-invocation', input: { execution_ref: f.execution, invocation_key: 'review', payload: reviewInput.payload } } } });
+        intent: { workspace: 'one', key, workflow: 'agent-invocation', input: { execution_ref: f.execution, invocation_key: 'review', payload: JSON.stringify({ ...JSON.parse(reviewInput.payload), feedback: f.mechanics.state.feedback }) } } } });
       await f.authority.update(child.current, { receipt: { ...child.current.value.receipt, state: 'completed', result: { validation: 'valid', result: { bundle, verdict: 'approve', feedback: '' } } } });
       const origin = await f.authority.records.read('c'.repeat(64));
       // Controlled session pointer only; real native prefix/identity is qualified
@@ -135,6 +139,27 @@ test('moved destination integrates exact trees and invalidates review/checks; lo
     const result = await f.mechanics.operation('deliver'); assert.equal(result.state, 'delivered'); assert.equal(result.entries.length, 2);
     assert.notEqual(result.entries[0].candidate, result.entries[0].integrated);
     await f.mechanics.operation('deliver'); assert.deepEqual(f.pushes, ['app', 'lib']);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+test('actual porcelain stale-lease rejection is retained, reconciled read-only, reintegrated and requalified without replay', async () => {
+  const f = await fixture(undefined, true); try {
+    await f.call('implementer', 'write', { member: 'app', path: 'value', text: 'candidate' });
+    await f.call('implementer', 'git-commit', { member: 'app', message: 'candidate' }); await f.submit();
+    await f.mechanics.operation('check'); f.mechanics.state.approved = f.mechanics.state.candidate;
+    const member = f.members[0], advance = join(f.root, 'advance'); git(f.root, 'clone', member.remote, advance); git(advance, 'checkout', 'main');
+    await writeFile(join(advance, 'other'), 'concurrent destination'); git(advance, 'add', '.'); git(advance, 'commit', '-qm', 'concurrent');
+    await writeFile(join(f.root, 'race.json'), JSON.stringify(advance));
+    assert.equal((await f.mechanics.operation('deliver')).retry, true);
+    const rejected = (await f.authority.records.read(f.execution))!.value.receipt.result!.delivery as any;
+    assert.equal(rejected.entries[0].state, 'rejected');
+    assert.equal(git(member.remote, 'rev-parse', 'refs/heads/main'), git(advance, 'rev-parse', 'HEAD'));
+    assert.equal((await f.mechanics.operation('integrate')).moved, true);
+    assert.equal((await f.mechanics.operation('deliver')).rejected, true); // Old approval cannot authorize integrated tree.
+    await f.mechanics.operation('check'); f.mechanics.state.approved = f.mechanics.state.candidate;
+    const result = await f.mechanics.operation('deliver'); assert.equal(result.state, 'delivered');
+    assert.notEqual(result.entries[0].key, rejected.entries[0].key);
+    assert.equal(((await f.authority.records.read(f.execution))!.value.receipt.result!.publicationHistory as any[])[0].entries[0].state, 'rejected');
+    assert.equal(git(member.directory, 'merge-base', '--is-ancestor', git(advance, 'rev-parse', 'HEAD'), result.entries[0].integrated), '');
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 test('partial ambiguous second publication retains per-effect fence, never duplicates first or retries attempted second', async () => {

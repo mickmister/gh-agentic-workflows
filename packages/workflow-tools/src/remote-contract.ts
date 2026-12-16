@@ -1,5 +1,9 @@
 // Browser-safe remote execution contract. No local-host/profile dependency.
 import { z } from 'zod';
+import { stableJson, remoteDigest } from './remote-json.ts';
+export { stableJson, remoteDigest } from './remote-json.ts';
+import { remoteScopeFields, validRemoteScope, remoteExecutionId } from './remote-layout.ts';
+export { remoteExecutionId, remoteRecordPrefix, remoteRecordKey, remoteScopeIdentity, sameRemoteScope } from './remote-layout.ts';
 export { sourceSubmission, submissionIdentity, bundleReview, type SourceSubmission } from './source-submission.ts';
 import { intent, name, pin, repository, commit, path, resolved, receipt } from './contracts.ts';
 
@@ -46,28 +50,17 @@ export const remoteSpecification = z.strictObject({
 });
 export const remoteRecord = z.strictObject({
   version: z.literal(1), id: z.string().regex(/^[a-f0-9]{64}$/), actor: z.string().regex(/^github:\d+$/),
-  installationId: z.number().int().positive(), specDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  ...remoteScopeFields, specDigest: z.string().regex(/^[a-f0-9]{64}$/),
   phase: z.enum(['known-unsent', 'attempted']), specification: remoteSpecification, receipt,
-});
+}).refine(validRemoteScope, 'Exact remote authorization scope required');
 export type RemoteSpecification = z.infer<typeof remoteSpecification>;
 export type RemoteRecord = z.infer<typeof remoteRecord>;
 export type RemoteVersioned = { value: RemoteRecord; version: string };
 export type RemoteThread = z.infer<typeof threadContext>;
 
-export function stableJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return '[' + value.map(stableJson).join(',') + ']';
-  if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) throw Error('Expected JSON');
-  const object = value as Record<string, unknown>;
-  return '{' + Object.keys(object).sort().map(key => JSON.stringify(key) + ':' + stableJson(object[key])).join(',') + '}';
-}
-export async function remoteDigest(value: unknown) {
-  const bytes = new TextEncoder().encode(stableJson(value));
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
-}
 export async function validateRemoteRecord(raw: unknown): Promise<RemoteRecord> {
   const value = remoteRecord.parse(raw), spec = value.specification;
-  if (value.id !== await remoteDigest(['remote-v1', spec.intent.workspace, value.actor, spec.intent.key])
+  if (value.id !== await remoteExecutionId({ ...value, workspace: spec.intent.workspace }, spec.intent.key)
     || value.specDigest !== await remoteDigest(spec) || value.receipt.id !== value.id
     || value.receipt.workspace !== spec.intent.workspace || stableJson(value.receipt.resolved) !== stableJson(spec.resolved))
     throw Error('Remote record integrity mismatch');

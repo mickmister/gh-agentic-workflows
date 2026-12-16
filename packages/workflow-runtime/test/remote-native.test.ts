@@ -25,7 +25,7 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
   await symlink(join(sourceRoot, 'node_modules'), join(runtime, 'node_modules'));
   await mkdir(join(runtime, 'toolchains/spec-kit'), { recursive: true }); await symlink(join(sourceRoot, 'toolchains/spec-kit/.venv'), join(runtime, 'toolchains/spec-kit/.venv'));
   git(source, 'init', '-qb', 'main'); await writeFile(join(source, 'value.txt'), 'before\n');
-  await writeFile(join(source, 'test.cjs'), "require('node:assert/strict').equal(require('node:fs').readFileSync('value.txt','utf8'),'after\\n');if(process.env.INFERENCE_API_KEY||process.env.REMOTE_APP_USER_TOKEN)throw Error('credential leak');\n");
+  await writeFile(join(source, 'test.cjs'), "require('node:assert/strict').match(require('node:fs').readFileSync('value.txt','utf8'),/^after(?: and destination moved)?\\n$/);if(process.env.INFERENCE_API_KEY||process.env.REMOTE_APP_USER_TOKEN)throw Error('credential leak');\n");
   git(source, 'add', '.'); git(source, 'commit', '-qm', 'Controlled source'); const base = git(source, 'rev-parse', 'HEAD');
   git(remote, 'init', '--bare', '-q'); git(source, 'push', remote, 'HEAD:refs/heads/main');
   const lib = join(root, 'lib'), libRemote = join(root, 'lib.git'); await mkdir(lib); await mkdir(libRemote);
@@ -80,7 +80,16 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
     const reviewerCalls = [['git-log', { member: 'app' }], ...commits.map(commit => ['git-show', { member: 'app', commit }]),
       ['git-diff', { member: 'app' }], ['git-log', { member: 'lib' }],
       ...git(lib, 'rev-list', `${libBase}..HEAD`).split('\n').filter(Boolean).map(commit => ['git-show', { member: 'lib', commit }]), ['git-diff', { member: 'lib' }]];
-    const calls = reviewing ? reviewerCalls : [...implementationCalls, ['git-submit', bundle()]];
+    const integration = !reviewing && JSON.stringify(input.messages.slice(0, lastUser + 1)).includes('resolveRequired');
+    const correction = integration && reviews >= 2;
+    const calls = reviewing ? reviewerCalls : correction ? [
+      ['write', { member: 'lib', path: 'review-correction.txt', text: 'Independent integrated review correction\n' }],
+      ['git-commit', { member: 'lib', message: 'Agent addresses independent integrated review feedback' }], ['git-submit', bundle()],
+    ] : integration ? [
+      ['read', { member: 'app', path: 'value.txt' }], ['git-history', { member: 'app' }],
+      ['write', { member: 'app', path: 'value.txt', text: 'after and destination moved\n' }], ['git-commit', { member: 'app', message: 'Agent resolves textual destination conflict' }],
+      ['git-submit', bundle()],
+    ] : [...implementationCalls, ['git-submit', bundle()]];
     let delta: unknown, reason = 'stop';
     if (readOnly) delta = { role: 'assistant', content: 'Controlled native research result.' };
     else if (count < calls.length) {
@@ -92,9 +101,9 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const identity = await submissionIdentity(bundle()); reviews++;
       if (reviews === 1) { // Actual destination movement AFTER original candidate inspection.
         const advance = join(root, 'advance'); git(root, 'clone', remote, advance); git(advance, 'checkout', 'main');
-        await writeFile(join(advance, 'independent.txt'), 'destination moved\n'); git(advance, 'add', '.'); git(advance, 'commit', '-qm', 'Independent destination change'); git(advance, 'push', 'origin', 'HEAD:main');
+        await writeFile(join(advance, 'value.txt'), 'destination moved\n'); git(advance, 'add', '.'); git(advance, 'commit', '-qm', 'Independent destination change'); git(advance, 'push', 'origin', 'HEAD:main');
       }
-      delta = { role: 'assistant', content: JSON.stringify({ bundle: identity, verdict: 'approve', feedback: '' }) };
+      delta = { role: 'assistant', content: JSON.stringify({ bundle: identity, verdict: reviews === 2 ? 'revise' : 'approve', feedback: reviews === 2 ? 'Add review-correction.txt explaining the integrated result in lib; preserve all original and destination commits.' : '' }) };
     }
     else delta = { role: 'assistant', content: 'Submitted Git refs.' };
     res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(`data: ${JSON.stringify({ id: 'synthetic', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\ndata: [DONE]\n\n`);
@@ -117,7 +126,7 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
       const settled = await runner.retain('completed', result); assert.equal(settled.receipt.state, 'completed');
       assert.equal(git(source, 'rev-parse', 'HEAD'), base); return;
     }
-    assert.ok(reviews > 0); assert.equal(writes, 2); assert.ok(inspections >= 6);
+    assert.ok(reviews > 0); assert.equal(writes, 4); assert.ok(inspections >= 6);
     const settled = await runner.retain('completed', result);
     assert.equal(settled.receipt.state, 'completed'); assert.equal(settled.receipt.provider?.repository, 'fixture/deployment');
     assert.equal((settled.receipt.result!.delivery as any).entries[0].integrated, git(remote, 'rev-parse', 'refs/heads/main'));
@@ -128,16 +137,18 @@ for (const readOnly of [false, true]) test(`remote claim -> real native ${readOn
     assert.notEqual(delivery.destinationBase, base);
     assert.equal(git(source, 'merge-base', '--is-ancestor', checkoutTip, delivery.candidate), '');
     assert.ok(git(source, 'diff', base, delivery.candidate).includes('+second human layer'));
-    assert.ok(git(source, 'diff', base, delivery.integrated).includes('+destination moved'));
+    assert.ok(git(source, 'diff', base, delivery.integrated).includes('+after and destination moved'));
     const submitted = (settled.receipt.result!.submission as any).submitted.entries[0];
     assert.deepEqual(submitted, { member: 'app', repository: 'fixture/source', base, tip: delivery.candidate });
-    assert.ok(reviews >= 2); assert.notEqual((settled.receipt.result!.delivery as any).entries[0].candidate, (settled.receipt.result!.delivery as any).entries[0].integrated);
+    assert.ok(git(source, 'log', '--format=%s', `${base}..HEAD`).includes('Agent resolves textual destination conflict'));
+    assert.ok(git(lib, 'log', '--format=%s', `${libBase}..HEAD`).includes('Agent addresses independent integrated review feedback'));
+    assert.ok(reviews >= 3); assert.notEqual((settled.receipt.result!.delivery as any).entries[0].candidate, (settled.receipt.result!.delivery as any).entries[0].integrated);
     assert.notEqual(specification.runtime.repository, specification.definition.repository);
     assert.equal((result.native.independentSessions as string[]).length, 2);
     await assert.rejects(claimRemoteRunner(records, id, settled.specDigest, facts, async () => {}), /already claimed/);
   } finally {
     process.env = previous; model.closeAllConnections(); await new Promise<void>(ok => model.close(() => ok()));
-    await rm(root, { recursive: true, force: true });
+    if (process.env.REMOTE_TEST_KEEP) console.error('Fixture retained:', root); else await rm(root, { recursive: true, force: true });
   }
   function readFileSyncGraph() { return execFileSync(process.execPath, ['-e', `process.stdout.write(require('node:fs').readFileSync(${JSON.stringify(join(runtime, definition.path))},'utf8'))`], { encoding: 'utf8' }); }
 });

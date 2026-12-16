@@ -5,6 +5,8 @@ on:
       execution: {description: Immutable remote execution ID, required: true, type: string}
       specification_digest: {description: Immutable remote specification digest, required: true, type: string}
       workspace: {description: Untrusted workspace hint verified through authenticated discovery, required: false, type: string}
+      engagement: {description: Untrusted attached engagement hint, required: false, type: string}
+      workspace_ref: {description: Untrusted stable workspace identity hint, required: false, type: string}
 permissions:
   contents: read
   actions: read
@@ -26,6 +28,15 @@ jobs:
         env:
           REMOTE_NUGS_CONFIG_JSON: ${{ secrets.REMOTE_NUGS_CONFIG_JSON }}
           REMOTE_WORKSPACE: ${{ inputs.workspace }}
+          REMOTE_ENGAGEMENT: ${{ inputs.engagement }}
+          REMOTE_WORKSPACE_REF: ${{ inputs.workspace_ref }}
+          DEVFRAME_AGENT_TOKEN: ${{ secrets.DEVFRAME_AGENT_TOKEN }}
+          AWS_ENDPOINT_URL_S3: ${{ vars.AWS_ENDPOINT_URL_S3 }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
+          S3_CACHE_BUCKET: ${{ vars.S3_CACHE_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
           REMOTE_EXECUTION: ${{ inputs.execution }}
           REMOTE_SPECIFICATION_DIGEST: ${{ inputs.specification_digest }}
           REMOTE_RECEIVER_JSON: ${{ vars.REMOTE_RECEIVER_JSON }}

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { jsonObject, receipt, commit, repository } from '../../workflow-tools/src/contracts.ts';
-import { remoteDigest, stableJson, validateRemoteRecord, type RemoteRecord } from '../../workflow-tools/src/remote-contract.ts';
+import { sameRemoteScope, remoteDigest, stableJson, validateRemoteRecord, type RemoteRecord } from '../../workflow-tools/src/remote-contract.ts';
 import { githubRemoteHost, remoteBinding, type RemoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import type { RemoteRecords } from '../../workflow-tools/src/remote-services.ts';
 
@@ -16,12 +16,12 @@ export function runnerClaim(record: RemoteRecord): RemoteRunnerClaim | undefined
   const raw = record.receipt.result?.remoteRunner;
   return raw === undefined ? undefined : claimSchema.parse(raw);
 }
-/** Current App user authentication plus independently queried actual provider facts.
+/** Current account or historical App authentication plus independently queried provider facts.
  * Never trust event payload, admission or a green job alone as authority. */
 export async function verifyRemoteStart(record: RemoteRecord, facts: ReceivingFacts, binding: RemoteBinding,
   token: string, signal: AbortSignal, fetcher: typeof fetch = fetch) {
   const spec = record.specification;
-  if (record.phase !== 'attempted' || record.actor !== `github:${facts.actorId}` || record.installationId !== binding.installationId
+  if (record.phase !== 'attempted' || record.actor !== `github:${facts.actorId}` || !sameRemoteScope(record, binding)
     || spec.deployment.repository !== facts.repository || spec.deployment.ref !== facts.ref || spec.deployment.commit !== facts.sha
     || facts.workflow !== `${facts.repository}/${spec.deployment.workflow}@${facts.ref}` || facts.attempt !== 1)
     throw Error('Receiving deployment/actor/ref/SHA/attempt mismatch');

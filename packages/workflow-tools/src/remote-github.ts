@@ -1,5 +1,6 @@
 // Credential-owning extension/stdio adapter. No server, local runtime or fallback.
 import { z } from 'zod';
+import { remoteScopeFields, remoteScopeIdentity, validRemoteScope } from './remote-layout.ts';
 import { validateManagedGraph } from './managed-graph.ts';
 import { commit, descriptor, developmentInput, jsonObject, name, path, pin, repository } from './contracts.ts';
 import { remoteExecutionSettings, remoteDigest, stableJson, type RemoteSpecification, type RemoteThread } from './remote-contract.ts';
@@ -8,7 +9,7 @@ import type { RemoteHost, RemotePrincipal } from './remote-services.ts';
 
 const ref = z.string().min(1).max(200).refine(value => !/[\s~^:?*[\\]/.test(value) && !value.includes('..') && !value.includes('@{'));
 export const remoteBinding = z.strictObject({
-  workspace: name, appId: z.number().int().positive(), installationId: z.number().int().positive(),
+  workspace: name, appId: z.number().int().positive().optional(), ...remoteScopeFields,
   members: z.array(z.string().regex(/^\d+$/)).min(1),
   deployment: z.strictObject({ repository, branch: ref, workflow: path, catalog: path }),
   runtime: pin,
@@ -24,7 +25,7 @@ export const managedRemoteCatalog = z.strictObject({ version: z.literal(1), work
   execution: z.strictObject({ adapter: z.enum(['git-development', 'native-read']), capabilities: z.array(z.enum(['agent-invoke', 'source-git-read', 'source-git-write', 'source-git-publish'])).max(4) }).optional(),
 })).max(64) });
 export interface GitHubRemoteConnections {
-  /** Origin mapping/stdio installation selects exactly one App user connection.
+  /** Origin mapping/stdio context selects exactly one account or App connection.
    * Resolves workspace using nugs; no workspace registration table is required. */
   binding(context: Invocation): Promise<RemoteBinding>;
   token(context: Invocation): Promise<string>;
@@ -38,6 +39,7 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
   let session: { binding: RemoteBinding; principal: RemotePrincipal; context: Invocation; token: string } | undefined;
   async function api(route: string, method = 'GET', body?: unknown) {
     if (!session) throw Error('Unverified remote connection');
+    if (stableJson(JSON.parse(JSON.stringify(remoteBinding.parse(await connections.binding(session.context))))) !== stableJson(JSON.parse(JSON.stringify(session.binding)))) throw Error('Remote connection/context changed');
     const response = await fetcher('https://api.github.com' + route, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       signal: AbortSignal.any([session.context.signal, AbortSignal.timeout(15000)]),
       headers: { authorization: `Bearer ${session.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
@@ -77,20 +79,21 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
     async principal(context) {
       if (session) throw Error('GitHub remote host is per invocation; do not reuse authenticated context');
       const binding = remoteBinding.parse(await connections.binding(context)), token = await connections.token(context);
-      if (!/^ghu_[A-Za-z0-9_]+$/.test(token)) throw Error('GitHub App USER token required');
+      if (!token || !validRemoteScope(binding) || (binding.installationId !== undefined && !binding.appId)) throw Error('Explicit account or App authorization required');
       // Set transport context only, before deriving a verified principal.
-      session = { binding, context, token, principal: { actor: '', workspace: binding.workspace, installationId: binding.installationId } };
+      session = { binding, context, token, principal: { actor: '', workspace: binding.workspace, ...remoteScopeIdentity(binding) } };
       try {
         const user = await api('/user');
         if (!Number.isSafeInteger(user.id) || !binding.members.includes(String(user.id)) || typeof user.login !== 'string'
           || context.actor !== `github:${user.id}`) throw Error('Workspace user denied');
+        const required = new Set([binding.deployment.repository, binding.runtime.repository, ...binding.sources.map(source => source.repository)]);
+        if (binding.installationId !== undefined) {
         // Exact installation lookup avoids silently trusting a partial first page.
         const installs = await api('/user/installations?per_page=100');
         const installation = installs.installations?.find((item: { id: number }) => item.id === binding.installationId);
         if (installation?.app_id !== binding.appId || installation.permissions?.actions !== 'write') throw Error('Standing Actions grant denied');
         // User-token-compatible installation repository discovery. Bound pages;
         // failure or a truncated search denies, never widens the grant.
-        const required = new Set([binding.deployment.repository, binding.runtime.repository, ...binding.sources.map(source => source.repository)]);
         const granted = new Set<string>();
         for (let page = 1; page <= 10; page++) {
           const result = await api(`/user/installations/${binding.installationId}/repositories?per_page=100&page=${page}`);
@@ -100,10 +103,17 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
         }
         for (const repo of required) {
           if (!granted.has(repo)) throw Error('Installation repository denied');
+        }
+        }
+        for (const repo of required) {
+          if (binding.installationId === undefined) {
+            const repository = await api(`/repos/${repo}`);
+            if (repository.full_name !== repo || repository.archived || repository.disabled || repository.permissions?.push !== true) throw Error('Current repository effects denied');
+          }
           const permission = await api(`/repos/${repo}/collaborators/${encodeURIComponent(user.login)}/permission`);
           if (!['write', 'maintain', 'admin'].includes(permission.permission)) throw Error('Repository role denied');
         }
-        session.principal = { actor: `github:${user.id}`, workspace: binding.workspace, installationId: binding.installationId };
+        session.principal = { actor: `github:${user.id}`, workspace: binding.workspace, ...remoteScopeIdentity(binding) };
         return session.principal;
       } catch (error) { session = undefined; throw error; }
     },
@@ -175,7 +185,7 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       if (await remoteDigest(spec) !== record.specDigest || await head(spec.deployment.repository, binding.deployment.branch) !== spec.deployment.commit)
         throw Error('Receiving deployment moved; attempted retained without replay');
       await api(`/repos/${spec.deployment.repository}/actions/workflows/${encodeURIComponent(spec.deployment.workflow.split('/').at(-1)!)}/dispatches`, 'POST', {
-        ref: binding.deployment.branch, inputs: { execution: record.id, specification_digest: record.specDigest, workspace: spec.intent.workspace },
+        ref: binding.deployment.branch, inputs: { execution: record.id, specification_digest: record.specDigest, workspace: spec.intent.workspace, ...(p.accountScope ? { engagement: p.engagement, workspace_ref: p.workspaceRef } : {}) },
       });
     },
     async evidence(record, p): Promise<z.infer<typeof jsonObject>> {

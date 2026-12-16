@@ -62,6 +62,7 @@ function controlledGitHub() {
   const fetcher: typeof fetch = async input => {
     const route = (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).slice('https://api.github.com'.length);
     if (route.endsWith('/dispatches')) { sends++; return new Response(null, { status: 204 }); }
+    if (/^\/repos\/fixture\/[^/]+$/.test(route)) return Response.json({ full_name: route.slice('/repos/'.length), permissions: { push: !revoked } });
     if (route === '/user') return Response.json({ id: 123, login: 'fixture-user' });
     if (route.startsWith('/user/installations?')) return Response.json({ installations: [{ id: 7, app_id: 9, permissions: { actions: revoked ? 'read' : 'write' } }] });
     if (route.startsWith('/user/installations/7/repositories?')) return Response.json({ repositories: ['fixture/deployment', 'fixture/runtime', 'fixture/source'].map(full_name => ({ full_name })) });
@@ -78,9 +79,10 @@ function controlledGitHub() {
   };
   return { fetcher, sends: () => sends, revoke() { revoked = true; }, tamper() { providerTampered = true; } };
 }
-async function admit(s: ReturnType<typeof controlledS3>, g: ReturnType<typeof controlledGitHub>, workspace = 'one', key = 'controlled') {
-  const selected = { ...binding, workspace };
-  const store = s.store({ ...config, workspace });
+async function admit(s: ReturnType<typeof controlledS3>, g: ReturnType<typeof controlledGitHub>, workspace = 'one', key = 'controlled', account = false) {
+  const scope = account ? { installationId: undefined, accountScope: 'shared', engagement: 'fixture', workspaceRef: 'ws-' + '1'.repeat(32) } : {};
+  const selected = { ...binding, workspace, ...scope };
+  const store = s.store({ ...config, workspace, ...scope });
   const host = githubRemoteHost({ async binding() { return selected; }, async token() { return 'ghu_fixture'; }, async thread() { return { id: 'c3b4613c-35b3-461b-b0fa-e4712841d800', causes: [] }; } }, g.fetcher);
   const context: Invocation = { actor: config.actor, callId: 'fixture', signal: AbortSignal.timeout(30000), async authorize() {}, services: remoteServices(store, host).services };
   const receipt = await invoke(context, 'workflow_run', { workspace, key, workflow: 'development', input: { task: 'controlled', repos: ['app'] } });
@@ -142,13 +144,38 @@ test('remote stdio private configuration setup fails precisely before any provid
     await assert.rejects(startRemoteStdio(file, {}), /Missing remote credential environment variable: APP_TOKEN/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+test('account receiver authenticates stable scope before CAS/checkout and uses same canonical S3 namespace', async () => {
+  const s = controlledS3(), g = controlledGitHub(), { record } = await admit(s, g, 'one', 'account-receiver', true);
+  const root = await mkdtemp(join(tmpdir(), 'account-receiver-'));
+  try {
+    const { workspace: _w, appId: _a, installationId: _i, ...policy } = binding;
+    const settings = remoteReceiverSettings.parse({ version: 3, connection: { binding: { ...policy, accountScope: 'shared' }, storage: { prefix: config.prefix }, credential: { kind: 'env', name: 'DEVFRAME_AGENT_TOKEN' } } });
+    const env = { REMOTE_WORKSPACE: 'one', REMOTE_ENGAGEMENT: 'fixture', REMOTE_WORKSPACE_REF: record.workspaceRef, GITHUB_REPOSITORY: facts.repository,
+      GITHUB_REF: facts.ref, GITHUB_SHA: facts.sha, GITHUB_WORKFLOW_REF: facts.workflow, GITHUB_ACTOR: facts.actor, GITHUB_ACTOR_ID: facts.actorId,
+      GITHUB_RUN_ID: facts.runId, GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: facts.event, REMOTE_EXECUTION: record.id, REMOTE_SPECIFICATION_DIGEST: record.specDigest,
+      DEVFRAME_AGENT_TOKEN: 'classic-controlled', AWS_ENDPOINT_URL_S3: config.endpoint, AWS_DEFAULT_REGION: config.region, S3_CACHE_BUCKET: config.bucket,
+      AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture', AWS_SESSION_TOKEN: 'controlled-session' };
+    let checkouts = 0;
+    const effects = { store(raw: unknown) { return s.store(raw as RemoteStorage); },
+      async discover(_target: string, workspace: string) { return { workspace, engagement: 'fixture', workspaceRef: record.workspaceRef,
+        repositories: [{ path: 'app', branch: 'refs/heads/main', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
+      async checkout() { checkouts++; throw Error('Controlled stop after verified account claim'); } };
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_WORKSPACE_REF: 'ws-' + '2'.repeat(32) }, root, g.fetcher, effects), /engagement denied/);
+    assert.equal(checkouts, 0);
+    await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, effects), /native completion not established/);
+    assert.equal(checkouts, 1);
+    assert.ok([...s.objects.keys()].some(key => key.includes('/remote-account-v1/') && key.endsWith(`/records/${record.id}.json`)));
+    await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, effects), /already claimed|settled/);
+    assert.equal(checkouts, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 test('actual workflow inputs and production bootstrap load scoped record before independently pinned checkout/native adapter/evidence retention', async () => {
   const s = controlledS3(), g = controlledGitHub(), { record } = await admit(s, g);
   const root = await mkdtemp(join(tmpdir(), 'remote-bootstrap-contract-'));
   const checkouts: string[] = [];
   try {
     const workflow = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote.yml', import.meta.url), 'utf8'));
-    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ['execution', 'specification_digest', 'workspace']);
+    assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ['engagement', 'execution', 'specification_digest', 'workspace', 'workspace_ref']);
     assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_S3_SESSION_TOKEN, '${{ secrets.REMOTE_S3_SESSION_TOKEN }}');
     assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_NUGS_CONFIG_JSON, '${{ secrets.REMOTE_NUGS_CONFIG_JSON }}');
     assert.ok(workflow.jobs.native.steps.every((step: any) => !step.run?.includes('printf') && !step.run?.includes('GITHUB_ENV')));
