@@ -1,5 +1,7 @@
 # Live preparation correction 2
 
+Baseline-only source readiness follow-up: see `REMOTE-LIVE-3.md` for receiver-matched OS/Node pins, explicit bootstrap cache flags, and scoped parent publication/dispatch commands. Fresh application qualification remains open.
+
 Base: `0ff77620a62baa4867d26c69073de4f753574a52`. See `REMOTE-LIVE-CONTRIBUTION.md` for the unchanged concrete v3 policy, account 369155458, existing secret mapping, workspace witness and stable-key launch envelope. This correction does not change admission, dispatch, identity, S3 layout, provider/source pins or uncertainty policy.
 
 ## Closed: actionable native check diagnostics

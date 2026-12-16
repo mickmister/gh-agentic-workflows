@@ -311,6 +311,18 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     for (const [key, secret] of Object.entries({ DEVFRAME_AGENT_TOKEN: 'AGENT_GITHUB_PAT', AWS_ENDPOINT_URL_S3: 'S3_CACHE_URL', AWS_DEFAULT_REGION: 'S3_CACHE_REGION', S3_CACHE_BUCKET: 'S3_CACHE_BUCKET', AWS_ACCESS_KEY_ID: 'S3_CACHE_ACCESS_KEY_ID', AWS_SECRET_ACCESS_KEY: 'S3_CACHE_SECRET_ACCESS_KEY', INFERENCE_API_KEY: 'INFERENCE_API_KEY' })) assert.equal(workflow.jobs.native.steps.at(-1).env[key], '${{ secrets.' + secret + ' }}');
     const baseline = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote-baseline.yml', import.meta.url), 'utf8'));
     assert.equal(baseline.permissions.contents, 'read');
+    assert.equal(baseline.jobs.baseline['runs-on'], 'ubuntu-24.04');
+    assert.equal(baseline.jobs.baseline['runs-on'], workflow.jobs.native['runs-on']);
+    assert.equal(baseline.jobs.baseline.steps[2].with['node-version'], '22.23.4');
+    assert.equal(baseline.jobs.baseline.steps[2].with['node-version'], workflow.jobs.native.steps[1].with['node-version']);
+    assert.equal(baseline.jobs.baseline.steps[0].with['persist-credentials'], false);
+    assert.match(baseline.jobs.baseline.steps.at(-3).run, /-ge 12000000000/);
+    assert.equal(baseline.jobs.baseline.steps.at(-1).if, 'always()');
+    assert.match(baseline.jobs.baseline.steps.at(-1).run, /git status --porcelain --untracked-files=all/);
+    const bootstrap = await readFile(new URL('../src/remote-bootstrap.ts', import.meta.url), 'utf8');
+    assert.match(bootstrap, /exec\('pnpm', \[\.\.\.sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'\]/);
+    assert.match(bootstrap, /import \{ sourcePnpmArgs \} from '\.\/remote-source-check.ts'/);
+    assert.match(bootstrap, /exec\('uv', \['sync', '--project', 'toolchains\/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'\]/);
     assert.equal(baseline.jobs.baseline.steps[1].with.ref, 'a70436ca1ded6ccff0f28be7bcd608b9723ce4b9');
     assert.equal(baseline.jobs.baseline.steps[1].with['persist-credentials'], false);
     assert.match(baseline.jobs.baseline.steps.at(-2).run, /env -i[\s\S]*--baseline/);

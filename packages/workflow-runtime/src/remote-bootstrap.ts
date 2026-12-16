@@ -10,6 +10,7 @@ import { remoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import { installationBinding, bindDiscoveredWorkspace, type WorkspaceManifest } from './remote-workspace.ts';
 import { stageNugsConfig } from './remote-nugs-config.ts';
 import { checkoutRemotePin } from './remote-checkout.ts';
+import { sourcePnpmArgs } from './remote-source-check.ts';
 import { accountConnection, accountStorage } from './remote-account-config.ts';
 import { sameRemoteScope, stableJson } from '../../workflow-tools/src/remote-contract.ts';
 import type { AgentTurnHost } from '../../workflow-tools/src/agent-invocation.ts';
@@ -144,7 +145,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
         const cleanEnv = { PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8' };
         if (effects.prepareRuntime) await effects.prepareRuntime(runtime);
         else {
-          await exec('pnpm', ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
+          await exec('pnpm', [...sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
           await exec('uv', ['sync', '--project', 'toolchains/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
         }
         const members = [];
