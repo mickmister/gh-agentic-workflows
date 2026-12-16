@@ -1,5 +1,7 @@
 # Runtime 5: account authorization and directory context
 
+Receiver identity correction: see `REMOTE-RUNTIME-6.md`. Published discovery does **not** return workspace_ref; the receiver binds the hint through the selected immutable record and authenticated manifest witness, preserving the original namespace.
+
 Supersedes runtime-4's App-only/static-workspace startup requirements. This is infrastructure, not implementation or acceptance of the github-ultimate form-description task. No live credentials, GitHub/Actions/S3/model dispatch, application publication, browser integration, or goal-owner integration is established by these controlled tests.
 
 ## Startup ABI

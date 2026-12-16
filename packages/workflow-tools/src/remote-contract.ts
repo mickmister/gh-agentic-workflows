@@ -31,6 +31,7 @@ export const remoteSpecification = z.strictObject({
   // Runtime and receiving deployment are deliberately independent.
   runtime: pin, definition: pin, resources: z.array(pin).max(128),
   resolved,
+  workspaceBinding: z.strictObject({ workspaceRef: z.string().regex(/^ws-[a-f0-9]{32}$/), engagement: z.string().min(1).max(200), manifestVersion: commit, manifestCommit: commit }).optional(),
   thread: threadContext.optional(), execution: remoteExecutionSettings.optional(),
 }).superRefine((value, context) => {
   if (stableJson(value.intent) !== stableJson(value.resolved.intent))
@@ -60,6 +61,7 @@ export type RemoteThread = z.infer<typeof threadContext>;
 
 export async function validateRemoteRecord(raw: unknown): Promise<RemoteRecord> {
   const value = remoteRecord.parse(raw), spec = value.specification;
+  if (spec.workspaceBinding && (value.installationId !== undefined || spec.workspaceBinding.workspaceRef !== value.workspaceRef || spec.workspaceBinding.engagement !== value.engagement)) throw Error('Admitted workspace identity mismatch');
   if (value.id !== await remoteExecutionId({ ...value, workspace: spec.intent.workspace }, spec.intent.key)
     || value.specDigest !== await remoteDigest(spec) || value.receipt.id !== value.id
     || value.receipt.workspace !== spec.intent.workspace || stableJson(value.receipt.resolved) !== stableJson(spec.resolved))

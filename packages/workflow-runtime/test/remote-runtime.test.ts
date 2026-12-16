@@ -1,5 +1,8 @@
 // Controlled HTTP/storage effects through production AWS SDK and GitHub adapter.
 // No live cloud, model inference, source publication or provider acceptance.
+import { execFileSync } from 'node:child_process';
+import { publishedWorkspaceContext } from '../src/remote-context.ts';
+import { discoverRemoteWorkspace } from '../src/remote-bootstrap.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
@@ -157,10 +160,10 @@ test('account receiver authenticates stable scope before CAS/checkout and uses s
       AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture', AWS_SESSION_TOKEN: 'controlled-session' };
     let checkouts = 0;
     const effects = { store(raw: unknown) { return s.store(raw as RemoteStorage); },
-      async discover(_target: string, workspace: string) { return { workspace, engagement: 'fixture', workspaceRef: record.workspaceRef,
+      async discover(_target: string, workspace: string) { return { workspace, engagement: 'fixture',
         repositories: [{ path: 'app', branch: 'refs/heads/main', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
       async checkout() { checkouts++; throw Error('Controlled stop after verified account claim'); } };
-    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_WORKSPACE_REF: 'ws-' + '2'.repeat(32) }, root, g.fetcher, effects), /engagement denied/);
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_ENGAGEMENT: 'foreign' }, root, g.fetcher, effects), /engagement denied/);
     assert.equal(checkouts, 0);
     await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, effects), /native completion not established/);
     assert.equal(checkouts, 1);
@@ -168,6 +171,73 @@ test('account receiver authenticates stable scope before CAS/checkout and uses s
     await assert.rejects(runRemoteBootstrap(settings, env, root, g.fetcher, effects), /already claimed|settled/);
     assert.equal(checkouts, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+test('published nugs fresh unattached account receiver bridges local ref through immutable manifest witness without duplicate dispatch', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'account-published-')), cli = new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url).pathname;
+  const home = join(root, 'home'), attached = join(root, 'attached'), receiver = join(root, 'receiver'), remote = join(root, 'store.git'), configFile = join(root, 'config.json');
+  await mkdir(home); await mkdir(attached); await mkdir(receiver);
+  const localEnv = { PATH: process.env.PATH, HOME: home };
+  const nugs = (cwd: string, ...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--config', configFile], { cwd, env: localEnv, encoding: 'utf8' }) || 'null');
+  const previousHome = process.env.HOME; process.env.HOME = home;
+  try {
+    execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' });
+    nugs(root, 'config', 'workspace-store', '--target', 'fixture', '--engagement', 'fixture', '--remote', remote);
+    nugs(root, 'workspace', 'create', '--target', 'fixture', '--workspace', 'one', '--purpose', 'Actual account bridge', '--root', attached);
+    nugs(root, 'workspace', 'select', '--target', 'fixture', '--workspace', 'one', '--root', attached);
+    const doc = nugs(attached, 'documents', 'read', '--name', 'workspace/manifest.json');
+    const manifest = join(root, 'manifest.json'); await writeFile(manifest, JSON.stringify({ schema_version: 1, workspace: 'one', observed_at: new Date().toISOString(), repositories: [{ path: 'app', branch: 'refs/heads/main', publication: 'unverified', dirty: false, remotes: [{ name: 'origin', url: 'https://github.com/fixture/source.git' }] }] }));
+    nugs(attached, 'documents', 'upsert', '--name', 'workspace/manifest.json', '--expected', doc.document.version, '--file', manifest);
+    await mkdir(join(home, '.config', 'nugs'), { recursive: true }); await writeFile(join(home, '.config', 'nugs', 'config.json'), await readFile(configFile));
+    const local = await publishedWorkspaceContext(attached, localEnv);
+    await assert.rejects(publishedWorkspaceContext(receiver, localEnv), /attachment/);
+    const discovered = await discoverRemoteWorkspace('', 'one', AbortSignal.timeout(15000), configFile);
+    assert.equal('workspaceRef' in discovered, false); assert.equal(discovered.manifestCommit, local.manifestCommit);
+    const s = controlledS3(), g = controlledGitHub();
+    const scope = { installationId: undefined, accountScope: 'shared', engagement: local.context.engagement, workspaceRef: local.context.workspace_ref };
+    const selected = { ...binding, ...scope }, store = s.store({ ...config, ...scope });
+    let token = 'classic-fixture';
+    const input = { workspace: 'one', key: 'published-bridge', workflow: 'development', input: { task: 'Controlled bridge', repos: ['app'] } };
+    const context: Invocation = { actor: config.actor, callId: 'bridge', signal: AbortSignal.timeout(30000), async authorize() {}, services: {} };
+    const run = () => invoke({ ...context, services: remoteServices(store, githubRemoteHost({ async binding() { return selected; }, async token() { return token; }, async thread() { return undefined; },
+      async workspaceBinding() { return { workspaceRef: local.context.workspace_ref, engagement: local.context.engagement, manifestVersion: local.manifestVersion, manifestCommit: local.manifestCommit }; } }, g.fetcher)).services }, 'workflow_run', input);
+    const admitted = await run() as { id: string }; token = 'rotated-fixture'; assert.deepEqual(await run(), admitted); assert.equal(g.sends(), 1);
+    const record = (await store.read(admitted.id))!.value;
+    const { workspace: _w, appId: _a, installationId: _i, ...policy } = binding;
+    const settings = remoteReceiverSettings.parse({ version: 3, connection: { binding: { ...policy, accountScope: 'shared' }, storage: { prefix: config.prefix }, credential: { kind: 'env', name: 'DEVFRAME_AGENT_TOKEN' } } });
+    const env = { REMOTE_NUGS_CONFIG_JSON: await readFile(configFile, 'utf8'), REMOTE_WORKSPACE: 'one', REMOTE_ENGAGEMENT: 'fixture', REMOTE_WORKSPACE_REF: local.context.workspace_ref,
+      GITHUB_REPOSITORY: facts.repository, GITHUB_REF: facts.ref, GITHUB_SHA: facts.sha, GITHUB_WORKFLOW_REF: facts.workflow, GITHUB_ACTOR: facts.actor, GITHUB_ACTOR_ID: facts.actorId,
+      GITHUB_RUN_ID: facts.runId, GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: facts.event, REMOTE_EXECUTION: record.id, REMOTE_SPECIFICATION_DIGEST: record.specDigest,
+      DEVFRAME_AGENT_TOKEN: token, AWS_ENDPOINT_URL_S3: config.endpoint, AWS_DEFAULT_REGION: config.region, S3_CACHE_BUCKET: config.bucket, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' };
+    let reached = 0;
+    const effects = { store(raw: unknown) { return s.store(raw as RemoteStorage); }, async checkout() { reached++; throw Error('Controlled after claim'); } };
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_ENGAGEMENT: 'foreign' }, receiver, g.fetcher, effects), /engagement denied/);
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_WORKSPACE_REF: 'ws-' + 'f'.repeat(32) }, receiver, g.fetcher, effects), /unavailable/);
+    const ambiguous = JSON.parse(env.REMOTE_NUGS_CONFIG_JSON); ambiguous.workspace_stores.other = { ...ambiguous.workspace_stores.fixture };
+    await assert.rejects(runRemoteBootstrap(settings, { ...env, REMOTE_NUGS_CONFIG_JSON: JSON.stringify(ambiguous) }, receiver, g.fetcher, effects), /ambiguous/);
+    // Authenticated discovery changed after admission: same local scope cannot
+    // authorize another manifest. No CAS or checkout is reached.
+    const changed = JSON.parse(await readFile(manifest, 'utf8')); changed.observed_at = new Date(Date.now() + 1000).toISOString(); await writeFile(manifest, JSON.stringify(changed));
+    nugs(attached, 'documents', 'upsert', '--name', 'workspace/manifest.json', '--expected', local.manifestVersion, '--file', manifest);
+    await assert.rejects(runRemoteBootstrap(settings, env, receiver, g.fetcher, effects), /manifest witness mismatch/);
+    // A different configured store with the same handle/engagement but its own
+    // authenticated documents history must not qualify the admitted witness.
+    const foreignRemote = join(root, 'foreign.git'); execFileSync('git', ['init', '--bare', foreignRemote], { stdio: 'ignore' });
+    const originalConfig = await readFile(configFile, 'utf8');
+    nugs(root, 'config', 'workspace-store', '--target', 'fixture', '--engagement', 'fixture', '--remote', foreignRemote);
+    nugs(root, 'workspace', 'create', '--target', 'fixture', '--workspace', 'one', '--purpose', 'Foreign store history', '--root', receiver);
+    const foreignEnv = { ...env, REMOTE_NUGS_CONFIG_JSON: await readFile(configFile, 'utf8') };
+    await assert.rejects(runRemoteBootstrap(settings, foreignEnv, receiver, g.fetcher, effects), /manifest witness mismatch|source mapping denied/);
+    await writeFile(configFile, originalConfig);
+    // Restore the original manifest tree AND original documents ref in this
+    // owned bare fixture, modeling the unchanged authenticated admission store.
+    execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/documents/one', local.manifestCommit]);
+    assert.equal(reached, 0);
+    const badRecord = structuredClone(record); badRecord.specification.workspaceBinding!.workspaceRef = 'ws-' + 'e'.repeat(32);
+    await assert.rejects(store.replace(record.id, (await store.read(record.id))!.version, badRecord), /Admitted workspace identity mismatch/);
+    await assert.rejects(runRemoteBootstrap(settings, env, receiver, g.fetcher, effects), /native completion not established/);
+    assert.equal(reached, 1); assert.equal(g.sends(), 1);
+    await assert.rejects(runRemoteBootstrap(settings, env, receiver, g.fetcher, effects), /already claimed|settled/); assert.equal(reached, 1);
+  } finally { process.env.HOME = previousHome; await rm(root, { recursive: true, force: true }); }
 });
 test('actual workflow inputs and production bootstrap load scoped record before independently pinned checkout/native adapter/evidence retention', async () => {
   const s = controlledS3(), g = controlledGitHub(), { record } = await admit(s, g);

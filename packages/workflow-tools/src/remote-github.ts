@@ -29,6 +29,7 @@ export interface GitHubRemoteConnections {
    * Resolves workspace using nugs; no workspace registration table is required. */
   binding(context: Invocation): Promise<RemoteBinding>;
   token(context: Invocation): Promise<string>;
+  workspaceBinding?(context: Invocation): Promise<RemoteSpecification['workspaceBinding']>;
   thread(context: Invocation): Promise<RemoteThread | undefined>;
 }
 /** Real GitHub REST adapter. Fetch injection is for controlled adapter tests,
@@ -145,7 +146,8 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       // Verify complete declared closure exists before admission, including actual
       // workflow YAML. Native Spec Kit still owns execution/interface semantics.
       for (const resource of resources) await file(resource);
-      return { version: 1, intent: input, ...(binding.execution ? { execution: { ...binding.execution, adapter,
+      const workspaceBinding = await connections.workspaceBinding?.(session!.context);
+      return { version: 1, intent: input, ...(workspaceBinding ? { workspaceBinding } : {}), ...(binding.execution ? { execution: { ...binding.execution, adapter,
         sources: binding.execution.sources.filter(source => authored.repos.includes(source.member)) } } : {}),
         deployment: { repository: binding.deployment.repository, ref: `refs/heads/${binding.deployment.branch}`, commit: deploymentSha, workflow: binding.deployment.workflow },
         runtime: binding.runtime, definition: selected.descriptor.definition, resources,

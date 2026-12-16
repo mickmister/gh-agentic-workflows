@@ -32,7 +32,8 @@ export async function startContextualStdio(raw: unknown, env: NodeJS.ProcessEnv,
       const binding = bindDiscoveredWorkspace({ ...connection.binding, engagement: current.context.engagement, workspaceRef: current.context.workspace_ref }, current.context.workspace, current.manifest);
       const host = githubRemoteHost({ async binding() { const latest = await attached.current();
         const fresh = bindDiscoveredWorkspace({ ...connection.binding, engagement: latest.context.engagement, workspaceRef: latest.context.workspace_ref }, latest.context.workspace, latest.manifest);
-        if (stableJson(fresh) !== stableJson(binding)) throw Error('Workspace manifest effect binding changed; retry with fresh context'); return fresh; }, async token() { const token = await selectedToken(); if (!token) throw Error('Selected credential unavailable'); return token; }, async thread() { return undefined; } }, fetcher);
+        if (stableJson(fresh) !== stableJson(binding)) throw Error('Workspace manifest effect binding changed; retry with fresh context'); return fresh; }, async token() { const token = await selectedToken(); if (!token) throw Error('Selected credential unavailable'); return token; }, async thread() { return undefined; }, async workspaceBinding() { const latest = await attached.current();
+        return { workspaceRef: latest.context.workspace_ref, engagement: latest.context.engagement, manifestVersion: latest.manifestVersion, manifestCommit: latest.manifestCommit }; } }, fetcher);
       return { callId: id, actor: settings.actor, signal, services: remoteServices(records, host).services,
         async authorize() { await attached.current(); signal.throwIfAborted(); } };
     });
