@@ -35,7 +35,7 @@ export const remoteReceiverSettings = z.union([
 export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string) {
   const cli = fileURLToPath(new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url));
   const result = await exec(process.execPath, [cli, 'workspace', 'discover', ...(target ? ['--target', target] : []), '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
-    { env: { PATH: process.env.PATH, HOME: process.env.HOME }, cwd: configFile ? dirname(configFile) : undefined, signal, timeout: 30000, maxBuffer: 256000 });
+    { env: { PATH: process.env.PATH, HOME: process.env.HOME, DEVFRAME_AGENT_TOKEN: process.env.DEVFRAME_AGENT_TOKEN, NUGS_STORAGE_URL: process.env.NUGS_STORAGE_URL }, cwd: configFile ? dirname(configFile) : undefined, signal, timeout: 30000, maxBuffer: 256000 });
   const value = JSON.parse(result.stdout).discovery;
   if (!Array.isArray(value?.workspaces) || value.workspaces.length > 32 || value.next_token) throw Error('Workspace discovery is ambiguous/truncated');
   const matches = value.workspaces.filter((item: any) => (!target || item.target === target) && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error

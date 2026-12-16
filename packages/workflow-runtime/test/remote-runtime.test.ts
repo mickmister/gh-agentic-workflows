@@ -1,5 +1,7 @@
 // Controlled HTTP/storage effects through production AWS SDK and GitHub adapter.
 // No live cloud, model inference, source publication or provider acceptance.
+import { admitActions, stageActionsHome } from '../src/remote-actions.ts';
+import { checkFormSource } from '../src/remote-source-check.ts';
 import { execFileSync } from 'node:child_process';
 import { publishedWorkspaceContext } from '../src/remote-context.ts';
 import { discoverRemoteWorkspace } from '../src/remote-bootstrap.ts';
@@ -239,6 +241,57 @@ test('published nugs fresh unattached account receiver bridges local ref through
     await assert.rejects(runRemoteBootstrap(settings, env, receiver, g.fetcher, effects), /already claimed|settled/); assert.equal(reached, 1);
   } finally { process.env.HOME = previousHome; await rm(root, { recursive: true, force: true }); }
 });
+test('Actions admission uses actual published discovery, selected account PAT, first-run CAS and retained occurrence after token rotation/lost dispatch ACK', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'actions-admission-')), home = join(root, 'home'), attached = join(root, 'attached'), remote = join(root, 'store.git'), configFile = join(root, 'nugs.json');
+  const cli = new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url).pathname;
+  const previousHome = process.env.HOME; await mkdir(home); await mkdir(attached); process.env.HOME = home;
+  const nugs = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--config', configFile], { cwd: attached, env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' }) || 'null');
+  try {
+    execFileSync('git', ['init', '--bare', remote], { stdio: 'ignore' });
+    nugs('config', 'workspace-store', '--target', 'fixture', '--engagement', 'fixture', '--remote', remote);
+    nugs('workspace', 'create', '--target', 'fixture', '--workspace', 'one', '--purpose', 'Actual Actions admission', '--root', attached);
+    nugs('workspace', 'select', '--target', 'fixture', '--workspace', 'one', '--root', attached);
+    const doc = nugs('documents', 'read', '--name', 'workspace/manifest.json');
+    const file = join(root, 'manifest.json'); await writeFile(file, JSON.stringify({ schema_version: 1, workspace: 'one', observed_at: new Date().toISOString(), repositories: [{ path: 'github-ultimate', branch: 'refs/heads/main', publication: 'unverified', dirty: false, remotes: [{ name: 'origin', url: 'https://github.com/fixture/source.git' }] }] }));
+    nugs('documents', 'upsert', '--name', 'workspace/manifest.json', '--expected', doc.document.version, '--file', file);
+    await mkdir(join(home, '.config', 'nugs'), { recursive: true }); await writeFile(join(home, '.config', 'nugs', 'config.json'), await readFile(configFile));
+    const local = await publishedWorkspaceContext(attached, { PATH: process.env.PATH, HOME: home });
+    const s = controlledS3(), g = controlledGitHub(); let sends = 0, uncertain = false;
+    const fetcher: typeof fetch = async (url, init) => {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + env.DEVFRAME_AGENT_TOKEN);
+      if ((typeof url === 'string' ? url : url instanceof URL ? url.href : url.url).endsWith('/dispatches')) { sends++; if (uncertain) throw Error('Lost dispatch ACK'); }
+      const response = await g.fetcher(url, init); return response.status === 204 ? response : Response.json(JSON.parse((await response.text()).replaceAll('123', '369155458')));
+    };
+    const { workspace: _w, appId: _a, installationId: _i, ...policy } = binding;
+    const connection = { binding: { ...policy, members: ['369155458'], accountScope: 'shared' }, storage: { prefix: config.prefix }, credential: { kind: 'env', name: 'DEVFRAME_AGENT_TOKEN' } };
+    const env = { DEVFRAME_AGENT_TOKEN: 'classic-fixture', AWS_ENDPOINT_URL_S3: config.endpoint, AWS_DEFAULT_REGION: config.region, S3_CACHE_BUCKET: config.bucket, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' };
+    const launch = { version: 1, workspace: 'one', key: 'form-descriptions-code-blocks-1', task: 'Controlled task; no application patch', witness: { workspaceRef: local.context.workspace_ref, engagement: local.context.engagement, manifestVersion: local.manifestVersion, manifestCommit: local.manifestCommit } };
+    const factory = (raw: unknown) => s.store(raw as RemoteStorage);
+    const first = await admitActions(connection, launch, env, configFile, fetcher, factory);
+    env.DEVFRAME_AGENT_TOKEN = 'rotated-fixture'; assert.deepEqual(await admitActions(connection, launch, env, configFile, fetcher, factory), first); assert.equal(sends, 1);
+    assert.deepEqual(await admitActions(connection, launch, env, configFile, fetcher, factory, true), first); assert.equal(sends, 1);
+    assert.ok(s.requests.filter(r => r.method === 'PUT').every(r => r.headers['if-match'] || r.headers['if-none-match'] === '*'));
+    uncertain = true;
+    await assert.rejects(admitActions(connection, { ...launch, key: 'uncertain' }, env, configFile, fetcher, factory), /outcome uncertain/);
+    const recovered = await admitActions(connection, { ...launch, key: 'uncertain' }, env, configFile, fetcher, factory); assert.equal(recovered.phase, 'attempted'); assert.equal(sends, 2);
+    await assert.rejects(admitActions(connection, { ...launch, witness: { ...launch.witness, manifestCommit: 'e'.repeat(40) } }, env, configFile, fetcher, factory), /witness differs/);
+    const staged = join(root, 'actions-home'); const stagedConfig = await stageActionsHome({ NUGS_STORAGE_URL: 'https://github.com/fixture/storage.git' }, staged, 'fixture');
+    assert.deepEqual(JSON.parse(await readFile(stagedConfig, 'utf8')), { workspace_stores: { actions: { remote: 'https://github.com/fixture/storage.git', engagement: 'fixture' } } });
+    const helper = new URL('../src/remote-actions.ts', import.meta.url).pathname;
+    const credential = execFileSync(process.execPath, ['--experimental-strip-types', helper, 'credential', 'get'], { input: 'protocol=https\nhost=github.com\npath=fixture/storage.git\n\n', env: { PATH: process.env.PATH, DEVFRAME_AGENT_TOKEN: 'controlled-secret', NUGS_STORAGE_URL: 'https://github.com/fixture/storage.git' }, encoding: 'utf8' });
+    assert.match(credential, /password=controlled-secret/); assert.doesNotMatch(await readFile(join(staged, '.gitconfig'), 'utf8'), /controlled-secret/);
+  } finally { process.env.HOME = previousHome; await rm(root, { recursive: true, force: true }); }
+});
+test('bounded source check prepares frozen workspace once and propagates install/build/test failure without credentials', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'form-check-'));
+  try {
+    for (const file of ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']) { await mkdir(join(root, file, '..'), { recursive: true }); await writeFile(join(root, file), 'fixture'); }
+    const calls: string[][] = [];
+    await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (command, args, _cwd, env) => { assert.equal(command, 'pnpm'); assert.equal(env.DEVFRAME_AGENT_TOKEN, undefined); assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined); calls.push(args); });
+    assert.deepEqual(calls[0], ['install', '--frozen-lockfile', '--ignore-scripts']); assert.ok(calls.some(args => args.includes('webapp:build'))); assert.ok(calls.some(args => args.includes('form-description-code-blocks.spec.ts')));
+    for (const fail of ['install', 'webapp:build', 'vitest']) await assert.rejects(checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (_cmd, args) => { if (args.includes(fail)) throw Error('Controlled ' + fail + ' failure'); }), /failure/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 test('actual workflow inputs and production bootstrap load scoped record before independently pinned checkout/native adapter/evidence retention', async () => {
   const s = controlledS3(), g = controlledGitHub(), { record } = await admit(s, g);
   const root = await mkdtemp(join(tmpdir(), 'remote-bootstrap-contract-'));
@@ -247,7 +300,10 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     const workflow = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote.yml', import.meta.url), 'utf8'));
     assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs).sort(), ['engagement', 'execution', 'specification_digest', 'workspace', 'workspace_ref']);
     assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_S3_SESSION_TOKEN, '${{ secrets.REMOTE_S3_SESSION_TOKEN }}');
-    assert.equal(workflow.jobs.native.steps.at(-1).env.REMOTE_NUGS_CONFIG_JSON, '${{ secrets.REMOTE_NUGS_CONFIG_JSON }}');
+    assert.equal(workflow.jobs.native.steps.at(-1).env.NUGS_STORAGE_URL, '${{ secrets.NUGS_STORAGE_URL }}');
+    for (const [key, secret] of Object.entries({ DEVFRAME_AGENT_TOKEN: 'AGENT_GITHUB_PAT', AWS_ENDPOINT_URL_S3: 'S3_CACHE_URL', AWS_DEFAULT_REGION: 'S3_CACHE_REGION', S3_CACHE_BUCKET: 'S3_CACHE_BUCKET', AWS_ACCESS_KEY_ID: 'S3_CACHE_ACCESS_KEY_ID', AWS_SECRET_ACCESS_KEY: 'S3_CACHE_SECRET_ACCESS_KEY', INFERENCE_API_KEY: 'INFERENCE_API_KEY' })) assert.equal(workflow.jobs.native.steps.at(-1).env[key], '${{ secrets.' + secret + ' }}');
+    const entry = parseYaml(await readFile(new URL('../../../.github/workflows/workflow-remote-admit.yml', import.meta.url), 'utf8'));
+    assert.equal(entry.jobs.admit.steps.at(-1).env.DEVFRAME_AGENT_TOKEN, '${{ secrets.AGENT_GITHUB_PAT }}');
     assert.ok(workflow.jobs.native.steps.every((step: any) => !step.run?.includes('printf') && !step.run?.includes('GITHUB_ENV')));
     const env = { REMOTE_WORKSPACE: 'one', GITHUB_REPOSITORY: facts.repository, GITHUB_REF: facts.ref, GITHUB_SHA: facts.sha, GITHUB_WORKFLOW_REF: facts.workflow,
       GITHUB_ACTOR: facts.actor, GITHUB_ACTOR_ID: facts.actorId, GITHUB_RUN_ID: facts.runId, GITHUB_RUN_ATTEMPT: '1', GITHUB_EVENT_NAME: facts.event,

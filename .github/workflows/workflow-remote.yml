@@ -26,16 +26,16 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Load exact admitted specification, verify provider and claim before native work
         env:
-          REMOTE_NUGS_CONFIG_JSON: ${{ secrets.REMOTE_NUGS_CONFIG_JSON }}
+          NUGS_STORAGE_URL: ${{ secrets.NUGS_STORAGE_URL }}
           REMOTE_WORKSPACE: ${{ inputs.workspace }}
           REMOTE_ENGAGEMENT: ${{ inputs.engagement }}
           REMOTE_WORKSPACE_REF: ${{ inputs.workspace_ref }}
-          DEVFRAME_AGENT_TOKEN: ${{ secrets.DEVFRAME_AGENT_TOKEN }}
-          AWS_ENDPOINT_URL_S3: ${{ vars.AWS_ENDPOINT_URL_S3 }}
-          AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
-          S3_CACHE_BUCKET: ${{ vars.S3_CACHE_BUCKET }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          DEVFRAME_AGENT_TOKEN: ${{ secrets.AGENT_GITHUB_PAT }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.S3_CACHE_URL }}
+          AWS_DEFAULT_REGION: ${{ secrets.S3_CACHE_REGION }}
+          S3_CACHE_BUCKET: ${{ secrets.S3_CACHE_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.S3_CACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.S3_CACHE_SECRET_ACCESS_KEY }}
           AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
           REMOTE_EXECUTION: ${{ inputs.execution }}
           REMOTE_SPECIFICATION_DIGEST: ${{ inputs.specification_digest }}
@@ -49,4 +49,4 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           WORKFLOW_MODEL_METADATA: ${{ vars.WORKFLOW_MODEL_METADATA }}
-        run: node --experimental-strip-types packages/workflow-runtime/src/remote-bootstrap.ts
+        run: node --experimental-strip-types packages/workflow-runtime/src/remote-actions.ts receive

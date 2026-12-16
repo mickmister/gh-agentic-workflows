@@ -44,6 +44,7 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" freeze
       - id: check
         type: shell
+        timeout: 3600
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
@@ -110,6 +111,7 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-completed
       - id: destination-check
         type: shell
+        timeout: 3600
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
