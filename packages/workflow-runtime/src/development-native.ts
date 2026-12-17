@@ -64,7 +64,8 @@ export async function runDevelopment(options: { profile: DevelopmentProfile; aut
     await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(socket, ok); });
     cleanup.push(async () => { await Promise.allSettled(mechanicsPending); server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); });
     const cli = resolve(options.checkout, 'toolchains/spec-kit/.venv/bin/specify');
-    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
+    const bridgeDiagnostics = join(home, 'bridge-diagnostics'); await mkdir(bridgeDiagnostics, { recursive: true, mode: 0o700 });
+    const env: NodeJS.ProcessEnv = { WORKFLOW_BRIDGE_DIAGNOSTICS: bridgeDiagnostics, PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
       DEVELOPMENT_SOCKET: socket, DEVELOPMENT_TOKEN: token, DEVELOPMENT_HELPER: join(options.checkout, 'agent-workflows/development/helper.ts') };
     // Inference credentials are restricted to trusted invocation host, never native shell/check env.
       const project = join(home, 'engine'); await mkdir(project, { mode: 0o700 });

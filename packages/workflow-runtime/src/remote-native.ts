@@ -102,7 +102,8 @@ export async function runRemoteDevelopment(options: {
   try {
     await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(socket, ok); });
     const cli = join(options.runtime, 'toolchains/spec-kit/.venv/bin/specify');
-    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
+    const bridgeDiagnostics = join(home, 'bridge-diagnostics'); await mkdir(bridgeDiagnostics, { recursive: true, mode: 0o700 });
+    const env: NodeJS.ProcessEnv = { WORKFLOW_BRIDGE_DIAGNOSTICS: bridgeDiagnostics, PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
       DEVELOPMENT_SOCKET: socket, DEVELOPMENT_TOKEN: token, DEVELOPMENT_HELPER: join(options.runtime, 'agent-workflows/development/helper.ts') };
     const project = join(home, 'engine'); await mkdir(join(project, '.specify/workflows'), { recursive: true, mode: 0o700 });
     await exec(cli, ['workflow', 'add', join(options.runtime, 'packages/workflow-runtime/resources/spec-kit/agent-invocation'), '--dev'], { cwd: project, env });
