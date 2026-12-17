@@ -13,8 +13,7 @@ export const remoteBinding = z.strictObject({
   members: z.array(z.string().regex(/^\d+$/)).min(1),
   deployment: z.strictObject({ repository, branch: ref, workflow: path, catalog: path }),
   runtime: pin,
-  sources: z.array(z.strictObject({ member: name, repository, branch: ref })).min(1).max(16)
-    .refine(items => new Set(items.map(item => item.member)).size === items.length, 'Duplicate source member'),
+  sources: z.array(z.strictObject({ member: name, repository, branch: ref })).min(1).max(64),
   // Standing grant, set by trusted connection settings, never a descriptor.
   workflows: z.array(name).min(1), execution: remoteExecutionSettings.optional(),
 });
@@ -29,6 +28,8 @@ export interface GitHubRemoteConnections {
    * Resolves workspace using nugs; no workspace registration table is required. */
   binding(context: Invocation): Promise<RemoteBinding>;
   token(context: Invocation): Promise<string>;
+  /** Captured authenticated attachment maps aliases only for a NEW intent. */
+  resolveBinding?(context: Invocation, input: import('./contracts.ts').Intent): Promise<RemoteBinding>;
   workspaceBinding?(context: Invocation): Promise<RemoteSpecification['workspaceBinding']>;
   thread(context: Invocation): Promise<RemoteThread | undefined>;
 }
@@ -37,10 +38,9 @@ export interface GitHubRemoteConnections {
 export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: typeof fetch = fetch): RemoteHost {
   // Each composition is scoped to one canonical invocation. Never share this
   // verified context across users or calls; create a new host from contextFactory.
-  let session: { binding: RemoteBinding; principal: RemotePrincipal; context: Invocation; token: string } | undefined;
+  let session: { binding: RemoteBinding; principal: RemotePrincipal; context: Invocation; token: string; login?: string } | undefined;
   async function api(route: string, method = 'GET', body?: unknown) {
     if (!session) throw Error('Unverified remote connection');
-    if (stableJson(JSON.parse(JSON.stringify(remoteBinding.parse(await connections.binding(session.context))))) !== stableJson(JSON.parse(JSON.stringify(session.binding)))) throw Error('Remote connection/context changed');
     const response = await fetcher('https://api.github.com' + route, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
       signal: AbortSignal.any([session.context.signal, AbortSignal.timeout(15000)]),
       headers: { authorization: `Bearer ${session.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
@@ -87,7 +87,10 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
         const user = await api('/user');
         if (!Number.isSafeInteger(user.id) || !binding.members.includes(String(user.id)) || typeof user.login !== 'string'
           || context.actor !== `github:${user.id}`) throw Error('Workspace user denied');
-        const required = new Set([binding.deployment.repository, binding.runtime.repository, ...binding.sources.map(source => source.repository)]);
+        // Legacy App installation discovery retains its historical complete
+        // repository grant check; account PAT/OAuth checks selected effects.
+        const required = new Set(binding.installationId === undefined ? [binding.deployment.repository]
+          : [binding.deployment.repository, binding.runtime.repository, ...binding.sources.map(source => source.repository)]);
         if (binding.installationId !== undefined) {
         // Exact installation lookup avoids silently trusting a partial first page.
         const installs = await api('/user/installations?per_page=100');
@@ -114,6 +117,7 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
           const permission = await api(`/repos/${repo}/collaborators/${encodeURIComponent(user.login)}/permission`);
           if (!['write', 'maintain', 'admin'].includes(permission.permission)) throw Error('Repository role denied');
         }
+        session.login = user.login;
         session.principal = { actor: `github:${user.id}`, workspace: binding.workspace, ...remoteScopeIdentity(binding) };
         return session.principal;
       } catch (error) { session = undefined; throw error; }
@@ -124,7 +128,9 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       return (await catalogAt(await head(binding.deployment.repository, binding.deployment.branch), p)).map(item => item.descriptor);
     },
     async resolve(input, p) {
-      const binding = checked(p), deploymentSha = await head(binding.deployment.repository, binding.deployment.branch);
+      const standing = checked(p), binding = connections.resolveBinding ? remoteBinding.parse(await connections.resolveBinding(session!.context, input)) : standing;
+      if (!validRemoteScope(binding) || stableJson(remoteScopeIdentity(binding)) !== stableJson(remoteScopeIdentity(standing)) || binding.workspace !== standing.workspace) throw Error('Resolved workspace scope mismatch');
+      const deploymentSha = await head(binding.deployment.repository, binding.deployment.branch);
       const selected = (await catalogAt(deploymentSha, p)).find(item => item.descriptor.id === input.workflow);
       if (!selected) throw Error('Managed workflow denied');
       const adapter = selected.execution?.adapter ?? (input.workflow === 'development' ? 'git-development' : undefined);
@@ -159,11 +165,19 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
       if (spec.intent.workspace !== p.workspace || spec.deployment.repository !== binding.deployment.repository
         || spec.deployment.ref !== `refs/heads/${binding.deployment.branch}` || spec.deployment.workflow !== binding.deployment.workflow
         || !binding.workflows.includes(spec.intent.workflow) || spec.runtime.repository !== binding.runtime.repository
-        || spec.runtime.path !== binding.runtime.path || spec.resolved.sources.some(source => !binding.sources.some(item => item.member === source.repo && item.repository === source.repository)))
+        || spec.runtime.path !== binding.runtime.path || spec.resolved.sources.some(source => !binding.sources.some(item => item.repository === source.repository)))
         throw Error('Current deployment/runtime/source grants denied');
       if (spec.execution && (!binding.execution || spec.execution.sources.some(source => !binding.execution!.sources.some(grant =>
-        stableJson(source) === stableJson(grant)) || !binding.sources.some(grant => grant.member === source.member
-          && grant.repository === source.repository && grant.branch === source.branch)))) throw Error('Current native source effect grants denied');
+        stableJson({ ...source, member: grant.member }) === stableJson(grant)) || !binding.sources.some(grant => grant.repository === source.repository && grant.branch === source.branch)))) throw Error('Current native source effect grants denied');
+      // Check only the selected effects, not the mutable whole-workspace roster.
+      for (const repo of new Set([spec.runtime.repository, ...spec.resolved.sources.map(source => source.repository)])) {
+        if (binding.installationId === undefined) {
+          const actual = await api(`/repos/${repo}`);
+          if (actual.full_name !== repo || actual.archived || actual.disabled || actual.permissions?.push !== true) throw Error(`Current repository effects denied: ${repo}`);
+        }
+        const permission = await api(`/repos/${repo}/collaborators/${encodeURIComponent(session!.login!)}/permission`);
+        if (!['write', 'maintain', 'admin'].includes(permission.permission)) throw Error(`Repository role denied: ${repo}`);
+      }
       // Historical SHA may differ from current defaults; verify its original
       // catalog and complete exact closure, not today's replacement descriptor.
       const selected = (await catalogAt(spec.deployment.commit, p)).find(item => item.descriptor.id === spec.intent.workflow);

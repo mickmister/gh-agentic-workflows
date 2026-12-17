@@ -33,5 +33,6 @@ export function bindDiscoveredWorkspace(grants: z.infer<typeof installationBindi
       executionSources.push({ ...effects[0], member: alias });
     }
   }
+  if (new Set(sources.map(source => source.member)).size !== sources.length) throw Error('Duplicate discovered source member');
   return remoteBinding.parse({ ...grants, workspace, sources, ...(grants.execution ? { execution: { ...grants.execution, sources: executionSources } } : {}) });
 }

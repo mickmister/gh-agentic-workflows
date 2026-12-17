@@ -1,13 +1,9 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { contextualWorkspace } from './remote-context.ts';
-import { accountConnection, accountStorage } from './remote-account-config.ts';
-import { bindDiscoveredWorkspace } from './remote-workspace.ts';
+import { contextualRemote } from './remote-contextual.ts';
 import { readFile, lstat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { remoteBinding, githubRemoteHost } from '../../workflow-tools/src/remote-github.ts';
-import { stableJson, sameRemoteScope, threadContext } from '../../workflow-tools/src/remote-contract.ts';
+import { sameRemoteScope, threadContext } from '../../workflow-tools/src/remote-contract.ts';
 import { remoteServices } from '../../workflow-tools/src/remote-services.ts';
 import { connectRemoteStdio } from '../../workflow-tools/src/remote-stdio.ts';
 import { createRemoteS3Records, remoteStorage } from './remote-records.ts';
@@ -17,28 +13,12 @@ export const remoteStdioSettings = z.strictObject({ version: z.literal(1), bindi
   accessKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/), secretKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
   sessionTokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(), thread: threadContext.optional(),
 });
-export const contextualStdioSettings = z.strictObject({ version: z.literal(2), connection: accountConnection, actor: z.string().regex(/^github:\d+$/) });
 export async function startContextualStdio(raw: unknown, env: NodeJS.ProcessEnv, cwd = process.cwd(), fetcher: typeof fetch = fetch) {
-  const settings = contextualStdioSettings.parse(raw), attached = await contextualWorkspace(cwd, env), connection = settings.connection;
-  const selectedToken = async () => connection.credential.kind === 'env' ? env[connection.credential.name]
-    : (await promisify(execFile)('gh', ['auth', 'token', '--hostname', 'github.com'], { env, timeout: 10000, maxBuffer: 16000 })).stdout.trim();
-  if (!await selectedToken()) throw Error('Selected account credential unavailable; no implicit fallback');
-  const initialBinding = bindDiscoveredWorkspace({ ...connection.binding, engagement: attached.context.engagement, workspaceRef: attached.context.workspace_ref }, attached.context.workspace, attached.manifest);
-  const records = createRemoteS3Records({ ...accountStorage(connection, env), workspace: attached.context.workspace,
-    actor: settings.actor, accountScope: initialBinding.accountScope, engagement: attached.context.engagement, workspaceRef: attached.context.workspace_ref });
+  const remote = await contextualRemote(raw, env, cwd, fetcher);
   try {
-    const handle = await connectRemoteStdio(async (id, signal) => {
-      const current = await attached.current();
-      const binding = bindDiscoveredWorkspace({ ...connection.binding, engagement: current.context.engagement, workspaceRef: current.context.workspace_ref }, current.context.workspace, current.manifest);
-      const host = githubRemoteHost({ async binding() { const latest = await attached.current();
-        const fresh = bindDiscoveredWorkspace({ ...connection.binding, engagement: latest.context.engagement, workspaceRef: latest.context.workspace_ref }, latest.context.workspace, latest.manifest);
-        if (stableJson(fresh) !== stableJson(binding)) throw Error('Workspace manifest effect binding changed; retry with fresh context'); return fresh; }, async token() { const token = await selectedToken(); if (!token) throw Error('Selected credential unavailable'); return token; }, async thread() { return undefined; }, async workspaceBinding() { const latest = await attached.current();
-        return { workspaceRef: latest.context.workspace_ref, engagement: latest.context.engagement, manifestVersion: latest.manifestVersion, manifestCommit: latest.manifestCommit }; } }, fetcher);
-      return { callId: id, actor: settings.actor, signal, services: remoteServices(records, host).services,
-        async authorize() { await attached.current(); signal.throwIfAborted(); } };
-    });
-    return { async stop() { try { await handle.stop(); } finally { records.destroy(); } } };
-  } catch (error) { records.destroy(); throw error; }
+    const handle = await connectRemoteStdio((id, signal) => remote.context(id, signal));
+    return { async stop() { try { await handle.stop(); } finally { remote.stop(); } } };
+  } catch (error) { remote.stop(); throw error; }
 }
 export async function startRemoteStdio(file: string, env: NodeJS.ProcessEnv) {
   const info = await lstat(file);

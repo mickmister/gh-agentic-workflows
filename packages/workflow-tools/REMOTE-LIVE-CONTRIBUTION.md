@@ -1,4 +1,6 @@
-# PAT-backed Actions contribution — deployment handoff
+# Actions contribution — deployment handoff
+
+Current local entry and lifecycle semantics: see **REMOTE-LIVE-8.md**. Prior launch-envelope examples below are historical attribution, not instructions to replay consumed occurrences.
 
 ## Ancestry and ownership
 
@@ -6,7 +8,7 @@ This deployment branch merges exact approved runtime-6 `88b4ae1d4615610aebc2934a
 
 ## Entry and secret mapping
 
-`workflow-remote-admit.yml` runs `remote-actions.ts admit`; `workflow-remote.yml` runs `remote-actions.ts receive`. Both use the same `vars.REMOTE_RECEIVER_JSON` v3 account policy and same canonical private S3 layout. Existing secrets explicitly map:
+`remote-cli.ts` and contextual MCP invoke the same shared services locally; `workflow-remote.yml` runs `remote-actions.ts receive`. The separate admission workflow has been removed. Local credential selection may explicitly use gh-oauth or env PAT; the receiver retains its separately selected env credential and canonical private S3 layout. Existing secrets explicitly map:
 
 | Existing secret | Reviewed environment |
 | --- | --- |
@@ -56,17 +58,11 @@ The native implementer must create both named regression files. Existing applica
 
 ## Registration/deployment order and commands (parent only)
 
-1. Independently review the integrated candidate; publish it to default via parent-owned integration. Both new workflow files and catalog must be on the **default branch** before workflow dispatch registration can work. Do not dispatch old dogfood/process contracts as this path.
-2. Set `REMOTE_RECEIVER_JSON` from the reviewed non-secret policy with exact reviewed runtime commit, real model, intended existing prefix. Confirm current default contains the new files and `gh workflow list --repo mickmister/gh-agentic-workflows` lists both workflows. Existing PAT must have numeric actor 369155458 and push/current Actions privileges on deployment/runtime/source repositories and read access to nugs storage; tests cannot prove live token permissions.
-3. From the existing attached root, read context and manifest using installed published nugs, without selecting/repairing anything:
-   `HOME=/home/vkuser nugs workspace context`
-   `HOME=/home/vkuser nugs documents read --name workspace/manifest.json`
-   Save the exact bounded envelope as private/local `launch.json` (no credentials).
-4. Parent launch command:
-   `gh workflow run workflow-remote-admit.yml --repo mickmister/gh-agentic-workflows --ref vk/46e5-vd-multi-instanc -f operation=admit -f launch="$(<launch.json)"`
-   The local OAuth merely requests this trusted entry; automation `/user` authorization and dispatch occur **inside Actions with AGENT_GITHUB_PAT**, never silently using local OAuth as automation PAT. This does not qualify installed OpenCode/MCP wiring.
-5. Inspect compact admission summary/outputs for execution/spec digest and receiver via `gh run list` / `gh run view --repo ... RUN_ID`. For interruption/uncertainty, use the **same envelope** with `-f operation=inspect` on the entry. This performs authenticated status/read only and reports retained phase/state/provider; it never dispatches. Repeated `admit` also never redispatches an attempted record. Do not change key to bypass an uncertain result.
-6. Exact private record location is `remoteRecordKey(prefix,{accountScope,engagement,workspaceRef,workspace,actor},execution)`. Use canonical portable helpers, not hand-built paths/bucket scanning. Inspect record provider/run correlation, private native/evidence manifest references, exact sourceSubmission/integrated/check/review/delivery vector and actual Git remote tips. A green job alone is insufficient. Existing `workflow_evidence` and private storage read adapters provide authorized read-only reconciliation; raw native/session payloads stay private S3 and are never uploaded as Actions artifacts. Lost claims/ACK or partial delivery require explicit reconciliation, not takeover/replay.
+1. Parent independently reviews/integrates/publishes exact source and repins the receiver runtime policy. Retire historical admission workflowID457185077 after publication; keep historical records/runs.
+2. Configure local `DEVFRAME_CONNECTION_JSON` version2 with actor and shared connection; explicitly select `{"kind":"gh-oauth"}` or env PAT. Keep existing AWS selectors private. See REMOTE-LIVE-8.md for the maintained command/config.
+3. From the actual attached directory, use `node --experimental-strip-types /absolute/reviewed/runtime/packages/workflow-runtime/src/remote-cli.ts validate /private/intent.json` for non-dispatch validation. `run` invokes the SAME workflow_run services and dispatches only the receiver. This document grants no new execution authority; the previous fresh-attempt allowance is consumed.
+4. Reconcile a retained handle with `remote-cli.ts inspect /private/id.json` (`{"id":"EXACT_EXECUTION"}`); no dispatch. Preserve exact authored input/key for reconnect; attempted or uncertain effects are never resent. Changed Documents/roster do not rewrite/cancel the admitted vector.
+5. Exact private record location remains `remoteRecordKey(prefix,{accountScope,engagement,workspaceRef,workspace,actor},execution)`. Use canonical helpers, never scans or guessed namespaces. Inspect actual private provider/native/check/review/delivery/capture facts; green jobs are not acceptance. Parent owns publication, operational credentials and any live invocation.
 
 ## Qualification and live boundaries
 

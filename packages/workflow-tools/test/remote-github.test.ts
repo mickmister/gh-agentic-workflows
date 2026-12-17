@@ -13,10 +13,10 @@ const binding: RemoteBinding = { workspace: 'one', appId: 9, installationId: 7, 
   sources: [{ member: 'app', repository: 'fixture/source', branch: 'main' }], workflows: ['development'] };
 const context: Invocation = { actor: 'github:123', callId: 'fixture', signal: new AbortController().signal, async authorize() {}, services: {} };
 function fixture(account = false) {
-  const selected = account ? { ...binding, appId: undefined, installationId: undefined, accountScope: 'shared', engagement: 'attached-engagement', workspaceRef: 'ws-' + '1'.repeat(32) } : binding;
+  const selected = account ? { ...binding, appId: undefined, installationId: undefined, accountScope: 'shared', engagement: 'attached-engagement', workspaceRef: 'ws-' + '1'.repeat(32) } : structuredClone(binding);
   let token = account ? 'classic-controlled-fixture' : 'ghu_fixture';
   const requests: { url: string; init?: RequestInit }[] = [];
-  let moved = false, role = 'write', action = 'write', tampered = false;
+  let moved = false, role = 'write', action = 'write', tampered = false, denied = ''; let bindings = 0;
   const fetcher: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url; requests.push({ url, init });
     assert.ok(url.startsWith('https://api.github.com/'));
@@ -24,6 +24,7 @@ function fixture(account = false) {
     assert.equal(init?.redirect, 'error');
     let result: unknown;
     const route = url.slice('https://api.github.com'.length);
+    if (denied && route.startsWith(`/repos/${denied}`)) return Response.json({ message: 'denied' }, { status: 403 });
     if (/^\/repos\/fixture\/[^/]+$/.test(route)) result = { full_name: route.slice('/repos/'.length), permissions: { push: role === 'write' } };
     else if (route === '/user') result = { id: 123, login: 'fixture-user' };
     else if (route === '/user/installations?per_page=100') result = { installations: [{ id: 7, app_id: 9, permissions: { actions: action } }] };
@@ -41,8 +42,8 @@ function fixture(account = false) {
     else throw Error('Unexpected fixture route ' + route);
     return Response.json(result);
   };
-  const host = () => githubRemoteHost({ async binding() { return selected; }, async token() { return token; }, async thread() { return undefined; } }, fetcher);
-  return { host, requests, rotate() { token = 'rotated-account-fixture'; }, move() { moved = true; }, revoke() { role = 'read'; }, readOnly() { action = 'read'; }, tamper() { tampered = true; } };
+  const host = () => githubRemoteHost({ async binding() { bindings++; return selected; }, async token() { return token; }, async thread() { return undefined; } }, fetcher);
+  return { host, requests, bindingCalls: () => bindings, deny(repo: string) { denied = repo; }, addUnselected() { selected.sources.push({ member: 'unselected', repository: 'fixture/unselected', branch: 'main' }); }, rotate() { token = 'rotated-account-fixture'; }, move() { moved = true; }, revoke() { role = 'read'; }, readOnly() { action = 'read'; }, tamper() { tampered = true; } };
 }
 
 test('production adapter authenticates App user, resolves separate deployment/runtime/closure/source and sends exact correlation once', async () => {
@@ -116,4 +117,14 @@ test('production adapter rejects read grants, foreign actor, unknown member and 
   f.tamper();
   await assert.rejects(host.catalog(p), /relative path/);
   assert.equal(f.requests.filter(item => item.init?.method === 'POST').length, 0);
+});
+
+test('one captured binding per invocation, unselected denied repo does not preflight; selected API denial is concrete', async () => {
+  const f = fixture(true); f.addUnselected(); f.deny('fixture/unselected');
+  const host = f.host(), p = await host.principal(context);
+  const spec = await host.resolve({ workspace: 'one', key: 'scoped', workflow: 'development', input: { task: 'controlled', repos: ['app'] } }, p);
+  await host.authorize(spec, p); assert.equal(f.bindingCalls(), 1);
+  assert(!f.requests.some(request => request.url.includes('/repos/fixture/unselected')));
+  f.deny('fixture/source'); await assert.rejects(host.authorize(spec, p), /GET failed \(403\)/);
+  assert.equal(f.bindingCalls(), 1);
 });

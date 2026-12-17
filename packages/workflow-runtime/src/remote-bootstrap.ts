@@ -68,32 +68,19 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
   // Bounded exact-ID reads under operator-approved namespaces. No bucket scan,
   // workspace selected by tool input, or mutable per-execution profile variable.
   let connections: z.infer<typeof receiverConnection>[];
-  let revalidateContext = async () => {};
   let verifyWorkspaceRecord = async (_record: import('../../workflow-tools/src/remote-contract.ts').RemoteRecord) => {};
   if (settings.version === 3) {
     const workspace = name.parse(required('REMOTE_WORKSPACE')), connection = settings.connection;
     const engagement = required('REMOTE_ENGAGEMENT'), workspaceRef = required('REMOTE_WORKSPACE_REF');
     if (!connection.binding.members.includes(facts.actorId)) throw Error('Account actor scope denied');
-    const discoveryConfig = await stageNugsConfig(env, root);
-    const discovered = await (effects.discover ?? discoverRemoteWorkspace)('', workspace, signal, discoveryConfig);
-    if (discovered.engagement !== engagement || !/^ws-[a-f0-9]{32}$/.test(workspaceRef)) throw Error('Account workspace engagement denied');
-    const binding = bindDiscoveredWorkspace({ ...connection.binding, engagement, workspaceRef }, workspace, discovered);
-    revalidateContext = async () => {
-      const fresh = await (effects.discover ?? discoverRemoteWorkspace)('', workspace, signal, discoveryConfig);
-      if (fresh.engagement !== engagement || fresh.manifestVersion !== discovered.manifestVersion || fresh.manifestCommit !== discovered.manifestCommit
-        || stableJson(bindDiscoveredWorkspace({ ...connection.binding, engagement, workspaceRef }, workspace, fresh)) !== stableJson(binding)) throw Error('Authenticated workspace effect binding changed');
-    };
+    if (!/^ws-[a-f0-9]{32}$/.test(workspaceRef)) throw Error('Account workspace identity denied');
+    // Canonical account namespace + authenticated record preserve admission
+    // identity. Mutable Documents/roster are not execution cancellation policy.
+    const binding = remoteBinding.parse({ ...connection.binding, workspace, engagement, workspaceRef });
     verifyWorkspaceRecord = async record => {
-      // The hint locates exactly one candidate namespace; it never authorizes it.
-      // Validate retained scope/digest, then require authenticated manifest facts
-      // and current source grants before provider verification or claim effects.
       if (!sameRemoteScope(record, binding) || record.specification.intent.workspace !== workspace) throw Error('Admitted workspace identity mismatch');
       const witness = record.specification.workspaceBinding;
-      if (witness && (witness.workspaceRef !== record.workspaceRef || witness.engagement !== record.engagement
-        || witness.manifestVersion !== discovered.manifestVersion || witness.manifestCommit !== discovered.manifestCommit)) throw Error('Admitted workspace manifest witness mismatch');
-      for (const source of record.specification.execution?.sources ?? []) {
-        if (!binding.sources.some(grant => grant.member === source.member && grant.repository === source.repository && grant.branch === source.branch)) throw Error('Admitted workspace source identity mismatch');
-      }
+      if (witness && (witness.workspaceRef !== workspaceRef || witness.engagement !== engagement)) throw Error('Admitted workspace identity mismatch');
     };
     connections = [{ binding, storage: { ...accountStorage(connection, env), workspace, actor: `github:${facts.actorId}`, accountScope: binding.accountScope, engagement, workspaceRef } }];
   } else if (settings.version === 2) {
@@ -124,7 +111,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
     }
     if (!selected) throw Error('Remote execution unavailable in approved namespaces');
     const { store, connection } = selected;
-    const runner = await claimRemoteRunner(store, id, digest, facts, async record => { await verifyWorkspaceRecord(record); await revalidateContext(); return verifyRemoteStart(record, facts, connection.binding, token, signal, fetcher); });
+    const runner = await claimRemoteRunner(store, id, digest, facts, async record => { await verifyWorkspaceRecord(record); return verifyRemoteStart(record, facts, connection.binding, token, signal, fetcher); });
     return await runner.start(async () => {
       try {
         await mkdir(root, { recursive: true, mode: 0o700 });
