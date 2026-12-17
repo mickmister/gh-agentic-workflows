@@ -1,5 +1,6 @@
 // Separate remote adapter for the existing native graph/agent mechanics. No
 // WorkflowProfile or local runner admission; remote CAS owns all parent effects.
+import { NativeFailure, retainNativeFailure } from './native-failure.ts';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -82,7 +83,7 @@ export async function runRemoteDevelopment(options: {
       return { async call(call) { if (!role.allowed.includes(call.args.operation as never)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
     } });
   const originalRun = host.run.bind(host);
-  host.run = async input => { const result = await originalRun(input); observedOrigins.add(input.origin); return result; };
+  host.run = async input => { observedOrigins.add(input.origin); return originalRun(input); };
   const bridge = await serveAgentInvocation(join(home, 'invoke.sock'), new AgentInvocationService(authority, recovery, host),
     { actor: record.actor, execution, owner: claim.owner, fence: 1, signal }, async tool => { if (tool !== 'agent_invoke') throw Error('Parent tool denied'); await active(); });
   const token = randomBytes(32).toString('hex'), socket = join(home, 'mechanics.sock');
@@ -97,6 +98,7 @@ export async function runRemoteDevelopment(options: {
     } catch { res.writeHead(409); res.end('Remote mechanics denied or failed'); }
     finally { settle(); pending.delete(work); }
   });
+  let primary: unknown;
   try {
     await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(socket, ok); });
     const cli = join(options.runtime, 'toolchains/spec-kit/.venv/bin/specify');
@@ -131,8 +133,17 @@ export async function runRemoteDevelopment(options: {
     for (const origin of origins) { const row = (await authority.records.read(origin))!; await host.prior(origin, row.value.session!); }
     return { ...facts, nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
       native: { execution, runId: result.runId, checkpointDigest: digest(checkpoint), independentSessions: origins } };
-  } finally {
-    await bridge.quiesce(); await bridge.close(); await Promise.allSettled(pending);
+  } catch (error) { primary = error; throw error; }
+  finally {
+    const cleanup: unknown[] = [];
+    try { await bridge.quiesce(); } catch (error) { cleanup.push(error); }
+    try { await bridge.close(); } catch (error) { cleanup.push(error); }
+    await Promise.allSettled(pending);
     server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok()));
+    if (primary || cleanup.length) {
+      const dir = join(home, 'native', execution); await mkdir(dir, { recursive: true, mode: 0o700 });
+      // oxlint-disable-next-line no-unsafe-finally -- preserve primary failure privately, never publish cleanup/provider prose.
+      throw await retainNativeFailure(dir, execution, primary ?? new NativeFailure('cleanup'), cleanup);
+    }
   }
 }

@@ -14,11 +14,21 @@ const value = await new Promise<unknown>((resolve, reject) => {
     res.on('error', reject);
     res.on('end', () => { try {
       const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
-      if (res.statusCode !== 200 || body.error) throw new Error('Agent invocation failed; reconcile without replay');
+      if (res.statusCode !== 200 || body.error) {
+        // Only allowlisted classifications/host-derived relative refs cross
+        // into Spec Kit logs. Never echo a provider body or arbitrary error.
+        const kinds = ['process-exit', 'process-signal', 'process-spawn', 'output-bound', 'canceled', 'deadline', 'containment', 'capture', 'host', 'unresolved-effects', 'cleanup'];
+        const kind = body.failure?.category === 'native' && kinds.includes(body.failure.kind) ? body.failure.kind : 'transport';
+        const ref = typeof body.evidenceRef === 'string' && /^native\/[a-f0-9]{64}\/failure\.json$/.test(body.evidenceRef) ? `; private evidence: ${body.evidenceRef}` : '';
+        throw new Error(`Agent invocation failed (${kind}); reconcile without replay${ref}`);
+      }
       resolve(body.value);
     } catch (error) { reject(error); } });
   });
   req.on('error', reject);
   req.end(JSON.stringify({ name: 'agent_invoke', args, callId: args.invocation_key }));
+}).catch(error => {
+  if (error instanceof Error && /^Agent invocation failed \((process-exit|process-signal|process-spawn|output-bound|canceled|deadline|containment|capture|host|unresolved-effects|cleanup|transport)\); reconcile without replay(?:; private evidence: native\/[a-f0-9]{64}\/failure\.json)?$/.test(error.message)) throw error;
+  throw new Error('Agent invocation failed (transport); reconcile without replay');
 });
 console.log(JSON.stringify(value));

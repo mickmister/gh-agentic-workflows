@@ -111,7 +111,8 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
     const invalid = await host.run({ ...common, origin: '1'.repeat(64), prior: first.prefix, nativeId: first.nativeId, policy: { pin, text: '{"allowed":["read"]}' } });
     assert.equal(invalid.validation, 'invalid'); assert.match(invalid.validation_error!, /schema rejected/);
     assert.equal(providerEntries, 4); assert(activeEntries >= 4);
-    await assert.rejects(host.run({ ...common, origin: '2'.repeat(64), policy: { pin, text: '{"allowed":["delegate"]}' } }), /ceiling/);
+    await assert.rejects(host.run({ ...common, origin: '2'.repeat(64), policy: { pin, text: '{"allowed":["delegate"]}' } }), /host/);
+    assert.match(await readFile(join(root, 'sessions', '2'.repeat(64), 'failure.json'), 'utf8'), /ceiling/);
     assert.equal(providerEntries, 4);
     assert.equal(handlerEntries, 1, 'write enters first turn only'); assert.equal(denied, 1, 'narrowed continuation denies write before handler entry');
   } finally { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); process.env = previous; }
@@ -182,13 +183,18 @@ test('actual Pi inference and tool cancellation join cooperative work and fence 
       const service = new AgentInvocationService(f.authority, f.recovery, host);
       const pending = service.invoke(f.input, { ...f.binding, signal: controller.signal });
       // Attach rejection observer before cancellation.
-      const rejected = assert.rejects(pending, behavior === 'unresolved' ? /UnresolvedToolEffects/ : behavior === 'stale' ? /Stale/ : /canceled/);
+      const rejected = assert.rejects(pending, behavior === 'unresolved' ? /unresolved-effects/ : /canceled/);
       await (behavior === 'inference' || behavior === 'stale' ? providerStarted : toolStarted);
       if (behavior === 'stale') {
         const parent = f.records.get(f.binding.execution)!;
         parent.value.recovery = { ...parent.value.recovery!, owner: '11111111-1111-4111-8111-111111111111', fence: 2, continuations: 1 };
       } else controller.abort(new Error('test canceled'));
       await rejected;
+      const attemptedOrigin = [...f.records.values()].find(row => row.value.nativeAttempts)?.value.nativeAttempts?.origins[0];
+      assert(attemptedOrigin);
+      const failure = JSON.parse(await readFile(join(root, behavior, attemptedOrigin, 'failure.json'), 'utf8'));
+      assert.equal(failure.status, 'failed');
+      if (behavior === 'unresolved') assert(failure.secondary.some((entry: any) => entry.kind === 'unresolved-effects'));
       if (behavior === 'cooperative') assert(cleaned, 'handler cleanup joined before service returned');
       const child = [...f.records.values()].find(row => row.value.receipt.resolved.intent.input.invocation_key === 'first')!;
       assert.equal(child.value.phase, 'attempted'); assert.equal(child.value.completion, undefined);
@@ -247,8 +253,8 @@ test('current-turn verifier rejects old success, model mismatch, empty result an
 test('owned process cancellation, parent deadline and output bound stop bounded work', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agent-bounds-'));
   const options = { cwd: root, env: process.env, deadline: Date.now() + 10000, bytes: 100, signal: new AbortController().signal, prompt: '' };
-  await assert.rejects(agentTurnProcess(['-e', 'process.stdout.write("x".repeat(1000));setInterval(()=>{},1000)'], options), /output bound/);
+  await assert.rejects(agentTurnProcess(['-e', 'process.stdout.write("x".repeat(1000));setInterval(()=>{},1000)'], options), /output-bound/);
   await assert.rejects(agentTurnProcess(['-e', 'setInterval(()=>{},1000)'], { ...options, deadline: Date.now() + 50 }), /deadline/);
   const controller = new AbortController(); const pending = agentTurnProcess(['-e', 'setInterval(()=>{},1000)'], { ...options, signal: controller.signal });
-  controller.abort(new Error('explicit cancellation')); await assert.rejects(pending, /explicit cancellation/);
+  controller.abort(new Error('explicit cancellation')); await assert.rejects(pending, /canceled/);
 });

@@ -8,6 +8,7 @@ import { boundedText } from "./bounds.ts";
 import type { EvidenceSink } from "./evidence-sink.ts";
 import type { SessionIdentity } from "./session.ts";
 import { classify } from "./diagnostics.ts";
+import { NativeFailure } from './native-failure.ts';
 import { ResultValidationError } from "../../workflow-tools/src/agent-result.ts";
 
 export type ToolCall = { name: string; args: any; callId: string };
@@ -63,7 +64,8 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
       } catch { /* Unavailable evidence never becomes tool success. */ }
       const reason = error instanceof SyntaxError ? "invalid-json" : error instanceof Error && error.message === "Tool not permitted" ? "tool-not-permitted" : "execution-error";
       res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "Tool failed validation or execution; no success may be inferred. Reconcile an uncertain dispatch rather than retrying it.",
-        reason, failure: classify(error), evidenceRetained, replayAuthorized: false,
+        reason, failure: error instanceof NativeFailure ? { category: 'native', kind: error.kind } : classify(error), evidenceRetained: evidenceRetained || error instanceof NativeFailure && Boolean(error.evidenceRef), replayAuthorized: false,
+        ...(error instanceof NativeFailure && error.evidenceRef ? { evidenceRef: error.evidenceRef } : {}),
         ...(error instanceof ResultValidationError ? { validationError: error.message.slice(0, 2000) } : {}) }));
     } finally {
       controllers.delete(cancellation);

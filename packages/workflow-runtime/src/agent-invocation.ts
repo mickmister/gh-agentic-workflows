@@ -7,6 +7,7 @@ import { writeLaunchConfig } from './launch-config.ts';
 import { NativeCapture } from './native-capture.ts';
 import { serveTools, type ToolCall } from './tools.ts';
 import { agentTurnProcess } from './agent-turn-process.ts';
+import { NativeFailure, retainNativeFailure } from './native-failure.ts';
 import { invoke, type Invocation } from '../../workflow-tools/src/definitions.ts';
 import { AgentInvocationService, bytesDigest, type AgentTurnHost, type Turn } from '../../workflow-tools/src/agent-invocation.ts';
 
@@ -45,6 +46,7 @@ export function verifyAgentTurn(text: string, prior: string | undefined, model: 
 /** Host-supplied ceiling/factory never derives permissions from a role or invocation key.
  * No worker delegation surface; existing workspace extension exposes workspace_operation only. */
 export function piAgentTurnHost(options: { root: string; outputBytes: number; resource: AgentTurnHost['resource'];
+  process?: typeof agentTurnProcess; // Trusted deterministic subprocess seam; never graph/worker input.
   tools(policy: Parameters<AgentTurnHost['run']>[0]['policy']): Promise<{ call(call: ToolCall, signal: AbortSignal): Promise<unknown> }> }): AgentTurnHost {
   const directory = (origin: string) => {
     if (!/^[a-f0-9]{64}$/.test(origin)) throw new Error('Invalid session origin');
@@ -73,6 +75,7 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
       const validator = input.schema ? new Ajv({ strict: true, allErrors: true }).compile(JSON.parse(input.schema.text)) : undefined;
       const dir = directory(input.origin);
       await mkdir(dir, { recursive: true, mode: 0o700 });
+      try {
       const file = join(dir, 'session.jsonl');
       if (!input.prior) {
         try { await lstat(file); throw new Error('Unexpected existing native session'); } catch (error: any) { if (error.code !== 'ENOENT') throw error; }
@@ -96,17 +99,20 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
         checking = true;
         void input.authorize().catch(error => lifetime.abort(error)).finally(() => checking = false);
       }, 50);
+      let primary: unknown;
+      const secondary: unknown[] = [];
+      const capture = new NativeCapture(dir);
+      try {
       const env: NodeJS.ProcessEnv = { HOME: dir, PI_CODING_AGENT_DIR: join(dir, 'pi'), WORKSPACE_AGENT_ROLE: 'worker',
         WORKFLOW_TOOL_SOCKET: server.socket, WORKFLOW_TOOL_TOKEN: server.token,
         WORKFLOW_LAUNCH_CONFIG: await writeLaunchConfig(dir, fileURLToPath(new URL('./agent-tool-extension.ts', import.meta.url))) };
       for (const key of ['PATH', 'INFERENCE_BASE_URL', 'INFERENCE_API_KEY', 'CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'WORKFLOW_MODEL_METADATA']) if (process.env[key]) env[key] = process.env[key];
-      try {
-        const capture = new NativeCapture(dir);
-        const output = await agentTurnProcess([fileURLToPath(new URL('./pi-launch.ts', import.meta.url)), '--mode', 'json', '--print', '--session', file,
+        const output = await (options.process ?? agentTurnProcess)([fileURLToPath(new URL('./pi-launch.ts', import.meta.url)), '--mode', 'json', '--print', '--session', file,
           ...(input.prior ? ['--resume'] : []), '--model', input.model], { cwd: dir, env, deadline: input.deadline,
           bytes: options.outputBytes, signal, prompt: input.payload ? input.prompt.text + '\n\nAuthored payload (JSON string):\n' + JSON.stringify(input.payload) : input.prompt.text });
         await writeFile(join(dir, 'capture.json'), JSON.stringify(output), { mode: 0o600 });
-        await capture.collect(); capture.assertComplete();
+        try { await capture.collect(); await capture.finish(); }
+        catch (error) { throw new NativeFailure('capture', undefined, String(error).slice(0, 24000)); }
         if ((await lstat(file)).size > 2048000) throw new Error('Native session byte bound');
         const prefix = await readFile(file, 'utf8');
         const turn = verifyAgentTurn(prefix, input.prior, input.model, input.nativeId);
@@ -119,13 +125,39 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
           } catch (error) { validation = 'invalid'; validation_error = String(error).slice(0, 2000); }
         }
         return { ...turn, prefix, result, validation, validation_error };
+      } catch (error) {
+        primary = error;
+        // Collect partial session facts even when the process never returns.
+        try { await capture.collect(); await capture.finish(); } catch (failure) { secondary.push(new NativeFailure('capture', undefined, String(failure).slice(0, 24000))); }
+        throw await retainNativeFailure(dir, input.origin, primary, secondary);
       } finally {
         lifetime.abort(new Error('Agent turn closed')); server.cancel(lifetime.signal.reason);
         clearInterval(fenceMonitor); clearTimeout(deadline); signal.removeEventListener('abort', canceled);
         try { await server.quiesce(AbortSignal.timeout(1000)); }
-        // oxlint-disable-next-line no-unsafe-finally -- unresolved effects must override success and keep the session fenced.
-        catch { server.disconnect(); await server.close(); throw new Error('UnresolvedToolEffects: callback did not settle; session remains fenced'); }
-        server.disconnect(); await server.close();
+        catch (error) {
+          server.disconnect();
+          try { await server.close(); } catch (failure) { secondary.push(new NativeFailure('cleanup', undefined, String(failure).slice(0, 24000))); }
+          // Unresolved effects stay authoritative; the original cause remains
+          // primary in private evidence, never replaced by cleanup prose.
+          secondary.push(new NativeFailure('unresolved-effects', undefined, String(error).slice(0, 24000)));
+          const retained = await retainNativeFailure(dir, input.origin, primary ?? new NativeFailure('unresolved-effects'), secondary);
+          // oxlint-disable-next-line no-unsafe-finally -- unresolved effects must override success and keep the session fenced.
+          throw new NativeFailure('unresolved-effects', retained.evidenceRef);
+        }
+        server.disconnect();
+        try { await server.close(); } catch (error) {
+          secondary.push(new NativeFailure('cleanup', undefined, String(error).slice(0, 24000)));
+          // oxlint-disable-next-line no-unsafe-finally -- cleanup failure cannot imply a completed native turn.
+          throw await retainNativeFailure(dir, input.origin, primary ?? new NativeFailure('cleanup'), secondary);
+        }
+      }
+      } catch (error) {
+        if (error instanceof NativeFailure && error.evidenceRef) throw error;
+        try { throw await retainNativeFailure(dir, input.origin, error); }
+        catch (failure) {
+          if (failure instanceof NativeFailure) throw failure;
+          throw new NativeFailure('host'); // Retention unavailable: never claim a reference.
+        }
       }
     },
   };
