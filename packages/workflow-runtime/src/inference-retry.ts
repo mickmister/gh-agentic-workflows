@@ -34,11 +34,17 @@ export function retryAfterMs(value: string | undefined, now = Date.now()): numbe
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.max(0, date - now) : 0;
 }
+export function retryableHttpStatus(status: number): boolean {
+  return [408, 429, 500, 502, 503, 504, 520, 524, 529].includes(status);
+}
 export function transientFailure(error: string): boolean {
-  // The outer HTTP status wins over phrases such as auth_unavailable inside a
-  // transient gateway error. Real 401/403/input errors must not enter cooldown.
+  // Explicit account/billing intervention is terminal even inside a gateway
+  // response. auth_unavailable alone is not owner-action evidence.
+  if (/\b(owner_action_required|insufficient_quota|GoUsageLimitError|FreeUsageLimitError|billing|quota exceeded|out of budget|monthly usage limit reached|available balance|subscription_sharing_(?:usage|workplace_individual_usage)_limit_exceeded)\b/i.test(error)) return false;
+  // Otherwise the outer HTTP status wins over embedded status/text. Never use
+  // Pi's broad text classifier to turn 401/403/input failures into retries.
   const status = error.match(/^\s*(\d{3})\b/)?.[1];
-  if (status) return ["408", "429", "500", "502", "503", "504", "529"].includes(status);
+  if (status) return retryableHttpStatus(Number(status));
   return /\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|network error|socket hang up|terminated)\b/i.test(error);
 }
 export type RetryObservation = { state: "waiting-provider" | "retrying" | "recovered" | "exhausted" | "cancelled" | "not-retryable"; failures: number; delayMs?: number; elapsedMs: number };

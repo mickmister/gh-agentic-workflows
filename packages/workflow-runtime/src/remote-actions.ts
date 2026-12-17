@@ -21,8 +21,14 @@ export async function admitActions(connectionRaw: unknown, launchRaw: unknown, e
   if (connection.credential.kind !== 'env' || connection.credential.name !== 'DEVFRAME_AGENT_TOKEN' || !env.DEVFRAME_AGENT_TOKEN
     || !connection.binding.members.includes('369155458')) throw Error('Selected Actions PAT account required');
   const signal = AbortSignal.timeout(180000);
+  // Fixed labels only: no URLs, payloads, identifiers, errors or credentials.
+  const timed = async <T>(phase: string, action: () => Promise<T>): Promise<T> => {
+    const start = performance.now(); let ok = false;
+    try { const value = await action(); ok = true; return value; }
+    finally { console.error(JSON.stringify({ admissionPhase: phase, durationMs: Math.round(performance.now() - start), ok })); }
+  };
   const binding = async () => {
-    const discovered = await discoverRemoteWorkspace('', launch.workspace, signal, configFile);
+    const discovered = await timed('authenticated-discovery', () => discoverRemoteWorkspace('', launch.workspace, signal, configFile));
     if (discovered.engagement !== launch.witness.engagement || discovered.manifestVersion !== launch.witness.manifestVersion
       || discovered.manifestCommit !== launch.witness.manifestCommit) throw Error('Launch witness differs from authenticated discovery');
     return bindDiscoveredWorkspace({ ...connection.binding, engagement: launch.witness.engagement, workspaceRef: launch.witness.workspaceRef }, launch.workspace, discovered);
@@ -33,11 +39,17 @@ export async function admitActions(connectionRaw: unknown, launchRaw: unknown, e
   try {
     const host = githubRemoteHost({ binding, async token() { return env.DEVFRAME_AGENT_TOKEN!; },
       async workspaceBinding() { await binding(); return launch.witness; }, async thread() { return undefined; } }, fetcher);
+    const resolve = host.resolve.bind(host), dispatch = host.dispatch.bind(host);
+    host.resolve = (...args) => timed('github-resolve', () => resolve(...args));
+    host.dispatch = (...args) => timed('dispatch', () => dispatch(...args));
     const authorize = host.authorize.bind(host);
     host.authorize = async (spec, principal) => {
       if (stableJson(spec.workspaceBinding ?? null) !== stableJson(launch.witness)) throw Error('Retained occurrence witness mismatch');
-      await authorize(spec, principal);
+      await timed('github-authorize', () => authorize(spec, principal));
     };
+    const read = store.read.bind(store), replace = store.replace.bind(store);
+    store.read = (...args) => timed('s3-readback', () => read(...args));
+    store.replace = (...args) => timed('s3-persistence', () => replace(...args));
     const services = remoteServices(store, host).services;
     const input = { workspace: launch.workspace, key: launch.key, workflow: 'development', input: { task: launch.task, repos: ['github-ultimate'] } };
     const id = await remoteExecutionId({ ...selected, actor }, launch.key);

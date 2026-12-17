@@ -267,7 +267,16 @@ test('Actions admission uses actual published discovery, selected account PAT, f
     const env = { DEVFRAME_AGENT_TOKEN: 'classic-fixture', AWS_ENDPOINT_URL_S3: config.endpoint, AWS_DEFAULT_REGION: config.region, S3_CACHE_BUCKET: config.bucket, AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' };
     const launch = { version: 1, workspace: 'one', key: 'form-descriptions-code-blocks-1', task: 'Controlled task; no application patch', witness: { workspaceRef: local.context.workspace_ref, engagement: local.context.engagement, manifestVersion: local.manifestVersion, manifestCommit: local.manifestCommit } };
     const factory = (raw: unknown) => s.store(raw as RemoteStorage);
-    const first = await admitActions(connection, launch, env, configFile, fetcher, factory);
+    const timings: any[] = [], originalError = console.error;
+    let first;
+    try {
+      console.error = (line: string) => { timings.push(JSON.parse(line)); };
+      first = await admitActions(connection, launch, env, configFile, fetcher, factory);
+    } finally { console.error = originalError; }
+    for (const phase of ['authenticated-discovery', 'github-resolve', 'github-authorize', 's3-persistence', 's3-readback', 'dispatch'])
+      assert(timings.some(row => row.admissionPhase === phase && row.ok === true), phase);
+    assert(timings.every(row => Object.keys(row).sort().join() === 'admissionPhase,durationMs,ok' && Number.isInteger(row.durationMs) && row.durationMs >= 0));
+    assert.doesNotMatch(JSON.stringify(timings), /classic-fixture|Launch witness|github.com|task/);
     env.DEVFRAME_AGENT_TOKEN = 'rotated-fixture'; assert.deepEqual(await admitActions(connection, launch, env, configFile, fetcher, factory), first); assert.equal(sends, 1);
     assert.deepEqual(await admitActions(connection, launch, env, configFile, fetcher, factory, true), first); assert.equal(sends, 1);
     assert.ok(s.requests.filter(r => r.method === 'PUT').every(r => r.headers['if-match'] || r.headers['if-none-match'] === '*'));

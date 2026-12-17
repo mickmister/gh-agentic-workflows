@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { InferenceRetryGate, retryAfterMs, retryPolicy, transientFailure, type RetryObservation } from "../src/inference-retry.ts";
 
 test("only transient failures qualify and server retry hints retain their minimum", () => {
-  for (const error of ["429: rate limit", "502: retry_after", "503: auth_unavailable: server_is_overloaded", "504: timeout", "ECONNRESET"])
+  for (const error of ["429: rate limit", "502: retry_after", "503: auth_unavailable: server_is_overloaded", "504: timeout", "520: auth_unavailable", "524: upstream timeout", "ECONNRESET"])
     assert(transientFailure(error), error);
-  for (const error of ["401: auth_unavailable", "403: overloaded account forbidden", "400: invalid model", "invalid JSON result"])
+  for (const error of ["401: auth_unavailable", "403: overloaded account forbidden", "400: invalid model 520 overloaded", '520: {"owner_action_required":true}', "524: billing required", "429: insufficient_quota", "402: payment required", "invalid JSON result"])
     assert.equal(transientFailure(error), false, error);
   assert.equal(retryAfterMs("60"), 60000);
   assert.equal(retryAfterMs("Thu, 03 Dec 2026 12:01:00 GMT", Date.parse("2026-12-03T12:00:00Z")), 60000);

@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { InferenceRetryGate, retryAfterMs, retryPolicy } from "./inference-retry.ts";
+import { InferenceRetryGate, retryAfterMs, retryPolicy, retryableHttpStatus } from "./inference-retry.ts";
 import { readRetryState, writeRetryState } from "./inference-retry-state.ts";
 
 export default async function(pi: ExtensionAPI) {
@@ -31,7 +31,7 @@ export default async function(pi: ExtensionAPI) {
       timer = setTimeout(() => ctx.abort(), Math.max(1, gate.remainingMs)); timer.unref();
     }
   };
-  pi.on("after_provider_response", event => { serverDelay = [408, 429, 500, 502, 503, 504, 529].includes(event.status) ? retryAfterMs(event.headers["retry-after"]) : 0; });
+  pi.on("after_provider_response", event => { serverDelay = retryableHttpStatus(event.status) ? retryAfterMs(event.headers["retry-after"]) : 0; });
   pi.on("message_end", async (event, ctx) => {
     if (event.message.role !== "assistant") return;
     if (event.message.stopReason === "error") {
