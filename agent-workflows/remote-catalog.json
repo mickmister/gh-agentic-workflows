@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "workflows": [{
+    "descriptor": { "id": "development", "title": "Reviewed Git contribution", "interfaceEncoding": "spec-kit-native", "inputSchema": { "task": { "type": "string" }, "repos": { "type": "array" } }, "outputSchema": {}, "capabilities": ["agent-invoke"], "effects": "publication", "qualification": ["Native implementer, exact-vector checks, independent reviewer and leased Git delivery"] },
+    "definition": "agent-workflows/remote-development/workflow.yml",
+    "resources": ["agent-workflows/remote-development/roles/implement.md", "agent-workflows/remote-development/roles/review.md", "agent-workflows/remote-development/policies/implementer.json", "agent-workflows/remote-development/policies/reviewer.json", "agent-workflows/remote-development/schemas/review.json"],
+    "execution": { "adapter": "git-development", "capabilities": ["agent-invoke", "source-git-read", "source-git-write", "source-git-publish"] }
+  }]
+}

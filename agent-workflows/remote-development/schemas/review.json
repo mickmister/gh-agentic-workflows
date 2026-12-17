@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["bundle","verdict","feedback"],"properties":{"bundle":{"type":"string","pattern":"^[a-f0-9]{64}$"},"verdict":{"enum":["approve","reject"]},"feedback":{"type":"string","maxLength":12000}}}

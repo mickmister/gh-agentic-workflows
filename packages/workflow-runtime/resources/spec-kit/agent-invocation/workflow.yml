@@ -1,0 +1,44 @@
+schema_version: '1.0'
+workflow:
+  id: agent-invocation
+  name: Agent invocation
+  version: 0.0.1
+inputs:
+  execution_ref: {type: string, required: true}
+  invocation_key: {type: string, required: true}
+  logical_generation: {type: string, required: true}
+  harness: {type: string, required: true}
+  model: {type: string, required: true}
+  prompt_ref: {type: string, required: true}
+  payload: {type: string, default: ''}
+  session_ref: {type: string, default: ''}
+  result_schema_ref: {type: string, default: ''}
+  tool_policy_ref: {type: string, default: ''}
+outputs:
+  session-ref: {value: '{{ steps.invoke.output.data.session_ref }}'}
+  text: {value: '{{ steps.invoke.output.data.text }}'}
+  result: {value: '{{ steps.invoke.output.data.result }}'}
+  output-status: {value: '{{ steps.invoke.output.data.output_status }}'}
+  output-evidence: {value: '{{ steps.invoke.output.data.output_evidence }}'}
+  validation: {value: '{{ steps.invoke.output.data.validation }}'}
+  validation-error: {value: '{{ steps.invoke.output.data.validation_error }}'}
+steps:
+  - id: invoke
+    type: shell
+    # Finite outer transport envelope exceeds the supported host timer bound plus cleanup.
+    # Task budget remains the trusted parent's absolute deadline, never this envelope.
+    timeout: 2147480
+    strict: true
+    output_format: json
+    env:
+      EXECUTION_REF: '{{ inputs.execution_ref }}'
+      INVOCATION_KEY: '{{ inputs.invocation_key }}'
+      LOGICAL_GENERATION: '{{ inputs.logical_generation }}'
+      HARNESS: '{{ inputs.harness }}'
+      MODEL: '{{ inputs.model }}'
+      PROMPT_REF: '{{ inputs.prompt_ref }}'
+      PAYLOAD: '{{ inputs.payload }}'
+      SESSION_REF: '{{ inputs.session_ref }}'
+      RESULT_SCHEMA_REF: '{{ inputs.result_schema_ref }}'
+      TOOL_POLICY_REF: '{{ inputs.tool_policy_ref }}'
+    run: 'exec node --experimental-strip-types "$SPECKIT_WORKFLOW_DIR/scripts/invoke.ts"'

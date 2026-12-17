@@ -1,0 +1,42 @@
+schema_version: '1.0'
+workflow: {id: beta-native, name: Read-only investigation with conditional synthesis, version: 0.1.0}
+inputs: {}
+x-portable:
+  inputs: []
+  files: [agents/beta/settings.json, agents/beta/SKILL.md, agents/beta/prompt.md, agents/beta/mcp.json]
+  native:
+    research: {cwd: ., config: agents/beta/settings.json, mcp: agents/beta/mcp.json}
+steps:
+  - id: inquiry
+    type: do-while
+    condition: false
+    max_iterations: 2
+    steps:
+      - id: collect
+        type: prompt
+        integration: pi
+        model: fixture-model
+        prompt: |-
+          @native:research:investigator
+          PINNED_beta_PROMPT
+          Investigate the selected read-only catalog with the pinned skill.
+        capture: true
+        capture_max_bytes: 16384
+        timeout: 40
+  - id: decide
+    type: if
+    condition: '{{ steps.inquiry.status == "completed" }}'
+    then:
+      - id: synthesize
+        type: prompt
+        integration: pi
+        model: fixture-model
+        prompt: |-
+          @native:research:author
+          PINNED_beta_PROMPT
+          Synthesize this private collected evidence: {{ steps.collect.output.stdout }}
+          Explicitly report missing live qualification.
+        capture: true
+        capture_max_bytes: 16384
+        timeout: 40
+    else: []

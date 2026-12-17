@@ -1,0 +1,45 @@
+// Native resource selection, not a role language. All paths name exact Git blobs.
+import { basename, dirname, join } from 'node:path';
+import { assert } from "./validation.ts";
+import { object, path, digest } from './execution-contract.ts';
+export type NativeAuthority = { tools: string[]; mcpDigests: string[]; writePaths?: string[] };
+export function nativeConfiguration(step: any, files: {path:string;content:string}[], authority?: NativeAuthority) {
+  assert(authority && Array.isArray(authority.tools) && Array.isArray(authority.mcpDigests), 'Native Pi requires operator tool and MCP authority');
+  // Pi reads project sessionDir even before trust. Do not materialize executable
+  // project settings; native resources are selected explicitly from agentDir.
+  assert(files.every(f=>!f.path.split('/').includes('.pi')), 'Project .pi resources require a separate trust boundary');
+  assert(step.cwd === '.' || typeof step.cwd === 'string', 'Invalid native cwd');
+  if(step.cwd !== '.') path(step.cwd);
+  assert(step.cwd === '.' || files.some(f=>f.path.startsWith(step.cwd+'/')), 'Native cwd must exist in pinned resources');
+  path(step.config);
+  const get = (name:string) => { path(name); const file=files.find(f=>f.path===name); assert(file, 'Native resource not declared'); return file.content; };
+  const settings=JSON.parse(get(step.config));
+  object(settings,['skills','defaultTools']);
+  assert(Array.isArray(settings.skills) && settings.skills.length <= 16, 'Invalid native skills');
+  const skills=settings.skills.map((s:unknown)=>{ path(s); const name=join(dirname(step.config),s); get(name); assert(basename(name) === 'SKILL.md', 'Select explicit SKILL.md files'); return name; });
+  assert(Array.isArray(settings.defaultTools) && settings.defaultTools.every((t:unknown)=> typeof t==='string' && /^(read|native_edit|codemode|tool_search|mcp__[A-Za-z0-9_]+__[A-Za-z0-9_]+)$/.test(t) && authority.tools.includes(t)), 'Tool exceeds native operator ceiling');
+  const writable = step.writable ?? [];
+  assert(Array.isArray(writable) && writable.length <= 16, 'Invalid writable source selection');
+  for(const name of writable) {
+    path(name); get(name);
+    assert(authority.writePaths?.includes(name) && settings.defaultTools.includes('native_edit'), 'Source edit exceeds operator ceiling');
+    assert(name !== step.config && name !== step.mcp && !skills.includes(name), 'Cannot edit native configuration');
+  }
+  assert(!settings.defaultTools.includes('native_edit') || writable.length > 0, 'Edit tool requires explicit source paths');
+  let mcp:any = {mcpServers:{}};
+  if(step.mcp) {
+    mcp=JSON.parse(get(step.mcp)); object(mcp,['mcpServers']);
+    assert(authority.mcpDigests.includes(digest(mcp)), 'MCP configuration not authorized by operator digest');
+    assert(mcp.mcpServers && typeof mcp.mcpServers==='object' && !Array.isArray(mcp.mcpServers), 'Invalid MCP servers');
+    for(const [name,server] of Object.entries(mcp.mcpServers) as [string,any][]) {
+      assert(/^[A-Za-z0-9_]+$/.test(name), 'Invalid MCP server name');
+      object(server,['url','exposure','toolExposure','headers','description'],['url']);
+      assert(typeof server.url==='string' && /^https?:\/\//.test(server.url), 'Only operator-authorized HTTP MCP supported');
+      assert(!JSON.stringify(server).includes('!'), 'MCP command interpolation is forbidden');
+      // No server credentials are inherited from the host. Environment references
+      // are native Pi syntax, but only explicitly supplied session vars can resolve.
+    }
+  }
+  return {writable,cwd:step.cwd,config:step.config,mcpPath:step.mcp ?? null,skills,tools:settings.defaultTools as string[],mcp,
+    resources:files.map(f=>({path:f.path,digest:digest(f.content)}))};
+}

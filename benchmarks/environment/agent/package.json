@@ -1,0 +1,6 @@
+{
+  "name": "portable-benchmark-pi-runtime",
+  "private": true,
+  "packageManager": "pnpm@12.18.0",
+  "dependencies": { "@earendil-works/pi-coding-agent": "1.5.2" }
+}
