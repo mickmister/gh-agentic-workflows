@@ -107,7 +107,9 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
         WORKFLOW_TOOL_SOCKET: server.socket, WORKFLOW_TOOL_TOKEN: server.token,
         WORKFLOW_LAUNCH_CONFIG: await writeLaunchConfig(dir, fileURLToPath(new URL('./agent-tool-extension.ts', import.meta.url))) };
       for (const key of ['PATH', 'INFERENCE_BASE_URL', 'INFERENCE_API_KEY', 'CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'WORKFLOW_MODEL_METADATA']) if (process.env[key]) env[key] = process.env[key];
-        const output = await (options.process ?? agentTurnProcess)([fileURLToPath(new URL('./pi-launch.ts', import.meta.url)), '--mode', 'json', '--print', '--session', file,
+        // Canonical proof/results come from session.jsonl below. Text print
+        // avoids counting JSON delta-event framing as useful agent output.
+        const output = await (options.process ?? agentTurnProcess)([fileURLToPath(new URL('./pi-launch.ts', import.meta.url)), '--mode', 'text', '--print', '--session', file,
           ...(input.prior ? ['--resume'] : []), '--model', input.model], { cwd: dir, env, deadline: input.deadline,
           bytes: options.outputBytes, signal, prompt: input.payload ? input.prompt.text + '\n\nAuthored payload (JSON string):\n' + JSON.stringify(input.payload) : input.prompt.text });
         await writeFile(join(dir, 'capture.json'), JSON.stringify(output), { mode: 0o600 });
