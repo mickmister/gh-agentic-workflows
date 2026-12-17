@@ -1,3 +1,4 @@
+import { captureSource, writeCaptureFixtures } from './capture-fixture.ts';
 // Controlled HTTP/storage effects through production AWS SDK and GitHub adapter.
 // No live cloud, model inference, source publication or provider acceptance.
 import { admitActions, stageActionsHome } from '../src/remote-actions.ts';
@@ -295,16 +296,19 @@ test('bounded source check prepares frozen workspace once and propagates install
   const root = await mkdtemp(join(tmpdir(), 'form-check-'));
   try {
     for (const file of ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']) { await mkdir(join(root, file, '..'), { recursive: true }); await writeFile(join(root, file), 'fixture'); }
-    const calls: string[][] = [];
-    await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (command, args, _cwd, env) => { assert.equal(command, 'pnpm'); assert.equal(env.DEVFRAME_AGENT_TOKEN, undefined); assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined); calls.push(args); });
+    const calls: string[][] = []; await mkdir(join(root, 'invocation'));
+    await assert.rejects(checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), captureSource, async () => {}), /captures missing/);
+    const captured = await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), captureSource, async (command, args, _cwd, env) => { assert.equal(command, 'pnpm'); assert.equal(env.DEVFRAME_AGENT_TOKEN, undefined); assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined); calls.push(args); await writeCaptureFixtures(env.DEVFRAME_FORM_CAPTURE_DIR); });
+    assert.deepEqual(captured.source, captureSource);
     assert.deepEqual(calls[0], [...sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts']); assert.ok(calls.some(args => args.includes('webapp:build'))); assert.ok(calls.some(args => args.includes('form-description-code-blocks.spec.ts')));
-    for (const fail of ['install', 'webapp:build', 'vitest']) await assert.rejects(checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (_cmd, args) => { if (args.includes(fail)) throw Error('Controlled ' + fail + ' failure'); }), /failure/);
+    for (const fail of ['install', 'webapp:build', 'vitest']) await assert.rejects(checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), captureSource, async (_cmd, args) => { if (args.includes(fail)) throw Error('Controlled ' + fail + ' failure'); }), /failure/);
     // Real subprocess exit, not a mocked runner exception; no dependency install.
     await assert.rejects(runSourceCommand(process.execPath, ['-e', "console.error('concrete build failed');process.exit(23)"], root,
       { PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8' }, AbortSignal.timeout(30000)), /Source check failed \(23\).*concrete build failed/s);
     // Exercise the generated nested-pnpm wrapper with an existing harmless CLI.
-    await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), async (_cmd, _args, cwd, env) => {
+    await checkFormSource(root, join(root, 'invocation'), AbortSignal.timeout(30000), captureSource, async (_cmd, _args, cwd, env) => {
       await runSourceCommand('pnpm', [...sourcePnpmArgs, '--version'], cwd, env, AbortSignal.timeout(30000));
+      await writeCaptureFixtures(env.DEVFRAME_FORM_CAPTURE_DIR);
     });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

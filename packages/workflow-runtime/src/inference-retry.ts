@@ -38,9 +38,9 @@ export function retryableHttpStatus(status: number): boolean {
   return [408, 429, 500, 502, 503, 504, 520, 524, 529].includes(status);
 }
 export function transientFailure(error: string): boolean {
-  // Explicit account/billing intervention is terminal even inside a gateway
-  // response. auth_unavailable alone is not owner-action evidence.
-  if (/\b(owner_action_required|insufficient_quota|GoUsageLimitError|FreeUsageLimitError|billing|quota exceeded|out of budget|monthly usage limit reached|available balance|subscription_sharing_(?:usage|workplace_individual_usage)_limit_exceeded)\b/i.test(error)) return false;
+  // Deterministic billing/quota limits remain terminal, consistent with Pi.
+  // Unstructured owner_action_required text is not authenticated account state.
+  if (/\b(insufficient_quota|GoUsageLimitError|FreeUsageLimitError|billing|quota exceeded|out of budget|monthly usage limit reached|available balance|subscription_sharing_(?:usage|workplace_individual_usage)_limit_exceeded)\b/i.test(error)) return false;
   // Otherwise the outer HTTP status wins over embedded status/text. Never use
   // Pi's broad text classifier to turn 401/403/input failures into retries.
   const status = error.match(/^\s*(\d{3})\b/)?.[1];

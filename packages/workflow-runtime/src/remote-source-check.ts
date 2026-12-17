@@ -5,6 +5,7 @@ import { lstat, realpath, mkdir, writeFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve, dirname, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { beginCaptures, finishCaptures, discardCaptures, validateCaptureSource, type CaptureSource } from './remote-captures.ts';
 const exec = promisify(execFile);
 export const formCheck = 'devframe:github-ultimate-form';
 export const sourcePnpmArgs = ['--store-dir', '/var/tmp/vibe-kanban/worktrees/.pnpm-store/v11', '--cache-dir', '/home/vkuser/.cache/pnpm'];
@@ -42,14 +43,19 @@ export function formBrowserArgs(feature: boolean) {
   return ['exec', 'playwright', 'test', feature ? 'form-description-code-blocks.spec.ts' : 'reviews.spec.ts',
     '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing'];
 }
-export async function checkFormSource(directory: string, home: string, signal: AbortSignal, run?: Run) {
+export async function checkFormSource(directory: string, home: string, signal: AbortSignal, source: CaptureSource, run?: Run) {
+  validateCaptureSource(source);
   const root = await realpath(directory);
   await required(root, ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']);
   const env = await environment(home), invoke = run ?? ((command, args, cwd, env) => runSourceCommand(command, args, cwd, env, signal));
   for (const args of [...preparation,
     ['exec', 'vitest', 'run', 'tests/form-description-code-blocks.test.ts', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
-    formBrowserArgs(true),
   ]) await invoke('pnpm', [...sourcePnpmArgs, ...args], root, env);
+  const capture = await beginCaptures(home, source);
+  try {
+    await invoke('pnpm', [...sourcePnpmArgs, ...formBrowserArgs(true)], root, { ...env, DEVFRAME_FORM_CAPTURE_DIR: capture.directory });
+    return await finishCaptures(capture);
+  } catch (error) { await discardCaptures(capture); throw error; }
 }
 /** Read-only baseline qualification: no feature files are created or waived in
  * the contribution check. Continue existing checks to report all baseline
@@ -74,6 +80,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.argv[2] === '--baseline') {
       const report = await qualifyFormBaseline(process.cwd(), process.env.HOME!, signal);
       if (report.some(row => !row.passed)) process.exitCode = 1;
-    } else await checkFormSource(process.cwd(), process.env.HOME!, signal);
+    } else throw Error('Feature checks require trusted vector-bound invocation');
   } catch (error) { console.error(error instanceof Error ? error.message : 'Source check failed'); process.exitCode = 1; }
 }

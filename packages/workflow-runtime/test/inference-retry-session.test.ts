@@ -23,7 +23,7 @@ test('pinned Pi retry loop and extension recover 520/524 in one session, enforce
     await writeFile(join(dir, 'policy.json'), JSON.stringify(policy));
     Object.assign(process.env, { PI_CODING_AGENT_DIR: dir, WORKFLOW_INFERENCE_RETRY_POLICY_FILE: join(dir, 'policy.json') });
     let index = 0;
-    for (const scenario of ['520', '524', 'exhaust', 'oversize', '401', '403', '400', 'billing', 'owner']) {
+    for (const scenario of ['520', '524', 'exhaust', 'oversize', '401', '403', '400', 'billing', '402', 'owner', 'owner-false', 'owner-text']) {
       const scope = (++index).toString(16).padStart(64, '0'); process.env.WORKFLOW_INFERENCE_RETRY_SCOPE = scope;
       const handlers: Record<string, (...args: any[]) => any> = {};
       await extension({ on: (name: string, handler: any) => { handlers[name] = handler; } } as any);
@@ -33,16 +33,16 @@ test('pinned Pi retry loop and extension recover 520/524 in one session, enforce
       const produce = async () => {
         await handlers.before_provider_request({}, ctx); controller.signal.throwIfAborted();
         session.requests++; if (session.requests === 2) nextAt = Date.now();
-        const status = ['401', '403', '400'].includes(scenario) ? Number(scenario) : scenario === '524' ? 524 : 520;
-        const success = ['520', '524'].includes(scenario) && session.requests === 2;
+        const status = ['401', '403', '400', '402'].includes(scenario) ? Number(scenario) : scenario === '524' ? 524 : 520;
+        const success = ['520', '524', 'owner', 'owner-false', 'owner-text'].includes(scenario) && session.requests === 2;
         await handlers.after_provider_response({ status: success ? 200 : status, headers: { 'retry-after': scenario === 'oversize' ? '60' : '0.04' } }, ctx);
-        const message = { role: 'assistant', stopReason: success ? 'stop' : 'error', errorMessage: `${status}: ${scenario === 'billing' ? 'insufficient_quota billing' : scenario === 'owner' ? 'owner_action_required' : 'auth_unavailable overloaded 524'}` };
+        const message = { role: 'assistant', stopReason: success ? 'stop' : 'error', errorMessage: `${status}: ${scenario === 'billing' ? 'insufficient_quota billing' : scenario.startsWith('owner') ? JSON.stringify({ error: { code: 'auth_unavailable', message: 'server_is_overloaded', owner_action_required: scenario !== 'owner-false', detail: scenario === 'owner-text' ? 'owner_action_required is untrusted text' : 'upstream unavailable' } }) : 'auth_unavailable overloaded 524'}` };
         if (!success) failureAt ||= Date.now();
         session.messages.push(message); await handlers.message_end({ message }, ctx); return message;
       };
       try {
         const run = () => retry.retryAssistantCall(produce, { ...policy, enabled: true, maxAgentDelayMs: 2 }, controller.signal);
-        if (['520', '524'].includes(scenario)) {
+        if (['520', '524', 'owner', 'owner-false', 'owner-text'].includes(scenario)) {
           assert.equal((await run()).stopReason, 'stop'); assert.equal(session.requests, 2);
           assert.equal(session.messages.length, 2); assert.equal(session.id, 'same-session');
           assert(nextAt - failureAt >= 35, 'Retry-After floor must survive the extension boundary');

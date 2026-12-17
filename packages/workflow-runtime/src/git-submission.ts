@@ -167,7 +167,7 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         for (const entry of bundle.entries) {
           const member = this.member(entry.member); let passed = false, stdout = '', stderr = '';
           try { const result = member.check.length === 1 && member.check[0] === formCheck
-            ? (await checkFormSource(member.directory, this.options.home, this.options.signal), { stdout: 'Frozen dependency preparation, form tests, UI policy, static/build and browser scenarios passed', stderr: '' })
+            ? { stdout: JSON.stringify({ passed: 'Frozen dependency preparation, form tests, UI policy, static/build and browser scenarios', captures: await checkFormSource(member.directory, this.options.home, this.options.signal, { bundle: identity, member: entry.member, repository: entry.repository, candidate: entry.tip }) }), stderr: '' }
             : await exec(member.check[0], member.check.slice(1), { cwd: member.directory, env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, timeout: 60000, maxBuffer: 128000, signal: this.options.signal });
             stdout = result.stdout; stderr = result.stderr; await this.clean(member, entry.tip); passed = true;
           } catch (error: any) { stdout = error.stdout ?? ''; stderr = error.stderr || error.message; }
