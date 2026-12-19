@@ -25,7 +25,9 @@ export const agentInvocationOutput = z.strictObject({
   validation: z.enum(['not-requested', 'valid', 'invalid']).default('not-requested'),
   validation_error: z.string().max(2000).default(''),
 }).superRefine((value, context) => {
-  if (value.output_status === 'inline' ? !value.text.trim() : value.text !== '' || value.result !== null || !value.output_evidence)
-    context.addIssue({ code: 'custom', message: 'Inline output requires nonempty prose; overflow requires unavailable inline text/result and exact evidence' });
+  // Inline text is optional commentary. Result authority is checked against the
+  // durable seal by the service, including when submission is missing/invalid.
+  if (value.output_status === 'overflow' && (value.text !== '' || !value.output_evidence))
+    context.addIssue({ code: 'custom', message: 'Overflow requires unavailable inline commentary and exact evidence' });
 });
 export type AgentInvocationInput = z.infer<typeof agentInvocationInput>;

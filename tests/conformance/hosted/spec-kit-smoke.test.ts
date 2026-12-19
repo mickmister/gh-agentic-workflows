@@ -45,6 +45,7 @@ test("real pinned engine dispatches built-in Pi to three native agents; rejected
   const base = await mkdtemp(join(tmpdir(), "smoke-native-")), previous = { ...process.env };
   let rejected = false;
   const turns = new Map<string, number>();
+  const fixtureErrors: unknown[] = [];
   const calls: Record<SmokeRole, any[]> = {
     planner: [{ area: "help" }, { area: "source", operation: "write", args: { path: "plan.md", content: "# Plan\nTest ASCII slug behavior, observe RED, implement, verify GREEN, commit.\n" } }],
     implementer: [{ area: "help" }, { area: "source", operation: "read", args: { path: "plan.md" } },
@@ -53,11 +54,13 @@ test("real pinned engine dispatches built-in Pi to three native agents; rejected
       { area: "source", operation: "commit", args: { message: "test: normalize slugs (AI-authored)" } }],
     reviewer: [{ area: "help" }, ...["plan.md", "slug.ts", "slug.test.ts"].map(path => ({ area: "source", operation: "read", args: { path } })), { area: "source", operation: "test" }],
   };
-  const server = createServer(async (req, res) => {
+  const server = createServer((req, res) => { void (async () => {
     let body = ""; for await (const chunk of req) body += chunk;
     const payload = JSON.parse(body), text = JSON.stringify(payload.messages);
     const role = roles.find(role => text.includes(`assigned ${role},`))!;
-    assert(role); assert.equal(payload.tools.length, 1); assert.equal(payload.tools[0].function.name, "workspace_operation");
+    assert(role);
+    assert.deepEqual(payload.tools.map((tool: any) => tool.function.name), ["workspace_operation"],
+      "Smoke bridge implements workspace operations only; no submission or delegation capability");
     const key = `${rejected}/${role}`, turn = turns.get(key) ?? 0; turns.set(key, turn + 1);
     const call = calls[role][turn];
     const result = role === "reviewer" ? { verdict: rejected ? "reject" : "accept", findings: rejected ? ["Synthetic blocking finding"] : [], summary: "Inspected actual fixture and tests" } : { status: "complete", summary: "Assignment complete" };
@@ -67,7 +70,12 @@ test("real pinned engine dispatches built-in Pi to three native agents; rejected
     for (const chunk of [{ choices: [{ index: 0, delta, finish_reason: null }] }, { choices: [{ index: 0, delta: {}, finish_reason: call ? "tool_calls" : "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }])
       res.write(`data: ${JSON.stringify({ id: "fixture", object: "chat.completion.chunk", created: 1, model: "fixture", ...chunk })}\n\n`);
     res.end("data: [DONE]\n\n");
-  });
+  })().catch(error => {
+    fixtureErrors.push(error);
+    // Complete the transport promptly and retain the original assertion for the test.
+    if (!res.headersSent) res.writeHead(400, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Smoke provider fixture failed" } }));
+  }); });
   await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
   try {
     Object.assign(process.env, { INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: "test", CF_ACCESS_CLIENT_ID: "test", CF_ACCESS_CLIENT_SECRET: "test", WORKFLOW_MODEL: "fixture" });
@@ -80,6 +88,7 @@ test("real pinned engine dispatches built-in Pi to three native agents; rejected
       const result = await promisifiedEngine(here("../../../toolchains/spec-kit/.venv/bin/specify"), yaml, root, {
         ...process.env, HOME: root, SMOKE_ROOT: root, SMOKE_EXECUTION: `fixture/repo/${rejected ? 2 : 1}-1`, SMOKE_RUNNER: here("spec-kit-smoke.ts"), SPECKIT_INTEGRATION_PI_EXECUTABLE: here("spec-kit-smoke-pi.ts"),
       });
+      assert.deepEqual(fixtureErrors, [], "Provider fixture assertions failed: " + fixtureErrors.map(String).join("; "));
       assert.equal(result.code, rejected ? 1 : 0, result.stdout + result.stderr);
       const runs = await readdir(join(root, ".specify/workflows/runs")); assert.equal(runs.length, 1);
       const history = await smokeHistory(root);

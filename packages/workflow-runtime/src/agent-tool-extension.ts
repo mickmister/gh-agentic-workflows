@@ -4,7 +4,11 @@ import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { agentResultInput, agentResultDescription } from "../../workflow-tools/src/agent-result.ts";
 
 export default function(pi: ExtensionAPI) {
-  const names = ["workspace_operation", "agent_result_submit"];
+  registerAgentTools(pi, ["workspace_operation", "agent_result_submit"]);
+}
+
+/** Trusted host selection must match the authenticated bridge's implemented tools. */
+export function registerAgentTools(pi: ExtensionAPI, names: readonly ("workspace_operation" | "agent_result_submit")[]) {
   for (const name of names) pi.registerTool(defineTool({ name, label: name, executionMode: "sequential",
     description: name === "agent_result_submit" ? agentResultDescription : name === "workspace_operation"
       ? "Execute a workspace capability. First call {area:'help'} for actual operations and authority. You decide workflow semantics from instructions/artifacts; tool successes never imply methodology approval."

@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { invocationFixture } from '../../workflow-tools/test/agent-invocation.test.ts';
 import { AgentInvocationService } from '../../workflow-tools/src/agent-invocation.ts';
 import { piAgentTurnHost, serveAgentInvocation, verifyAgentTurn } from '../src/agent-invocation.ts';
@@ -14,6 +15,8 @@ import { agentTurnProcess } from '../src/agent-turn-process.ts';
 test('native installed package invokes fresh, continued and independent Pi sessions with retained replay', { skip: !process.env.SPECKIT_CLI, timeout: 120000 }, async () => {
   const root = await mkdtemp(join(process.env.AGENT_INVOCATION_EVIDENCE ?? tmpdir(), 'agent-turn-'));
   const previous = { ...process.env }, requests: any[] = []; let holdProvider = false, canceledConnection = false;
+  let commentary = '';
+  let submitted = { summary: 'sealed' };
   const server = createServer(async (req, res) => {
     let body = ''; for await (const part of req) body += part;
     const payload = JSON.parse(body); requests.push(payload);
@@ -23,7 +26,7 @@ test('native installed package invokes fresh, continued and independent Pi sessi
     const last = payload.messages.findLastIndex((m: any) => m.role === 'user');
     const done = payload.messages.slice(last + 1).some((m: any) => m.role === 'tool');
     if (done) assert(JSON.stringify(payload.messages.at(-1)).includes('receipt'));
-    const delta = done ? { role: 'assistant', content: 'loopback ordinary prose' } : { role: 'assistant', tool_calls: [{ index: 0, id: 'submit', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: { summary: 'sealed' } }) } }] };
+    const delta = done ? { role: 'assistant', content: commentary } : { role: 'assistant', tool_calls: [{ index: 0, id: 'submit', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: submitted }) } }] };
     res.end(`data: ${JSON.stringify({ id: 'loopback', choices: [{ index: 0, delta, finish_reason: done ? 'stop' : 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
@@ -48,8 +51,15 @@ test('native installed package invokes fresh, continued and independent Pi sessi
       const file = join(project, 'parent.yml'); await writeFile(file, yaml);
       const outcome = JSON.parse(await cli(['workflow', 'run', file, '--json']));
       assert.equal(outcome.status, 'completed', JSON.stringify(outcome));
+      const checkpoint = JSON.parse(await readFile(join(project, '.specify/workflows/runs', outcome.run_id, 'state.json'), 'utf8'));
+      const output = checkpoint.step_results['any-authored-label'].output;
+      const row = [...f.records.values()].find(row => row.value.receipt.resolved.intent.input.invocation_key === key)!;
+      const retained = row.value.receipt.result!;
+      for (const field of ['session_ref', 'result', 'result_receipt', 'text', 'output_status', 'output_evidence', 'validation', 'validation_error']) {
+        assert.deepEqual(output[field.replaceAll('_', '-')], retained[field], `installed resource preserves ${field}`);
+      }
       const [ref, text] = (await readFile(join(project, 'received.txt'), 'utf8')).split('\n');
-      assert.equal(text, 'loopback ordinary prose'); return ref;
+      assert.equal(text, ''); return ref;
     };
     const first = await run('first', '', 'first dynamic payload'); assert.equal(requests.length, 2);
     const sealed = f.records.get(first.slice(8))!.value.sealedResult!;
@@ -61,12 +71,38 @@ test('native installed package invokes fresh, continued and independent Pi sessi
     assert(JSON.stringify(requests[2].messages).includes('second dynamic payload'));
     await assert.rejects(run('first', '', 'conflicting payload'));
     assert.equal(requests.length, 6);
-    assert(requests[2].messages.some((message: any) => message.role === 'assistant' && JSON.stringify(message.content).includes('loopback ordinary prose')), 'provider sees previous conversation');
+    assert(requests[2].messages.some((message: any) => message.role === 'tool' && message.content.includes('receipt')), 'provider sees previous receipt');
+    const firstRows = (await readFile(join(root, 'sessions', first.slice(8), 'session.jsonl'), 'utf8')).trimEnd().split('\n').map(line => JSON.parse(line));
+    const finals = firstRows.filter(row => row.type === 'message' && row.message?.role === 'assistant' && row.message.stopReason === 'stop');
+    assert.equal(finals.length, 2); assert(finals.every(row => row.message.content.length === 0), 'real pinned Pi persisted empty native finals');
     assert(!requests[4].messages.some((message: any) => message.role === 'assistant'), 'independent session has no inherited messages');
     assert(!JSON.stringify(requests.map(request => request.tools)).includes('workspace_workers'));
     const firstHeader = JSON.parse((await readFile(join(root, 'sessions', first.slice(8), 'session.jsonl'), 'utf8')).split('\n')[0]);
     const independentHeader = JSON.parse((await readFile(join(root, 'sessions', independent.slice(8), 'session.jsonl'), 'utf8')).split('\n')[0]);
     assert.notEqual(firstHeader.id, independentHeader.id);
+    // Submission precedes the oversized optional commentary. Exercise the actual
+    // installed resource, not just a schema parse or the service return value.
+    commentary = 'durable commentary 🧪\n'.repeat(10000);
+    submitted = { summary: 'full structured payload 🧪'.repeat(7000) };
+    const oversized = await run('sealed-overflow');
+    const output = f.records.get(oversized.slice(8))!.value.receipt.result!;
+    assert.equal(output.output_status, 'overflow'); assert.equal(output.text, '');
+    assert.equal(output.validation, 'not-requested'); assert.deepEqual(output.result, submitted);
+    assert.deepEqual(output.result_receipt, f.records.get(oversized.slice(8))!.value.sealedResult!.receipt);
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    assert.deepEqual(output.output_evidence, { text_bytes: Buffer.byteLength(commentary), text_sha256: sha(commentary),
+      result_bytes: Buffer.byteLength(JSON.stringify(submitted)), result_sha256: sha(JSON.stringify(submitted)) });
+    const transcript = await readFile(join(root, 'sessions', oversized.slice(8), 'session.jsonl'), 'utf8');
+    const final = JSON.parse(transcript.trimEnd().split('\n').at(-1)!);
+    assert.equal(final.message.content.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n'), commentary);
+    const before = requests.length;
+    assert.equal(await run('sealed-overflow'), oversized); assert.equal(requests.length, before);
+    commentary = ''; submitted = { summary: 'continued after overflow' };
+    assert.equal(await run('after-overflow', oversized), oversized);
+    assert.equal(requests.length, before + 2);
+    const continuedTranscript = await readFile(join(root, 'sessions', oversized.slice(8), 'session.jsonl'), 'utf8');
+    assert(continuedTranscript.startsWith(transcript), 'complete overflow prefix survives continuation');
+    assert.deepEqual(f.records.get(oversized.slice(8))!.value.receipt.result, output, 'origin result is not lost on continuation');
     // Public engine timeout in a private fixture copy: outer timeout kills exec client,
     // disconnect reaches service, owned in-flight Pi is stopped. Maintained package unchanged.
     const cancelPackage = join(root, 'cancel-package');
@@ -250,7 +286,7 @@ test('large-output durable overflow retains native evidence and supports explici
   } finally { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); process.env = previous; }
 });
 
-test('current-turn verifier rejects old success, model mismatch, empty result and changed prefix', () => {
+test('current-turn verifier accepts optional empty commentary but rejects old success, identity/model mismatch, interruption and changed prefix', () => {
   const id = '11111111-1111-4111-8111-111111111111';
   const line = (value: object) => JSON.stringify(value) + '\n';
   const header = line({ type: 'session', id });
@@ -259,7 +295,12 @@ test('current-turn verifier rejects old success, model mismatch, empty result an
   const prior = header + user + assistant('old');
   assert.throws(() => verifyAgentTurn(prior + user, prior, 'fixture', id));
   assert.throws(() => verifyAgentTurn(prior + user + assistant('new', 'other'), prior, 'fixture', id), /model/);
-  assert.throws(() => verifyAgentTurn(prior + user + assistant(' '), prior, 'fixture', id), /Empty/);
+  assert.equal(verifyAgentTurn(prior + user + assistant(''), prior, 'fixture', id).text, '');
+  assert.throws(() => verifyAgentTurn(prior + user + assistant('', 'fixture', 'aborted'), prior, 'fixture', id), /finish normally/);
+  assert.throws(() => verifyAgentTurn(prior + user + assistant('', 'fixture', 'error'), prior, 'fixture', id), /finish normally/);
+  assert.throws(() => verifyAgentTurn(prior + user + assistant('', 'fixture', 'aborted') + assistant(''), prior, 'fixture', id), /cancellation/);
+  assert.throws(() => verifyAgentTurn(prior + user + assistant(''), prior, 'fixture', '22222222-2222-4222-8222-222222222222'), /identity/);
+  assert.throws(() => verifyAgentTurn(prior + user + user + assistant(''), prior, 'fixture', id), /one current user/);
   assert.throws(() => verifyAgentTurn(header + user + assistant('new'), prior, 'fixture', id), /prefix/);
   assert.equal(verifyAgentTurn(prior + user + assistant('recovered', 'fixture', 'error') + assistant('new'), prior, 'fixture', id).text, 'new');
 });

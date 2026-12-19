@@ -41,7 +41,8 @@ export function verifyAgentTurn(text: string, prior: string | undefined, model: 
   if (messages.some(message => message.model !== model)) throw new Error('Current turn model mismatch');
   const last = messages.at(-1);
   const result = last.content.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n');
-  if (!result.trim()) throw new Error('Empty current turn'); // Inline byte budgeting belongs to durable settlement.
+  // Text is optional commentary, not completion authority. The host must still
+  // read and validate the durable submission, even when this is empty.
   return { nativeId: header.id as string, text: result as string };
 }
 

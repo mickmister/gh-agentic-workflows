@@ -46,8 +46,10 @@ The sealed object and receipt remain exact even when stdout commentary is verbos
 Commentary above 128000 UTF-8 bytes uses `output-status: overflow`: empty inline
 `text` plus exact text/result byte counts and digests, while the submitted `result`
 is preserved. Complete commentary remains in private native transcripts; this
-preview policy does not invalidate a valid submission. Process stdout/stderr spool
-to complete private logs. Source/Git/check evidence exposes offset/length character
+preview policy does not invalidate a valid submission. Consumers must check the
+sealed payload, matching receipt and validation independently of `output-status`;
+overflow alone is not submission failure, and does not repair a missing or invalid
+seal. Process stdout/stderr spool to complete private logs. Source/Git/check evidence exposes offset/length character
 windows with explicit next/total metadata. Identical retrieval never replays work.
 Current JSON authority consumers still materialize complete objects in memory;
 OS, S3, pinned engine and provider limits remain external constraints, not promises
@@ -93,8 +95,9 @@ Portable restoration is not delivered.
 
 The host adapter uses existing configurePi, pinned launcher/retry extension,
 NativeCapture, verifyNative and scoped serveTools. It checks exact prior prefix,
-native identity, one current user turn, requested model, normal settlement and
-nonempty current text. Parent deadline/cancellation/output bounds apply. The public
+native identity, one current user turn, requested model and normal settlement.
+Current commentary may be empty, including native terminal `content: []`.
+Parent deadline/cancellation/output bounds apply. The public
 shell timeout is an explicit finite transport envelope (2147480 seconds), not the
 methodology budget. Pi preflights parents beyond its supported timer envelope
 (2147470000ms remaining); it never resets the absolute parent deadline. The client

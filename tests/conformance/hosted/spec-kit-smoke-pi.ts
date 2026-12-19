@@ -30,7 +30,7 @@ try {
   for (const key of ["PATH", "INFERENCE_BASE_URL", "INFERENCE_API_KEY", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "WORKFLOW_MODEL"])
     if (process.env[key]) env[key] = process.env[key];
   Object.assign(env, { HOME: dir, PI_CODING_AGENT_DIR: dir, WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token, WORKSPACE_AGENT_ROLE: "worker" });
-  env.WORKFLOW_LAUNCH_CONFIG = await writeLaunchConfig(dir, fileURLToPath(new URL('../../../packages/workflow-runtime/src/agent-tool-extension.ts', import.meta.url)));
+  env.WORKFLOW_LAUNCH_CONFIG = await writeLaunchConfig(dir, fileURLToPath(new URL('./spec-kit-smoke-extension.ts', import.meta.url)));
   child = spawn(process.execPath, [fileURLToPath(new URL("../../../packages/workflow-runtime/src/pi-launch.ts", import.meta.url)), "--mode", "json", "--print", "--session", nativeFile],
     { cwd: tools.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let bytes = 0;
