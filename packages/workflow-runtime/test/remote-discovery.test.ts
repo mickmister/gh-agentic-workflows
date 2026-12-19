@@ -80,7 +80,13 @@ test('clean Actions TS staging + published nugs discovers different repository/b
       const client = new Client({ name: 'contextual-fixture', version: '1' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
       const transport = new StdioClientTransport({ command: process.execPath, args: ['--experimental-strip-types', new URL('../src/remote-stdio-main.ts', import.meta.url).pathname, '--account-env'],
         cwd: join(root, workspace), env: { ...env, PATH: env.PATH ?? '', DEVFRAME_CONNECTION_JSON: shared, DEVFRAME_AGENT_TOKEN: 'classic-controlled', AWS_ENDPOINT_URL_S3: 'https://private.invalid', AWS_DEFAULT_REGION: 'auto', S3_CACHE_BUCKET: 'private', AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' }, stderr: 'pipe' });
-      try { await client.connect(transport); assert.equal((await client.listTools()).tools.length, 6); } finally { await client.close(); }
+      try {
+        await client.connect(transport);
+        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), [
+          'workflow_list', 'workflow_describe', 'workflow_validate', 'workflow_run', 'workflow_status',
+          'workflow_evidence', 'workflow_read', 'workflow_write', 'workflow_publish',
+        ].sort());
+      } finally { await client.close(); }
     }
     assert.notEqual(contexts[0].context.workspace_ref, contexts[1].context.workspace_ref);
     await assert.rejects(publishedWorkspaceContext(root, env), /attachment/);
