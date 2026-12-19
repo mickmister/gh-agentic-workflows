@@ -5,5 +5,10 @@
     "definition": "agent-workflows/remote-development/workflow.yml",
     "resources": ["agent-workflows/remote-development/roles/implement.md", "agent-workflows/remote-development/roles/review.md", "agent-workflows/remote-development/policies/implementer.json", "agent-workflows/remote-development/policies/reviewer.json", "agent-workflows/remote-development/schemas/review.json"],
     "execution": { "adapter": "git-development", "capabilities": ["agent-invoke", "source-git-read", "source-git-write", "source-git-publish"] }
+  }, {
+    "descriptor": { "id": "plan-review", "title": "Packet-only plan review", "interfaceEncoding": "spec-kit-native", "inputSchema": { "packet": { "type": "string" } }, "outputSchema": {}, "capabilities": ["agent-invoke"], "effects": "read", "qualification": ["Parent activation requires inspection of three distinct native sessions and matching per-turn result receipts; engine completion is not product acceptance"] },
+    "definition": "agent-workflows/plan-review/workflow.yml",
+    "resources": ["agent-workflows/plan-review/roles/critique.md", "agent-workflows/plan-review/roles/reconcile.md", "agent-workflows/plan-review/roles/final.md", "agent-workflows/plan-review/policies/reader.json", "agent-workflows/plan-review/schemas/review.json"],
+    "execution": { "adapter": "native-read", "capabilities": ["agent-invoke"] }
   }]
 }

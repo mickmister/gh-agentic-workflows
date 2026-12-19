@@ -1,0 +1,63 @@
+schema_version: '1.0'
+workflow:
+  id: plan-review
+  name: Packet-only independent plan review
+  version: 0.1.0
+inputs:
+  execution: {type: string, required: true}
+  model: {type: string, required: true}
+  packet: {type: string, required: true}
+steps:
+  - id: critique
+    type: workflow
+    workflow: agent-invocation
+    input:
+      execution_ref: '{{ inputs.execution }}'
+      invocation_key: critique
+      logical_generation: initial
+      harness: pi
+      model: '{{ inputs.model }}'
+      prompt_ref: agent-workflows/plan-review/roles/critique.md
+      tool_policy_ref: agent-workflows/plan-review/policies/reader.json
+      result_schema_ref: agent-workflows/plan-review/schemas/review.json
+      payload: '{{ inputs.packet }}'
+  - id: reconcile
+    type: workflow
+    workflow: agent-invocation
+    input:
+      execution_ref: '{{ inputs.execution }}'
+      invocation_key: reconcile
+      logical_generation: initial
+      harness: pi
+      model: '{{ inputs.model }}'
+      prompt_ref: agent-workflows/plan-review/roles/reconcile.md
+      tool_policy_ref: agent-workflows/plan-review/policies/reader.json
+      result_schema_ref: agent-workflows/plan-review/schemas/review.json
+      payload: |
+        ORIGINAL IMMUTABLE PACKET:
+        {{ inputs.packet }}
+        FIRST AUTHORED CRITIQUE:
+        {{ steps.critique.output.result }}
+        FIRST TURN TEXT (commentary, not a result contract):
+        {{ steps.critique.output.text }}
+  - id: final
+    type: workflow
+    workflow: agent-invocation
+    input:
+      execution_ref: '{{ inputs.execution }}'
+      invocation_key: final
+      logical_generation: initial
+      harness: pi
+      model: '{{ inputs.model }}'
+      prompt_ref: agent-workflows/plan-review/roles/final.md
+      tool_policy_ref: agent-workflows/plan-review/policies/reader.json
+      result_schema_ref: agent-workflows/plan-review/schemas/review.json
+      payload: |
+        ORIGINAL IMMUTABLE PACKET:
+        {{ inputs.packet }}
+        FIRST AUTHORED CRITIQUE:
+        {{ steps.critique.output.result }}
+        RECONCILIATION AND DISCUSSION QUESTIONS:
+        {{ steps.reconcile.output.result }}
+        RECONCILIATION TEXT (commentary, not a result contract):
+        {{ steps.reconcile.output.text }}

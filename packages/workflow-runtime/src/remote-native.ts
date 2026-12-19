@@ -3,6 +3,7 @@
 import { NativeFailure, retainNativeFailure } from './native-failure.ts';
 import { Ajv } from 'ajv';
 import { AgentResult } from '../../workflow-tools/src/agent-result.ts';
+import { managedReview, type ManagedReviewTurn } from './managed-review.ts';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { retainedCommand } from './retained-command.ts';
@@ -50,7 +51,10 @@ export async function runRemoteDevelopment(options: {
   if (!settings) throw Error('Remote native settings required');
   const readOnly = settings.adapter === 'native-read';
   if (!readOnly && !options.members) throw Error('Remote Git development requires per-member commit submission mechanics');
-  if (readOnly) validateManagedGraph(options.graph, spec.intent.workflow, 'native-read', spec.resources.map(pin => pin.path));
+  if (readOnly) {
+    if (settings.sources.length || spec.resolved.sources.length) throw Error('Native readers cannot receive source authority');
+    validateManagedGraph(options.graph, spec.intent.workflow, 'native-read', spec.resources.map(pin => pin.path));
+  }
   if (!readOnly && spec.intent.workflow !== 'development') throw Error('Development adapter requires development contract');
   const source = settings.sources[0] ?? { member: 'none', repository: 'none/none', branch: 'none', check: ['false'] }, retainedSource = spec.resolved.sources[0];
   if (!readOnly && (source.member !== retainedSource.repo || source.repository !== retainedSource.repository)) throw Error('Native source settings mismatch');
@@ -124,8 +128,10 @@ export async function runRemoteDevelopment(options: {
         || checkpoint.inputs?.execution !== execution || checkpoint.workflow_id !== spec.intent.workflow || checkpoint.status !== 'completed') throw Error('Native managed graph evidence incomplete');
       const origins = [...observedOrigins];
       if (!origins.length) throw Error('Managed graph must invoke a native agent');
+      if (spec.intent.workflow === 'plan-review' && (origins.length !== 3 || observedInvocations.size !== 3)) throw Error('Three distinct review sessions required');
       for (const origin of origins) { const row = (await authority.records.read(origin))!; await host.prior(origin, row.value.session!); }
-      // Every consumed turn must seal independently, including turns on reused origins.
+      const turns: ManagedReviewTurn[] = [];
+      // Every consumed turn must seal independently, including reused origins.
       for (const [invocation, origin] of observedInvocations) {
         const row = await authority.records.read(invocation), value = row?.value;
         const input = value?.receipt.resolved.intent.input;
@@ -153,12 +159,28 @@ export async function runRemoteDevelopment(options: {
         const sealed = await new AgentResult(binding, { async read() { return value.sealedResult; }, async write() { throw Error('Read only'); } },
           payload => { if (validator && !validator(payload)) throw Error('Invalid managed result schema'); }, signal).read();
         const output = value.receipt.result;
+        // Overflow is an explicit unavailable inline projection, not a missing seal.
+        const overflow = output?.output_status === 'overflow';
         if (!sealed || !output || digest(output.result_receipt) !== digest(sealed.receipt)
           || digest(output.result) !== digest(sealed.payload) || output.session_ref !== `session:${origin}`
           || output.validation !== (schema ? 'valid' : 'not-requested')) throw Error('Managed result pending/inconsistent: submission receipt required');
+        if (overflow) {
+          const evidence = z.strictObject({ text_bytes: z.number().int().nonnegative().safe(), text_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+            result_bytes: z.number().int().nonnegative().safe(), result_sha256: z.string().regex(/^[a-f0-9]{64}$/) }).parse(output.output_evidence);
+          const authored = JSON.stringify(sealed.payload);
+          if (output.text !== '' || evidence.result_bytes !== Buffer.byteLength(authored)
+            || evidence.result_sha256 !== createHash('sha256').update(authored).digest('hex')) throw Error('Invalid managed overflow evidence');
+        }
+        if (typeof input.invocation_key !== 'string' || typeof input.prompt_ref !== 'string'
+          || typeof input.payload !== 'string' || typeof output.text !== 'string') throw Error('Invalid managed turn projection');
+        turns.push({ invocation, origin, role: input.invocation_key, prompt: input.prompt_ref, schema: schema?.pin ?? null,
+          resources: input.resources ?? [], completion: value.completion,
+          payload: input.payload, text: output.text, result: z.json().parse(sealed.payload), receipt: sealed.receipt,
+          status: overflow ? 'overflow' : 'complete', evidence: output.output_evidence ?? null });
       }
       const parent = (await authority.records.read(execution))!;
-      return { ...parent.value.receipt.result, nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
+      return { ...parent.value.receipt.result, managedReview: managedReview(spec.intent.input.packet ?? null, turns),
+        nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
         sourceEffects: 'none', native: { execution, runId: result.runId, checkpointDigest: digest(checkpoint), independentSessions: origins } };
     }
     const delivery = facts.delivery as Record<string, unknown> | undefined, check = facts.check as Record<string, unknown> | undefined, review = facts.review as Record<string, unknown> | undefined;
