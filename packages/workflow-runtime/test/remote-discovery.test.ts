@@ -48,9 +48,11 @@ test('clean Actions TS staging + published nugs discovers different repository/b
       const current = JSON.parse(execFileSync(process.execPath, [cli, 'documents', 'read', '--name', 'workspace/manifest.json', '--config', config], { env, cwd: directory, encoding: 'utf8' }));
       assert.ok(current.document.version);
       const manifestFile = join(root, workspace + '-manifest.json');
-      await writeFile(manifestFile, JSON.stringify({ schema_version: 1, workspace, observed_at: new Date().toISOString(), repositories: [{ path: 'app', publication: 'unverified', dirty: false,
+      const manifestText = JSON.stringify({ schema_version: 1, workspace, observed_at: new Date().toISOString(), fixture_note: workspace === 'one' ? 'controlled large manifest metadata '.repeat(10000) : '', repositories: [{ path: 'app', publication: 'unverified', dirty: false,
         branch: execFileSync('git', ['-C', member, 'symbolic-ref', 'HEAD'], { env, encoding: 'utf8' }).trim(),
-        remotes: [{ name: 'origin', url: execFileSync('git', ['-C', member, 'remote', 'get-url', 'origin'], { env, encoding: 'utf8' }).trim() }] }] }));
+        remotes: [{ name: 'origin', url: execFileSync('git', ['-C', member, 'remote', 'get-url', 'origin'], { env, encoding: 'utf8' }).trim() }] }] });
+      if (workspace === 'one') assert(Buffer.byteLength(manifestText) > 300000);
+      await writeFile(manifestFile, manifestText);
       try { execFileSync(process.execPath, [cli, 'documents', 'upsert', '--name', 'workspace/manifest.json', '--expected', current.document.version, '--file', manifestFile, '--config', config], { env, cwd: directory }); }
       catch (error: any) { throw Error(error.stdout?.toString() ?? 'Fixture manifest publication failed'); }
     }
@@ -62,6 +64,13 @@ test('clean Actions TS staging + published nugs discovers different repository/b
       assert.equal(attached.context.workspace, workspace); assert.equal(attached.context.engagement, 'fixture');
       assert.ok(attached.context.workspace_ref.startsWith('ws-')); assert.equal(attached.manifest.repositories[0].path, 'app');
       assert.equal((await attached.current()).context.workspace, workspace);
+      if (workspace === 'one') {
+        const note = (attached.manifest as typeof attached.manifest & { fixture_note: string }).fixture_note;
+        assert.equal(note, 'controlled large manifest metadata '.repeat(10000));
+        const canceled = new AbortController(); canceled.abort(Error('Caller canceled workspace refresh'));
+        await assert.rejects(attached.current(canceled.signal), /Caller canceled workspace refresh/);
+        await assert.rejects(publishedWorkspaceContext(join(root, workspace), env, canceled.signal), /Caller canceled workspace refresh/);
+      }
     }
     // Actual production contextual entry, actual SDK transport, no provider calls:
     // tool listing proves startup/context/config composition without a fake host.

@@ -61,7 +61,6 @@ export class AgentResult {
   private async record(key: string, payload: unknown): Promise<SealedResult> {
     check(typeof key === 'string' && /^[a-zA-Z0-9][\w.-]{0,159}$/.test(key), 'Invalid submission key');
     check(payload && typeof payload === 'object' && !Array.isArray(payload), 'Result payload must be an object');
-    check(new TextEncoder().encode(canonical(payload)).length <= 120000, 'Result payload exceeds bound');
     try { await this.validate(structuredClone(payload)); }
     catch (error) { throw new ResultValidationError(error instanceof Error ? error.message : 'Invalid workflow result'); }
     const payloadDigest = await resultDigest(payload);

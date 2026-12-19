@@ -15,8 +15,12 @@ import type { RemoteRunnerClaim } from '../src/remote-receiver.ts';
 const origin = 'a'.repeat(64), secret = 'synthetic-private-credential';
 test('actual child failures retain partial output, status/signal, abort/deadline and output bounds privately', async () => {
   const root = await mkdtemp(join(tmpdir(), 'native-diagnostics-'));
+  const previousEnvironment = { ...process.env };
+  // The injected process never calls inference; fixture configuration must not
+  // depend on credentials inherited from a paid-agent launcher.
+  Object.assign(process.env, { INFERENCE_BASE_URL: 'http://127.0.0.1:1/v1', INFERENCE_API_KEY: 'synthetic' });
   try {
-    for (const mode of ['exit', 'signal', 'bound', 'abort', 'deadline', 'capture', 'host']) {
+    for (const mode of ['exit', 'signal', 'abort', 'deadline', 'capture', 'host']) {
       const dir = join(root, mode); await mkdir(dir);
       const controller = new AbortController();
       const host = piAgentTurnHost({ root: dir, outputBytes: mode === 'bound' ? 80 : 10000,
@@ -30,7 +34,7 @@ test('actual child failures retain partial output, status/signal, abort/deadline
           return agentTurnProcess(['-e', program], options);
         } });
       const expected = { exit: 'process-exit', signal: 'process-signal', bound: 'output-bound', abort: 'canceled', deadline: 'deadline', capture: 'capture', host: 'host' }[mode];
-      await assert.rejects(host.run({ origin, model: 'fixture', prompt: { text: 'test' }, policy: {}, deadline: Date.now() + (mode === 'deadline' ? 300 : 10000), signal: controller.signal, async authorize() {} } as any), error => {
+      await assert.rejects(host.run({ origin, submission: { binding: { invocation: origin, session: origin, occurrence: 'failure', contextDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64) }, async read() { return undefined; }, async write() { throw Error('unused'); } }, model: 'fixture', prompt: { text: 'test' }, policy: {}, deadline: Date.now() + (mode === 'deadline' ? 300 : 10000), signal: controller.signal, async authorize() {} } as any), error => {
         assert(error instanceof NativeFailure); assert.equal(error.kind, expected); assert.doesNotMatch(error.message, new RegExp(secret)); assert.equal(error.evidenceRef, `native/${origin}/failure.json`); return true;
       });
       const artifact = JSON.parse(await readFile(join(dir, origin, 'failure.json'), 'utf8'));
@@ -50,7 +54,7 @@ test('actual child failures retain partial output, status/signal, abort/deadline
     const file = index.files.find((f: any) => f.path === `exit/${origin}/failure.json`);
     const bytes = Buffer.concat(file.chunks.map((key: string) => Buffer.from(JSON.parse(objects.get(key)!).base64, 'base64')));
     assert.deepEqual(bytes, await readFile(join(root, 'exit', origin, 'failure.json')));
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { process.env = previousEnvironment; await rm(root, { recursive: true, force: true }); }
 });
 test('actual native bridge failure exposes only fixed classification/reference, never private body', async () => {
   const root = await mkdtemp(join(tmpdir(), 'bridge-diagnostics-'));

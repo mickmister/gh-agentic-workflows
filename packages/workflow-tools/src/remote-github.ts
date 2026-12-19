@@ -13,16 +13,16 @@ export const remoteBinding = z.strictObject({
   members: z.array(z.string().regex(/^\d+$/)).min(1),
   deployment: z.strictObject({ repository, branch: ref, workflow: path, catalog: path }),
   runtime: pin,
-  sources: z.array(z.strictObject({ member: name, repository, branch: ref })).min(1).max(64),
+  sources: z.array(z.strictObject({ member: name, repository, branch: ref })).min(1),
   // Standing grant, set by trusted connection settings, never a descriptor.
   workflows: z.array(name).min(1), execution: remoteExecutionSettings.optional(),
 });
 export type RemoteBinding = z.infer<typeof remoteBinding>;
 export const managedRemoteCatalog = z.strictObject({ version: z.literal(1), workflows: z.array(z.strictObject({
   // Paths resolve against the exact catalog commit (no self-referential SHA).
-  descriptor: descriptor.omit({ definition: true }), definition: path, resources: z.array(path).max(128),
+  descriptor: descriptor.omit({ definition: true }), definition: path, resources: z.array(path),
   execution: z.strictObject({ adapter: z.enum(['git-development', 'native-read']), capabilities: z.array(z.enum(['agent-invoke', 'source-git-read', 'source-git-write', 'source-git-publish'])).max(4) }).optional(),
-})).max(64) });
+})) });
 export interface GitHubRemoteConnections {
   /** Origin mapping/stdio context selects exactly one account or App connection.
    * Resolves workspace using nugs; no workspace registration table is required. */
@@ -42,13 +42,12 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
   async function api(route: string, method = 'GET', body?: unknown) {
     if (!session) throw Error('Unverified remote connection');
     const response = await fetcher('https://api.github.com' + route, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
-      signal: AbortSignal.any([session.context.signal, AbortSignal.timeout(15000)]),
+      signal: session.context.signal,
       headers: { authorization: `Bearer ${session.token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     if (!response.ok) throw Error(`Remote GitHub ${method} failed (${response.status}); reconcile uncertain effects`);
     if (response.status === 204) return null;
     const text = await response.text();
-    if (new TextEncoder().encode(text).byteLength > 2_000_000) throw Error('GitHub response exceeds bound');
     return JSON.parse(text);
   }
   const branchRoute = (repo: string, branch: string) => `/repos/${repo}/git/ref/heads/${branch.split('/').map(encodeURIComponent).join('/')}`;
@@ -58,10 +57,10 @@ export function githubRemoteHost(connections: GitHubRemoteConnections, fetcher: 
   }
   async function file(selected: z.infer<typeof pin>) {
     const value = await api(`/repos/${selected.repository}/contents/${selected.path.split('/').map(encodeURIComponent).join('/')}?ref=${selected.commit}`);
-    if (value.type !== 'file' || value.encoding !== 'base64' || typeof value.content !== 'string' || value.size > 256000 || value.content.length > 350000)
+    if (value.type !== 'file' || value.encoding !== 'base64' || typeof value.content !== 'string')
       throw Error('Expected bounded managed resource');
     const bytes = Uint8Array.from(atob(value.content.replaceAll('\n', '')), char => char.charCodeAt(0));
-    if (bytes.byteLength > 256000 || value.size !== bytes.byteLength) throw Error('Resource size mismatch');
+    if (value.size !== bytes.byteLength) throw Error('Resource size mismatch');
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   }
   async function catalogAt(sha: string, p: RemotePrincipal) {

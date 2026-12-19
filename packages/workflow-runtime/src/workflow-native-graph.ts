@@ -17,10 +17,9 @@ export function authorizeNativeGraph(graph:any, files:{path:string;content:strin
   assert(configs.every(c=>c.writable.every(name=>!immutable.has(name))), 'Source edits cannot change selected native configuration');
   const ids=new Set<string>();
   const visit=(steps:any[],depth=0)=>{
-    assert(Array.isArray(steps) && steps.length<=32 && depth<=8,'Invalid native steps');
+    assert(Array.isArray(steps),'Invalid native steps');
     for(const step of steps) {
       path(step.id); assert(!ids.has(step.id),'Duplicate step'); ids.add(step.id);
-      assert(ids.size<=128,'Too many native steps');
       switch(step.type) {
         case 'prompt': {
           object(step,['id','type','integration','prompt','model','capture','capture_max_bytes','timeout'],['id','type','integration','prompt','capture','capture_max_bytes','timeout']);
@@ -51,7 +50,7 @@ export function authorizeNativeGraph(graph:any, files:{path:string;content:strin
           visit(step.then,depth+1); if(step.else) visit(step.else,depth+1); break;
         case 'while': case 'do-while':
           object(step,['id','type','condition','max_iterations','steps']);
-          assert(Number.isInteger(step.max_iterations) && step.max_iterations>0 && step.max_iterations<=16,'Invalid loop bound');
+          assert(Number.isSafeInteger(step.max_iterations) && step.max_iterations>0,'Invalid loop bound');
           visit(step.steps,depth+1); break;
         default: throw Error('Unsupported native step capability: '+step.type);
       }

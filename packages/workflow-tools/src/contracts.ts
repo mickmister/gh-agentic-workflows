@@ -8,7 +8,7 @@ export const path = z.string().min(1).max(1000).regex(/^[\w./-]+$/)
 export const pin = z.strictObject({ repository, commit, path });
 export const jsonObject = z.record(z.string(), z.json());
 export const source = z.strictObject({ repo: name, repository, commit, base: commit.optional() });
-export const sourceVector = z.array(source).max(16)
+export const sourceVector = z.array(source)
   .refine(items => new Set(items.map(item => item.repo)).size === items.length, 'Duplicate repository member');
 
 // These are configurable deployment defaults, not fixed host methodology gates.
@@ -26,7 +26,7 @@ export const change = z.strictObject({ repo: name, base: commit, head: commit })
 export const changes = z.array(change).min(1).max(16)
   .refine(items => new Set(items.map(item => item.repo)).size === items.length, 'Duplicate repository member');
 export const reviewInput = z.strictObject({ task: z.string().min(1).max(24000), changes });
-export const developmentInput = z.strictObject({ task: z.string().min(1).max(24000), repos: z.array(name).min(1).max(16) })
+export const developmentInput = z.strictObject({ task: z.string().min(1).max(24000), repos: z.array(name).min(1) })
   .refine(value => new Set(value.repos).size === value.repos.length, 'Duplicate repository member');
 
 export const intent = z.strictObject({ workspace: name, key: name, workflow: name, input: jsonObject });

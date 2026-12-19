@@ -37,7 +37,7 @@ test('managed non-development native graph resolves and authorizes pinned interf
     return Response.json({ type: 'file', encoding: 'base64', size: Buffer.byteLength(text), content: Buffer.from(text).toString('base64') });
   };
   const context: Invocation = { actor: 'github:1', callId: 'fixture', signal: AbortSignal.timeout(10000), async authorize() {}, services: {} };
-  const host = () => githubRemoteHost({ async binding() { return binding; }, async token() { return 'ghu_fixture'; }, async thread() {} }, fetcher);
+  const host = () => githubRemoteHost({ async binding() { return binding; }, async token() { return 'ghu_fixture'; }, async thread() { return undefined; } }, fetcher);
   const h = host(), p = await h.principal(context), spec = await h.resolve({ workspace: 'one', key: 'research', workflow: 'research', input: {} }, p);
   assert.equal(spec.execution?.adapter, 'native-read'); assert.deepEqual(spec.resolved.sources, []); await h.authorize(spec, p);
   unsafe = true; await assert.rejects(h.authorize(spec, p));

@@ -11,7 +11,7 @@ export const remoteTools = ['workflow_list', 'workflow_describe', 'workflow_vali
 export const threadContext = z.strictObject({
   // Logical identity survives storage import; no storage locator or document snapshot.
   id: z.string().uuid(),
-  causes: z.array(z.string().min(1).max(2000)).max(32),
+  causes: z.array(z.string().min(1)),
   goal: z.strictObject({ id: name, revision: z.string().min(1).max(200), node: name, generation: name }).optional(),
   process: name.optional(), checkpoint: z.string().min(1).max(2000).optional(),
   response: z.string().min(1).max(2000).optional(), action: name.optional(),
@@ -20,16 +20,16 @@ export const threadContext = z.strictObject({
 // until they contain admitted native settings. Current defaults never fill history.
 export const remoteExecutionSettings = z.strictObject({
   adapter: z.enum(['git-development', 'native-read']).optional(),
-  model: z.string().min(1).max(160), timeoutSeconds: z.number().int().min(60).max(21000),
+  model: z.string().min(1).max(160), timeoutSeconds: z.number().finite().positive().max(2147480),
   sources: z.array(z.strictObject({ member: name, repository, branch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/)
     .refine(value => !value.includes('..') && !value.endsWith('/') && !value.endsWith('.lock')),
-    check: z.array(z.string().min(1).max(2000)).min(1).max(32) })).max(16),
+    check: z.array(z.string().min(1)).min(1) })),
 });
 export const remoteSpecification = z.strictObject({
   version: z.literal(1), intent,
   deployment: z.strictObject({ repository, ref: z.string().min(1).max(200), commit, workflow: path }),
   // Runtime and receiving deployment are deliberately independent.
-  runtime: pin, definition: pin, resources: z.array(pin).max(128),
+  runtime: pin, definition: pin, resources: z.array(pin),
   resolved,
   workspaceBinding: z.strictObject({ workspaceRef: z.string().regex(/^ws-[a-f0-9]{32}$/), engagement: z.string().min(1).max(200), manifestVersion: commit, manifestCommit: commit }).optional(),
   thread: threadContext.optional(), execution: remoteExecutionSettings.optional(),

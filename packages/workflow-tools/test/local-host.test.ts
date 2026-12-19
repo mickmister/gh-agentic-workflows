@@ -145,7 +145,8 @@ test('production-shaped full profile starts actual host and SDK boundary with tr
         if (mode !== 'checkpoint') await writeFile(join(checkpointDir, 'state.json'), mode === 'failed-after-malformed' ? '{"run_id":' : JSON.stringify(checkpoint));
         await writeFile(join(executionHome, 'engine-output.json'), JSON.stringify({ code: 0, stdout: '{"run_id":"1234abcd"}', stderr: '' }));
         for (const origin of origins) {
-          const nativeId = randomUUID(), body = Buffer.from(JSON.stringify({ type: 'session', id: nativeId }) + '\n');
+          const nativeId = randomUUID(), body = Buffer.from(JSON.stringify({ type: 'session', id: nativeId }) + '\n'
+            + (mode === 'large-transcripts' ? JSON.stringify({ type: 'message', text: 'retained-native-evidence '.repeat(550000) }) + '\n' : ''));
           const dir = join(executionHome, 'native', origin); await mkdir(dir, { recursive: true });
           if (mode !== 'session') await writeFile(join(dir, 'session.jsonl'), body);
           const parent = (await authority.records.read(binding.execution))!;
@@ -167,7 +168,7 @@ test('production-shaped full profile starts actual host and SDK boundary with tr
     try {
       await client.connect(new StreamableHTTPClientTransport(new URL(socket.url), { requestInit: { headers: { authorization: `Bearer ${env.HOST_TOKEN}` } } }));
       assert((await client.listTools()).tools.some(tool => tool.name === 'workflow_run'));
-      for (const scenario of ['complete', 'session', 'checkpoint', 'partial', 'failed', 'failed-after-session', 'failed-after-checkpoint', 'failed-after-foreign-run', 'failed-after-foreign-execution', 'failed-after-foreign-workflow', 'failed-after-malformed', 'lost-ack', 'real-crash', 'real-lost-ack', 'real-cancel-after-journal']) {
+      for (const scenario of ['complete', 'large-transcripts', 'session', 'checkpoint', 'partial', 'failed', 'failed-after-session', 'failed-after-checkpoint', 'failed-after-foreign-run', 'failed-after-foreign-execution', 'failed-after-foreign-workflow', 'failed-after-malformed', 'lost-ack', 'real-crash', 'real-lost-ack', 'real-cancel-after-journal']) {
         mode = scenario;
         retainedFact = new Promise<void>(ok => { retained = ok; });
         const response = await client.callTool({ name: 'workflow_run', arguments: { workspace: 'fixture', workflow: 'development', key: scenario,
@@ -178,8 +179,18 @@ test('production-shaped full profile starts actual host and SDK boundary with tr
         const fact = rows.get(id)!.value.hostLifecycle!;
         assert(fact.manifest, JSON.stringify(fact));
         const manifest = JSON.parse(objects.get(fact.manifestLocator!)!.toString());
-        assert.equal(manifest.complete, scenario === 'complete' || scenario === 'lost-ack');
-        assert.equal(fact.retention === 'retained', scenario === 'complete' || scenario === 'lost-ack');
+        assert.equal(manifest.complete, ['complete', 'large-transcripts', 'lost-ack'].includes(scenario));
+        assert.equal(fact.retention === 'retained', ['complete', 'large-transcripts', 'lost-ack'].includes(scenario));
+        if (scenario === 'large-transcripts') {
+          assert(fact.bytes > 24000000);
+          assert.equal(fact.bytes, manifest.objects.reduce((total: number, entry: { bytes: number }) => total + entry.bytes, 0));
+          for (const entry of manifest.objects) {
+            const uploaded = objects.get(`evidence/${id}/${entry.path}`)!;
+            assert.equal(uploaded.length, entry.bytes);
+            assert.equal(createHash('sha256').update(uploaded).digest('hex'), entry.sha256);
+            assert.deepEqual(uploaded, await readFile(join(home, id, entry.path)));
+          }
+        }
         if (scenario === 'complete') assert.equal(manifest.objects.length, 4);
         if (scenario === 'real-crash') {
           const run = rows.get(id)!.value.nativeAttempts?.runs[0];
@@ -203,7 +214,7 @@ test('production-shaped full profile starts actual host and SDK boundary with tr
     } finally { await client.close(); await socket.close(100); await host.close(); }
     await assert.rejects(lstat(sentinel), { code: 'ENOENT' });
     const report = await host.close();
-    assert.equal(report.unresolved.length, 14); assert.equal(executions, 15); assert.deepEqual(report.undrained, []); assert.equal(report.transport.drained, true); assert.equal(destroyed, 1);
+    assert.equal(report.unresolved.length, 14); assert.equal(executions, 16); assert.deepEqual(report.undrained, []); assert.equal(report.transport.drained, true); assert.equal(destroyed, 1);
     await assert.rejects(createLocalHost({ ...profile, sourceCommit: 'b'.repeat(40) }, env, dependencies), /unpinned/);
     await assert.rejects(createLocalHost({ ...profile, home: directory }, env, dependencies), /overlap/);
     for (const fault of ['hung-authority', 'hung-native', 'unavailable-authority', 'hung-s3-send', 'hung-s3-read']) {
@@ -288,7 +299,7 @@ test('production-shaped full profile starts actual host and SDK boundary with tr
     const restarted = await createLocalHost(profile, env, dependencies);
     const restartedReport = await restarted.close();
     assert.equal(restartedReport.restartReconciliation, 'not-performed');
-    assert.equal(executions, 21, 'restart must not adopt/replay durable attempts');
+    assert.equal(executions, 22, 'restart must not adopt/replay durable attempts');
     assert([...rows.values()].some(row => row.value.hostLifecycle?.retention === 'partial'));
   } finally { await rm(root, { recursive: true, force: true }); }
 });

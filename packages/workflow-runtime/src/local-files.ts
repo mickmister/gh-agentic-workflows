@@ -52,6 +52,12 @@ export async function validateLocalRoots(roots: { checkout: string; directory: s
  * discovered recursively. Same-handle nofollow read plus ancestor checks. Host
  * home must be exclusive/trusted: Node lacks openat2 beneath-directory handles. */
 export async function readPrivateFile(root: string, path: string, signal: AbortSignal, limit: number) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of readPrivateChunks(root, path, signal, limit)) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+/** Finite working buffers; Infinity exempts known transcripts from a total ceiling. */
+export async function* readPrivateChunks(root: string, path: string, signal: AbortSignal, limit: number) {
   if (!path || path.split('/').some(part => !part || part === '.' || part === '..') || path.includes('\\')) throw Error('Invalid private evidence path');
   const file = resolve(root, path);
   if (relative(root, file).startsWith('..') || !file.startsWith(root + sep)) throw Error('Evidence escaped root');
@@ -63,17 +69,18 @@ export async function readPrivateFile(root: string, path: string, signal: AbortS
   try {
     const before = await bounded(handle.stat(), signal);
     if (!before.isFile() || before.nlink !== 1 || before.size > limit) throw Error('Unsafe or oversized private evidence file');
-    const chunks: Buffer[] = []; let size = 0;
+    let size = 0;
     while (true) {
-      const chunk = Buffer.alloc(Math.min(65536, limit - size + 1));
+      // Multiple of three allows incremental canonical base64 digesting.
+      const chunk = Buffer.alloc(Math.min(63999, limit - size + 1));
       const { bytesRead } = await bounded(handle.read(chunk, 0, chunk.length, size), signal);
       if (!bytesRead) break;
-      size += bytesRead; if (size > limit) throw Error('Private evidence byte bound'); chunks.push(chunk.subarray(0, bytesRead));
+      size += bytesRead; if (size > limit) throw Error('Private evidence byte bound'); yield chunk.subarray(0, bytesRead);
     }
     const after = await bounded(handle.stat(), signal);
     if (before.ino !== after.ino || before.dev !== after.dev || after.nlink !== 1 || before.size !== after.size || before.mtimeMs !== after.mtimeMs)
       throw Error('Evidence changed during read');
-    return Buffer.concat(chunks);
+    if (size !== before.size) throw Error('Evidence changed during read');
   } finally { await bounded(handle.close(), signal); }
 }
 export async function* privateEvidence(root: string, signal: AbortSignal) {

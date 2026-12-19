@@ -9,11 +9,15 @@ inputs:
 steps:
   - id: corrections
     type: do-while
-    max_iterations: 3
+    # Pinned engine requires a positive integer; no unlimited sentinel exists.
+    # Largest exact interoperable integer is unreachable within the enclosing run.
+    max_iterations: 9007199254740991
     condition: '{{ steps.assess.output.data.retry }}'
     steps:
       - id: begin
         type: shell
+        # Upstream supported host envelope; enclosing execution cancellation wins.
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" begin
@@ -32,6 +36,7 @@ steps:
           payload: '{{ steps.begin.output.data.payload }}'
       - id: implemented
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         env:
@@ -39,17 +44,20 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" implemented
       - id: freeze
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" freeze
       - id: check
         type: shell
-        timeout: 3600
+        # Upstream timer/transport envelope, not a command quota; parent cancels first.
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
       - id: review-input
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" review-input
@@ -69,6 +77,7 @@ steps:
           payload: '{{ steps.review-input.output.data.payload }}'
       - id: assess
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         env:
@@ -76,16 +85,18 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" assess
   - id: destination
     type: do-while
-    max_iterations: 3
+    max_iterations: 9007199254740991
     condition: '{{ steps.deliver.output.data.retry }}'
     steps:
       - id: integrate
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integrate
       - id: integration-input
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-input
@@ -104,6 +115,7 @@ steps:
           payload: '{{ steps.integration-input.output.data.payload }}'
       - id: integration-completed
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         env:
@@ -111,12 +123,13 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-completed
       - id: destination-check
         type: shell
-        timeout: 3600
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
       - id: destination-review-input
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" review-input
@@ -136,6 +149,7 @@ steps:
           payload: '{{ steps.destination-review-input.output.data.payload }}'
       - id: destination-assess
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         env:
@@ -143,6 +157,7 @@ steps:
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" assess
       - id: deliver
         type: shell
+        timeout: 2147480
         strict: true
         output_format: json
         run: node --experimental-strip-types "$DEVELOPMENT_HELPER" deliver

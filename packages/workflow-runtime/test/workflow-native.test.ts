@@ -219,9 +219,10 @@ test('native authorization rejects arbitrary executable steps and undeclared sel
     {id:'escape',type:'shell',run:'env',strict:true,timeout:10},
     {id:'delegate',type:'workflow'},
     {id:'unbound',type:'prompt',integration:'pi',prompt:'@native:missing:reader\nInspect',capture:true,capture_max_bytes:16384,timeout:10},
-    {id:'unbounded',type:'while',condition:true,max_iterations:100,steps:[]}
+    {id:'invalid-loop',type:'while',condition:true,max_iterations:0,steps:[]}
   ]) assert.throws(()=>authorizeNativeGraph(graph(step),[],['pi-native','execute-tests']));
   assert.doesNotThrow(()=>authorizeNativeGraph(graph({id:'author-loop',type:'do-while',condition:'{{ inputs.more }}',max_iterations:2,steps:[]}),[],[]));
+  assert.doesNotThrow(()=>authorizeNativeGraph(graph({id:'author-long-loop',type:'while',condition:true,max_iterations:100,steps:[]}),[],[]));
 });
 
 test('native test helper and loop acceptance execute in Spec Kit without inference credentials',async()=>{

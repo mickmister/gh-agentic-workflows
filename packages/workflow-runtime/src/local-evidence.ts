@@ -42,7 +42,7 @@ export async function nativeEvidencePlan(authority: AdmissionAuthority, id: stri
       }
       const path = `native/${origin}/session.jsonl`;
       try {
-        const body = await readPrivateFile(home, path, signal, 2048000);
+        const body = await readPrivateFile(home, path, signal, Infinity);
         const header = JSON.parse(body.toString('utf8').split('\n')[0]);
         if (header.type !== 'session' || typeof header.id !== 'string' || !/^[a-f0-9-]{36}$/.test(header.id)) throw Error('Invalid native identity');
         const head = child.value.session;
@@ -63,8 +63,10 @@ export async function nativeEvidencePlan(authority: AdmissionAuthority, id: stri
   for (const origin of native.independentSessions) {
     const path = `native/${origin}/session.jsonl`; paths.push(path);
     try {
-      const head = (await bounded(authority.records.read(origin), signal))?.value.session;
-      const body = await readPrivateFile(home, path, signal, 2048000);
+      const child = await bounded(authority.records.read(origin), signal);
+      const head = child?.value.session;
+      if (child?.value.actor !== current?.value.actor || child?.value.receipt.resolved.intent.input.execution_ref !== id || head?.parent !== id) throw Error('Foreign native parent');
+      const body = await readPrivateFile(home, path, signal, Infinity);
       if (!head || body.length !== head.bytes || bytesHash(body) !== head.prefixDigest
         || JSON.parse(body.toString('utf8').split('\n')[0]).id !== head.nativeId) missing.push(`Native prefix mismatch: ${origin}`);
     } catch { missing.push(`Native session missing/unreadable: ${origin}`); }

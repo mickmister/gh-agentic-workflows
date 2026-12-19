@@ -5,7 +5,7 @@ import { remoteBinding, type RemoteBinding } from '../../workflow-tools/src/remo
 // Member aliases are scoped by the authenticated manifest, never a grant.
 export const installationBinding = remoteBinding.omit({ workspace: true, sources: true }).extend({
   sources: z.array(z.strictObject({ member: name, repository: remoteBinding.shape.sources.element.shape.repository,
-    branch: remoteBinding.shape.sources.element.shape.branch })).min(1).max(64),
+    branch: remoteBinding.shape.sources.element.shape.branch })).min(1),
 });
 export type WorkspaceManifest = { workspace: string; repositories: { path: string; branch: string; remotes: { url: string }[] }[] };
 export function githubManifestRepository(raw: string) {
@@ -15,11 +15,11 @@ export function githubManifestRepository(raw: string) {
   return match[1];
 }
 export function bindDiscoveredWorkspace(grants: z.infer<typeof installationBinding>, workspace: string, manifest: WorkspaceManifest): RemoteBinding {
-  if (manifest.workspace !== workspace || !Array.isArray(manifest.repositories) || manifest.repositories.length > 16) throw Error('Discovered workspace/source mapping denied');
+  if (manifest.workspace !== workspace || !Array.isArray(manifest.repositories)) throw Error('Discovered workspace/source mapping denied');
   const sources: RemoteBinding['sources'] = [], executionSources: NonNullable<RemoteBinding['execution']>['sources'] = [];
   for (const member of manifest.repositories) {
     const alias = name.parse(member.path);
-    if (!Array.isArray(member.remotes) || member.remotes.length === 0 || member.remotes.length > 16) throw Error('Ambiguous manifest remotes');
+    if (!Array.isArray(member.remotes) || member.remotes.length === 0) throw Error('Ambiguous manifest remotes');
     const identities = new Set(member.remotes.map(remote => githubManifestRepository(remote.url)));
     if (identities.size !== 1) throw Error('Ambiguous manifest remotes');
     const repository = [...identities][0];

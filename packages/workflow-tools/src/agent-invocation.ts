@@ -4,15 +4,14 @@ import { pin } from './contracts.ts';
 import { AdmissionAuthority, digest, decodeRecord, encodeRecord, type Versioned } from './admission.ts';
 import { RecoveryAuthority } from './recovery.ts';
 import { agentInvocationInput, agentInvocationOutput } from './agent-invocation-contract.ts';
+import { AgentResult, type ResultBinding, type SealedResult } from './agent-result.ts';
 
 export type Resource = { pin: z.infer<typeof pin>; text: string };
 export type Turn = { nativeId: string; text: string; prefix: string; result: z.infer<typeof agentInvocationOutput>['result']; validation?: 'not-requested' | 'valid' | 'invalid'; validation_error?: string };
 export const bytesDigest = (text: string) => createHash('sha256').update(text).digest('hex');
 
-/** Budget serialized origin for its mutable session lifecycle, leaving primary
- * receipt/completion immutable. MAX_SAFE_INTEGER covers the shared head byte
- * contract, including Pi's smaller prefix bound. Non-origin children have no
- * mutable session and do not acquire invented metadata. */
+/** Validate origin and future mutable lifecycle shapes without a record quota.
+ * Receipt/completion stay immutable; non-origins acquire no session metadata. */
 function encodeSessionLifecycle(value: Parameters<typeof encodeRecord>[0]) {
   encodeRecord(value);
   if (value.session) encodeRecord({ ...value, session: { ...value.session,
@@ -28,6 +27,7 @@ export type AgentTurnHost = {
   /** Resolves host-derived native path; validates full retained identity, settlement and prefix. */
   prior(origin: string, head: NonNullable<Versioned['value']['session']>): Promise<string>;
   run(input: { origin: string; prompt: Resource; schema?: Resource; policy?: Resource; model: string; payload?: string; harness?: string;
+    submission: { binding: ResultBinding; read(): Promise<SealedResult | undefined>; write(record: SealedResult): Promise<unknown> };
     prior?: string; nativeId?: string; deadline: number; signal: AbortSignal; authorize(): Promise<void> }): Promise<Turn>;
 };
 
@@ -55,7 +55,7 @@ export class AgentInvocationService {
       const value = await this.host.resource(parent, ref);
       pin.parse(value.pin);
       if (value.pin.path !== ref || value.pin.repository !== parent.value.receipt.resolved.definition.repository || value.pin.commit !== parent.value.receipt.resolved.definition.commit) throw new Error('Foreign resource pin');
-      if (Buffer.byteLength(value.text) > 128000 || value.text.includes('\0')) throw new Error('Invalid resource bytes');
+      if (value.text.includes('\0')) throw new Error('Invalid resource bytes');
       return value;
     };
     const prompt = await resource(input.prompt_ref);
@@ -209,7 +209,30 @@ export class AgentInvocationService {
       nativeAttempts: { ...attempts, origins: [...attempts.origins, origin] },
     });
     await active();
-    const turn = await this.host.run({ origin, prompt, schema, policy, model: input.model, payload: input.payload, harness: input.harness, prior,
+    const resultBinding: ResultBinding = { invocation: id, session: origin, occurrence: parent.value.recovery!.occurrence,
+      contextDigest: digest({ actor: binding.actor, parent: binding.execution, admission: child.value.digest }),
+      schemaDigest: digest(schema ? { pin: schema.pin, text: schema.text } : { type: 'object', additionalProperties: true }) };
+    const submission = {
+      binding: resultBinding,
+      read: async () => {
+        const row = await this.authority.records.read(id);
+        if (!row || row.value.actor !== binding.actor || row.value.digest !== child.value.digest) throw new Error('Result admission identity mismatch');
+        return row.value.sealedResult;
+      },
+      write: async (record: SealedResult) => {
+        await active();
+        const row = await this.authority.records.read(id);
+        if (!row || row.value.actor !== binding.actor || row.value.digest !== child.value.digest
+          || row.value.phase !== 'attempted' || row.value.receipt.state !== 'running') throw new Error('Result invocation is not active');
+        if (digest(record.binding) !== digest(resultBinding)) throw new Error('Result binding conflict');
+        if (row.value.sealedResult) {
+          if (digest(row.value.sealedResult) !== digest(record)) throw new Error('Result already sealed with different intent');
+          return;
+        }
+        child = await this.authority.update(row, { sealedResult: record as NonNullable<Versioned['value']['sealedResult']> });
+      },
+    };
+    const turn = await this.host.run({ origin, prompt, schema, policy, submission, model: input.model, payload: input.payload, harness: input.harness, prior,
       nativeId: session?.value.session?.nativeId, deadline: parent.value.recovery!.deadline, signal: binding.signal,
       authorize: async () => {
         await active();
@@ -227,13 +250,20 @@ export class AgentInvocationService {
       const retained = await this.authority.records.read(origin);
       if (retained?.value.session?.active !== id || retained.value.session.head !== session.value.session!.head) throw new Error('Completion lost session ownership');
     }
+    // The authority-backed seal is primary. Native prose and adapter-returned JSON
+    // cannot replace it; an absent seal is incomplete, never replay permission.
+    const retainedResult = await new AgentResult(resultBinding, submission, () => {}, binding.signal).read();
+    turn.result = retainedResult?.payload as Turn['result'] ?? null;
+    turn.validation = retainedResult ? (schema ? 'valid' : 'not-requested') : 'invalid';
+    turn.validation_error = retainedResult ? '' : 'Result pending: agent_result_submit receipt required';
     const textBytes = Buffer.byteLength(turn.text), resultText = JSON.stringify(turn.result);
     const outputEvidence = { text_bytes: textBytes, text_sha256: bytesDigest(turn.text),
       result_bytes: Buffer.byteLength(resultText), result_sha256: bytesDigest(resultText) };
     const output = { session_ref: 'session:' + origin, text: turn.text, result: turn.result,
+      result_receipt: retainedResult?.receipt ?? null,
       validation: turn.validation ?? 'not-requested', validation_error: turn.validation_error ?? '' };
     let result: z.infer<typeof agentInvocationOutput>;
-    const overflow = () => agentInvocationOutput.parse({ ...output, text: '', result: null, output_status: 'overflow', output_evidence: outputEvidence });
+    const overflow = () => agentInvocationOutput.parse({ ...output, text: '', output_status: 'overflow', output_evidence: outputEvidence });
     // UTF-8 byte limit, not just schema character limit. Oversized known text is
     // retained as overflow evidence, never silently truncated or called uncertain.
     result = textBytes > 128000 ? overflow() : agentInvocationOutput.parse(output);
@@ -243,15 +273,7 @@ export class AgentInvocationService {
     const completion = { origin, head, ...(session ? { previousHead: session.value.session!.head } : {}) };
     const candidate = () => ({ ...child.value, phase: 'acknowledged' as const, receipt: { ...child.value.receipt, state: 'completed' as const, result },
       completion, ...(!session ? { session: head } : {}) });
-    try {
-      encodeSessionLifecycle(candidate());
-      if (Buffer.byteLength(JSON.stringify({ value: result })) > 256000) throw new Error('Invocation wire exceeds bound');
-    } catch (error) {
-      if (!(error instanceof Error) || !/exceeds bound/.test(error.message)) throw error;
-      result = overflow();
-      encodeSessionLifecycle(candidate());
-      if (Buffer.byteLength(JSON.stringify({ value: result })) > 256000) throw new Error('Compact invocation wire exceeds bound');
-    }
+    encodeSessionLifecycle(candidate());
     for (let attempt = 0; ; attempt++) {
       try {
         child = await this.authority.update(child, { phase: 'acknowledged', receipt: { ...child.value.receipt, state: 'completed', result },

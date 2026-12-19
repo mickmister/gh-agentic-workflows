@@ -18,6 +18,7 @@ outputs:
   session-ref: {value: '{{ steps.invoke.output.data.session_ref }}'}
   text: {value: '{{ steps.invoke.output.data.text }}'}
   result: {value: '{{ steps.invoke.output.data.result }}'}
+  result-receipt: {value: '{{ steps.invoke.output.data.result_receipt }}'}
   output-status: {value: '{{ steps.invoke.output.data.output_status }}'}
   output-evidence: {value: '{{ steps.invoke.output.data.output_evidence }}'}
   validation: {value: '{{ steps.invoke.output.data.validation }}'}

@@ -270,14 +270,14 @@ test('lost acquisition response resumes exactly; lost attempted response remains
 });
 
 test('aggregate completion budgets preserve overflow facts, exact bytes and same-session repair', async () => {
-  for (const scalar of ['x'.repeat(120000), '\\"'.repeat(31000), '界'.repeat(43000)]) {
+  for (const scalar of ['x'.repeat(128001), '\\"'.repeat(43000), '界'.repeat(43000)]) {
     const f = await invocationFixture(); const run = f.host.run.bind(f.host);
     let large = true;
     f.host.run = async turn => { const native = await run(turn); return large ? { ...native, text: JSON.stringify(scalar), result: scalar, validation: 'valid' } : native; };
     const request = { ...f.input, payload: 'p'.repeat(32000), result_schema_ref: 'schema.json' };
     const output = await f.service.invoke(request, f.binding);
     assert.equal(output.output_status, 'overflow'); assert.equal(output.text, ''); assert.equal(output.result, null);
-    assert.equal(output.validation, 'valid');
+    assert.equal(output.validation, 'invalid', 'final JSON without a receipt is pending');
     assert.equal(output.output_evidence!.text_bytes, Buffer.byteLength(JSON.stringify(scalar)));
     assert.equal(output.output_evidence!.text_sha256, bytesDigest(JSON.stringify(scalar)));
     assert.deepEqual(await f.service.invoke(request, f.binding), output); assert.equal(f.calls(), 1);
@@ -300,7 +300,7 @@ test('overflow facts survive stale ownership and lost completed-write response',
     const native = await run(turn);
     const parent = f.records.get(f.binding.execution)!;
     parent.value.recovery = { ...parent.value.recovery!, owner: randomUUID(), fence: 2, continuations: 1 };
-    return { ...native, text: JSON.stringify('x'.repeat(120000)), result: 'x'.repeat(120000), validation: 'valid' };
+    return { ...native, text: JSON.stringify('x'.repeat(128001)), result: 'x'.repeat(128001), validation: 'valid' };
   };
   const input = { ...f.input, payload: 'p'.repeat(32000) };
   const output = await f.service.invoke(input, f.binding);
@@ -310,7 +310,7 @@ test('overflow facts survive stale ownership and lost completed-write response',
   assert.equal(f.calls(), 1);
 });
 
-test('inline UTF-8 limit is exact and impossible compact completion refuses before dispatch', async () => {
+test('inline UTF-8 preview is exact and large admission completes without a record quota', async () => {
   const f = await invocationFixture(); const run = f.host.run.bind(f.host);
   f.host.run = async turn => ({ ...await run(turn), text: '界'.repeat(42666) + 'xx', result: null });
   const output = await f.service.invoke(f.input, f.binding);
@@ -322,10 +322,9 @@ test('inline UTF-8 limit is exact and impossible compact completion refuses befo
   const admit = g.authority.admit.bind(g.authority);
   g.authority.admit = async (actor, value) => admit(actor, { ...value, resolved: { ...value.resolved,
     intent: { ...value.resolved.intent, input: { ...value.resolved.intent.input, padding: 'x'.repeat(60000) } } } });
-  await assert.rejects(g.service.invoke(hostile, g.binding), /exceeds bound/);
-  assert.equal(g.calls(), 0);
-  const rejected = [...g.records.values()].find(row => row.value.receipt.resolved.intent.input.invocation_key === 'first')!;
-  assert.equal(rejected.value.phase, 'known-unsent', 'request admitted but compact reserve refused before attempted dispatch');
+  const large = await g.service.invoke(hostile, g.binding);
+  assert.equal(g.calls(), 1);
+  assert.deepEqual(await g.service.invoke(hostile, g.binding), large);
 });
 
 test('largest inline origin reserves acquisition and maximal future head growth; next output overflows', async () => {
@@ -338,7 +337,7 @@ test('largest inline origin reserves acquisition and maximal future head growth;
       const output = await f.service.invoke(request, f.binding);
       return { f, run, request, output };
     };
-    let lo = 0, hi = 120000;
+    let lo = 0, hi = 150000;
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       if ((await sample(mid)).output.output_status === 'inline') lo = mid; else hi = mid - 1;
@@ -351,14 +350,14 @@ test('largest inline origin reserves acquisition and maximal future head growth;
       // byte-count width must fit without changing immutable receipt/completion.
       const future = { ...original.value, session: { ...original.value.session!, bytes: Number.MAX_SAFE_INTEGER,
         active: 'f'.repeat(64), acquisition: 'ffffffff-ffff-4fff-8fff-ffffffffffff' } };
-      assert(Buffer.byteLength(encodeRecord(future)) <= 256000);
+      assert(encodeRecord(future));
       let entered!: () => void, release!: () => void;
       const started = new Promise<void>(ok => entered = ok), gate = new Promise<void>(ok => release = ok);
       f.host.run = async turn => { entered(); await gate; return run(turn); };
       const continuedRequest = { ...request, invocation_key: 'next', session_ref: output.session_ref };
       const pending = f.service.invoke(continuedRequest, f.binding); await started;
       assert(f.records.get(origin)!.value.session!.active);
-      assert(Buffer.byteLength(encodeRecord(f.records.get(origin)!.value)) <= 256000);
+      assert(encodeRecord(f.records.get(origin)!.value));
       release(); const next = await pending;
       assert.deepEqual(await f.service.invoke(continuedRequest, f.binding), next);
       assert.deepEqual(await f.service.invoke(request, f.binding), output);

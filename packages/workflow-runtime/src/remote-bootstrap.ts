@@ -1,5 +1,4 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
 import { mkdir, lstat } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +9,7 @@ import { remoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import { installationBinding, bindDiscoveredWorkspace, type WorkspaceManifest } from './remote-workspace.ts';
 import { stageNugsConfig } from './remote-nugs-config.ts';
 import { checkoutRemotePin } from './remote-checkout.ts';
+import { retainedCommand } from './retained-command.ts';
 import { sourcePnpmArgs } from './remote-source-check.ts';
 import { accountConnection, accountStorage } from './remote-account-config.ts';
 import { sameRemoteScope, stableJson } from '../../workflow-tools/src/remote-contract.ts';
@@ -18,7 +18,6 @@ import { createRemoteS3Records, remoteStorage, type RemoteS3Records } from './re
 import { claimRemoteRunner, receivingFacts, verifyRemoteStart } from './remote-receiver.ts';
 import { RemoteNativeRecords, type runRemoteDevelopment } from './remote-native.ts';
 import { retainRemoteEvidence } from './remote-retention.ts';
-const exec = promisify(execFile);
 const receiverConnection = z.strictObject({ binding: remoteBinding,
   storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true }),
 });
@@ -29,17 +28,27 @@ const installationConnection = z.strictObject({ binding: installationBinding,
 export const remoteReceiverSettings = z.union([
   z.strictObject({ version: z.literal(3), connection: accountConnection }),
   z.strictObject({ version: z.literal(2), connection: installationConnection }),
-  z.strictObject({ version: z.literal(1), connections: z.array(receiverConnection).min(1).max(64) }),
+  z.strictObject({ version: z.literal(1), connections: z.array(receiverConnection).min(1) }),
 ]);
 /** Published pinned nugs CLI, authenticated via operator's installed target.
  * A hint only narrows bounded discovery; neither hint nor remote record grants scope. */
-export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string) {
+export async function discoverRemoteWorkspace(target: string, workspace: string, signal: AbortSignal, configFile?: string, command: typeof retainedCommand = retainedCommand) {
   const cli = fileURLToPath(new URL('../../../node_modules/@mickmister/nugs/bin/nugs.js', import.meta.url));
-  const result = await exec(process.execPath, [cli, 'workspace', 'discover', ...(target ? ['--target', target] : []), '--prefix', workspace, '--limit', '32', ...(configFile ? ['--config', configFile] : [])],
-    { env: { PATH: process.env.PATH, HOME: process.env.HOME, DEVFRAME_AGENT_TOKEN: process.env.DEVFRAME_AGENT_TOKEN, NUGS_STORAGE_URL: process.env.NUGS_STORAGE_URL }, cwd: configFile ? dirname(configFile) : undefined, signal, timeout: 30000, maxBuffer: 256000 });
-  const value = JSON.parse(result.stdout).discovery;
-  if (!Array.isArray(value?.workspaces) || value.workspaces.length > 32 || value.next_token) throw Error('Workspace discovery is ambiguous/truncated');
-  const matches = value.workspaces.filter((item: any) => (!target || item.target === target) && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
+  const workspaces: any[] = [], tokens = new Set<string>();
+  let token = '';
+  do {
+    const result = await command(process.execPath, [cli, 'workspace', 'discover', ...(target ? ['--target', target] : []), '--prefix', workspace, '--limit', '100', ...(token ? ['--token', token] : []), ...(configFile ? ['--config', configFile] : [])],
+      { env: { PATH: process.env.PATH, HOME: process.env.HOME, DEVFRAME_AGENT_TOKEN: process.env.DEVFRAME_AGENT_TOKEN, NUGS_STORAGE_URL: process.env.NUGS_STORAGE_URL }, cwd: configFile ? dirname(configFile) : undefined, signal, logs: join(configFile ? dirname(configFile) : tmpdir(), 'workspace-discovery-logs') });
+    const value = JSON.parse(result.stdout).discovery;
+    if (!Array.isArray(value?.workspaces) || value.next_token && typeof value.next_token !== 'string') throw Error('Invalid workspace discovery page');
+    workspaces.push(...value.workspaces);
+    token = value.next_token || '';
+    if (token && tokens.has(token)) throw Error('Repeated workspace discovery token');
+    tokens.add(token);
+  } while (token);
+  // nugs 0.1.8 tokens bind config/filter, NOT a cross-store snapshot.
+  // Each candidate manifest is nevertheless pinned at its returned commit.
+  const matches = workspaces.filter((item: any) => (!target || item.target === target) && item.workspace === workspace && item.manifest?.workspace === workspace && !item.error
     && /^[a-f0-9]{40}$/.test(item.commit) && /^[a-f0-9]{40}$/.test(item.manifest_version));
   if (matches.length !== 1) throw Error('Workspace unavailable/ambiguous in authenticated discovery');
   return { ...matches[0].manifest, engagement: matches[0].engagement,
@@ -64,7 +73,10 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
   if (!/^[a-f0-9]{64}$/.test(id) || !/^[a-f0-9]{64}$/.test(digest)) throw Error('Invalid remote dispatch inputs');
   const token = settings.version === 3 ? (settings.connection.credential.kind === 'env' ? required(settings.connection.credential.name)
     : (() => { throw Error('Actions receiver requires selected environment account credential'); })()) : required('REMOTE_APP_USER_TOKEN');
-  const signal = AbortSignal.timeout(21_000_000);
+  const cancellation = new AbortController();
+  const cancel = () => cancellation.abort(Error('Receiver canceled'));
+  process.once('SIGTERM', cancel); process.once('SIGINT', cancel);
+  const signal = cancellation.signal;
   // Bounded exact-ID reads under operator-approved namespaces. No bucket scan,
   // workspace selected by tool input, or mutable per-execution profile variable.
   let connections: z.infer<typeof receiverConnection>[];
@@ -113,6 +125,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
     const { store, connection } = selected;
     const runner = await claimRemoteRunner(store, id, digest, facts, async record => { await verifyWorkspaceRecord(record); return verifyRemoteStart(record, facts, connection.binding, token, signal, fetcher); });
     return await runner.start(async () => {
+      let executed: Awaited<ReturnType<typeof runRemoteDevelopment>> | undefined;
       try {
         await mkdir(root, { recursive: true, mode: 0o700 });
         const spec = runner.record.specification;
@@ -124,7 +137,7 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
         const checkout = async (repository: string, commit: string, target: string, base?: string) => {
           await runner.active();
           if (effects.checkout) return effects.checkout(repository, commit, target);
-          await checkoutRemotePin(repository, commit, target, networkEnv, base);
+          await checkoutRemotePin(repository, commit, target, networkEnv, base, signal, join(root, 'invocation', 'checkout-logs'));
         };
         const runtime = join(root, 'runtime'), source = join(root, 'source'), home = join(root, 'invocation');
         await checkout(spec.runtime.repository, spec.runtime.commit, runtime);
@@ -132,8 +145,8 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
         const cleanEnv = { PATH: process.env.PATH, HOME: root, LANG: 'C.UTF-8' };
         if (effects.prepareRuntime) await effects.prepareRuntime(runtime);
         else {
-          await exec('pnpm', [...sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
-          await exec('uv', ['sync', '--project', 'toolchains/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'], { cwd: runtime, env: cleanEnv, timeout: 180000, maxBuffer: 1000000 });
+          await retainedCommand('pnpm', [...sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'], { cwd: runtime, env: cleanEnv, signal, logs: join(home, 'bootstrap-logs') });
+          await retainedCommand('uv', ['sync', '--project', 'toolchains/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'], { cwd: runtime, env: cleanEnv, signal, logs: join(home, 'bootstrap-logs') });
         }
         const members = [];
         for (const selected of spec.resolved.sources) {
@@ -149,9 +162,9 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
           const response = await fetcher(`https://api.github.com/repos/${pin.repository}/contents/${pin.path.split('/').map(encodeURIComponent).join('/')}?ref=${pin.commit}`, {
             redirect: 'error', signal, headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
           if (!response.ok) throw Error('Pinned deployment resource unavailable');
-          const body = await response.text(); if (body.length > 400000) throw Error('Resource exceeds bound');
+          const body = await response.text();
           const value = JSON.parse(body);
-          if (value.type !== 'file' || value.encoding !== 'base64' || value.size > 256000 || typeof value.content !== 'string') throw Error('Invalid pinned deployment resource');
+          if (value.type !== 'file' || value.encoding !== 'base64' || typeof value.content !== 'string') throw Error('Invalid pinned deployment resource');
           const bytes = Buffer.from(value.content, 'base64'); if (bytes.byteLength !== value.size) throw Error('Resource size mismatch');
           resources.set(pin.path, { pin, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) });
         }
@@ -168,22 +181,30 @@ export async function runRemoteBootstrap(settings: z.infer<typeof remoteReceiver
           records: new RemoteNativeRecords(store, id, () => runner.active()), runtime, source, home, members,
           remote: members[0]?.remote ?? '', signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, runner.claim.deadline - Date.now()))]),
           graph: graph.text, resource, active: () => runner.active(), networkEnv });
-        const evidence = await retainRemoteEvidence(store, id, runner.claim, home);
-        return await runner.retain('completed', { ...result, evidence });
+        executed = result;
+        let evidence: Awaited<ReturnType<typeof retainRemoteEvidence>> | undefined;
+        try { evidence = await retainRemoteEvidence(store, id, runner.claim, home); } catch { /* Reporting cannot erase verified execution/delivery. */ }
+        return await runner.retain('completed', { ...result, ...(evidence?.key ? { evidence } : {}), ...(evidence ? { usage: evidence.usage } : {}),
+          retention: evidence?.usage.retentionComplete ? 'retained' : 'unavailable-or-incomplete',
+          ...(!evidence ? { usage: { retentionComplete: false, readbackComplete: false, reason: 'Post-run private evidence reporting failed; no retained-evidence or replay authority claimed' } } : {}) });
       } catch {
+        // A failed authority write after verified execution is an uncertain effect,
+        // not permission to overwrite the result as failed or replay execution.
+        if (executed) throw Error('Remote completion authority acknowledgement uncertain; reconcile read-only');
         let evidence: Awaited<ReturnType<typeof retainRemoteEvidence>> | undefined;
         try { evidence = await retainRemoteEvidence(store, id, runner.claim, join(root, 'invocation')); } catch { /* Report incomplete retention explicitly. */ }
-        await runner.retain('failed', { nativeCompletion: false, retention: evidence ? 'retained-partial-execution' : 'unavailable-or-incomplete',
-          ...(evidence ? { evidence } : {}), failure: 'Remote bootstrap/native execution failed; inspect private retained evidence' });
+        await runner.retain('failed', { nativeCompletion: false, retention: evidence?.usage.retentionComplete ? 'retained-partial-execution' : 'unavailable-or-incomplete',
+          ...(evidence?.key ? { evidence } : {}),
+          usage: evidence?.usage ?? { retentionComplete: false, readbackComplete: false, reason: 'Failure evidence reporting unavailable or incomplete' }, failure: 'Remote bootstrap/native execution failed; inspect private retained evidence' });
         throw Error('Remote execution failed; native completion not established');
       }
     });
-  } finally { selected?.store.destroy(); }
+  } finally { selected?.store.destroy(); process.removeListener('SIGTERM', cancel); process.removeListener('SIGINT', cancel); }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const raw = process.env.REMOTE_RECEIVER_JSON;
-    if (!raw || Buffer.byteLength(raw) > 64000) throw Error('REMOTE_RECEIVER_JSON minimal installation/storage settings required');
+    if (!raw) throw Error('REMOTE_RECEIVER_JSON minimal installation/storage settings required');
     // Operator settings contain no execution/profile singleton. Dispatch inputs
     // supply only ID/digest; every native setting comes from the admitted record.
     const settings = remoteReceiverSettings.parse(JSON.parse(raw));

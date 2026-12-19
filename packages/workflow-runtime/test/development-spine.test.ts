@@ -115,7 +115,9 @@ for (const mode of ['success', 'late-cancel', 'check-failure', 'setup-failure'])
     const reviewing = prompt.includes('Independently inspect');
     const toolDone = input.messages.slice(lastUser + 1).some((v: any) => v.role === 'tool');
     let delta: any, reason = 'stop';
-    if (!reviewing && !toolDone) {
+    const submitted = input.messages.slice(lastUser + 1).some((v: any) => v.role === 'tool' && v.tool_call_id === 'result-submit');
+    if (submitted) delta = { role: 'assistant', content: 'Final commentary cannot override the receipt.' };
+    else if (!reviewing && !toolDone) {
       delta = { role: 'assistant', content: '', tool_calls: [{ index: 0, id: `write-${requests.length}`, type: 'function', function: { name: 'workspace_operation', arguments: JSON.stringify({ area: 'source', operation: 'write', args: { path: 'value.txt', text: 'after\n' } }) } }] }; reason = 'tool_calls';
     } else if (reviewing) {
       reviews++;
@@ -124,8 +126,8 @@ for (const mode of ['success', 'late-cancel', 'check-failure', 'setup-failure'])
         const advance = join(root, 'advance'); git(root, 'clone', remote, advance); git(advance, 'checkout', '-B', 'main', base);
         await writeFile(join(advance, 'destination.txt'), 'advanced'); git(advance, 'add', '.'); git(advance, 'commit', '-qm', 'Destination advances'); git(advance, 'push', remote, 'HEAD:refs/heads/main'); moved = true;
       }
-      delta = { role: 'assistant', content: JSON.stringify({ candidate, verdict: reviews === 1 ? 'reject' : 'approve', feedback: reviews === 1 ? 'Please correct and explain' : '' }) };
-    } else delta = { role: 'assistant', content: 'Implemented the change.' };
+      delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'result-submit', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: { candidate, verdict: reviews === 1 ? 'reject' : 'approve', feedback: reviews === 1 ? 'Please correct and explain' : '' } }) } }] }; reason = 'tool_calls';
+    } else { delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'result-submit', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: { summary: 'Implemented the change.' } }) } }] }; reason = 'tool_calls'; }
     res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(`data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta, finish_reason: reason }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(ok => model.listen(0, '127.0.0.1', ok));

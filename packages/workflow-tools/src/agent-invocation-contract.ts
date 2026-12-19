@@ -8,14 +8,15 @@ export const agentInvocationInput = z.strictObject({
   // oxlint-disable-next-line no-control-regex -- model identities exclude ASCII controls by protocol.
   harness: name, model: z.string().min(1).max(200).regex(/^[^\s\x00-\x1f]+$/),
   prompt_ref: path,
-  payload: z.string().max(32000).default(''),
+  payload: z.string().default(''),
   session_ref: z.union([z.literal(''), z.string().regex(/^session:[a-f0-9]{64}$/)]).default(''),
   result_schema_ref: z.union([z.literal(''), path]).default(''),
   tool_policy_ref: z.union([z.literal(''), path]).default(''),
 });
 export const agentInvocationOutput = z.strictObject({
   session_ref: z.string().regex(/^session:[a-f0-9]{64}$/),
-  text: z.string().max(128000), result: z.json(),
+  text: z.string(), result: z.json(),
+  result_receipt: z.json().nullable().default(null),
   output_status: z.enum(['inline', 'overflow']).default('inline'),
   output_evidence: z.strictObject({
     text_bytes: z.number().int().nonnegative().safe(), text_sha256: z.string().regex(/^[a-f0-9]{64}$/),

@@ -1,17 +1,15 @@
 // Fixed trusted checks, never a worker-selected command or feature implementation.
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { retainedCommand } from './retained-command.ts';
 import { lstat, realpath, mkdir, writeFile, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join, resolve, dirname, delimiter } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { beginCaptures, finishCaptures, discardCaptures, validateCaptureSource, type CaptureSource } from './remote-captures.ts';
-const exec = promisify(execFile);
 export const formCheck = 'devframe:github-ultimate-form';
 export const sourcePnpmArgs = ['--store-dir', '/var/tmp/vibe-kanban/worktrees/.pnpm-store/v11', '--cache-dir', '/home/vkuser/.cache/pnpm'];
-type Run = (command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<void>;
+type Run = (command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<void | { stdout: string; stderr: string }>;
 export async function runSourceCommand(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
-  try { await exec(command, args, { cwd, env, signal, timeout: 600000, maxBuffer: 256000 }); }
+  try { await retainedCommand(command, args, { cwd, env, signal, logs: join(env.HOME!, 'command-logs') }); }
   catch (error) { const result = error as { stdout?: string; stderr?: string; code?: string | number }; throw Error(`Source check failed (${result.code ?? 'interrupted'}): ${command} ${args.join(' ')}\n${result.stdout?.slice(-16000) ?? ''}\n${result.stderr?.slice(-16000) ?? ''}`); }
 }
 async function environment(home: string) {
@@ -43,11 +41,23 @@ export function formBrowserArgs(feature: boolean) {
   return ['exec', 'playwright', 'test', feature ? 'form-description-code-blocks.spec.ts' : 'reviews.spec.ts',
     '--config', 'playwright.webapp-storybook.config.ts', '--project', 'existing'];
 }
-export async function checkFormSource(directory: string, home: string, signal: AbortSignal, source: CaptureSource, run?: Run) {
+export type CheckCommand = { id: number; command: string; args: string[]; passed: boolean; stdout: string; stderr: string; complete: boolean };
+export async function checkFormSource(directory: string, home: string, signal: AbortSignal, source: CaptureSource, run?: Run, observe?: (command: CheckCommand) => void) {
   validateCaptureSource(source);
   const root = await realpath(directory);
   await required(root, ['pnpm-lock.yaml', 'tests/form-description-code-blocks.test.ts', 'tests/webapp-storybook/form-description-code-blocks.spec.ts']);
-  const env = await environment(home), invoke = run ?? ((command, args, cwd, env) => runSourceCommand(command, args, cwd, env, signal));
+  const env = await environment(home);
+  let sequence = 0;
+  const invoke: Run = async (command, args, cwd, env) => {
+    const id = sequence++;
+    try {
+      const result = run ? await run(command, args, cwd, env) : await retainedCommand(command, args, { cwd, env, signal, logs: join(home, 'source-check-logs') });
+      observe?.({ id, command, args, passed: true, stdout: result?.stdout ?? '', stderr: result?.stderr ?? '', complete: !run });
+    } catch (error: any) {
+      observe?.({ id, command, args, passed: false, stdout: error.stdout ?? '', stderr: error.stderr ?? error.message, complete: typeof error.stdout === 'string' && typeof error.stderr === 'string' });
+      throw error;
+    }
+  };
   for (const args of [...preparation,
     ['exec', 'vitest', 'run', 'tests/form-description-code-blocks.test.ts', 'tests/review-requests.test.ts'], ...existingChecks, browserPreparation,
   ]) await invoke('pnpm', [...sourcePnpmArgs, ...args], root, env);

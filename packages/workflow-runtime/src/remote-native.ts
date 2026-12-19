@@ -1,12 +1,13 @@
 // Separate remote adapter for the existing native graph/agent mechanics. No
 // WorkflowProfile or local runner admission; remote CAS owns all parent effects.
 import { NativeFailure, retainNativeFailure } from './native-failure.ts';
+import { Ajv } from 'ajv';
+import { AgentResult } from '../../workflow-tools/src/agent-result.ts';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { retainedCommand } from './retained-command.ts';
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { validateManagedGraph } from '../../workflow-tools/src/managed-graph.ts';
 import { AdmissionAuthority, digest, decodeRecord, encodeRecord, type ConditionalRecords, type Admission } from '../../workflow-tools/src/admission.ts';
@@ -18,7 +19,6 @@ import { GitSubmissionMechanics, type GitMember } from './git-submission.ts';
 import { launchNativeEngine } from './native-engine-launch.ts';
 import type { RemoteS3Records } from './remote-records.ts';
 import type { RemoteRunnerClaim } from './remote-receiver.ts';
-const exec = promisify(execFile);
 /** Private native child journal is not a second remote record or dispatch grant.
  * It retains the existing strict agent-session protocol under one admitted run. */
 export class RemoteNativeRecords implements ConditionalRecords {
@@ -71,6 +71,7 @@ export async function runRemoteDevelopment(options: {
   const mechanics = new GitSubmissionMechanics({ ...common, members: options.members ?? [], pushMember: options.pushMember });
   if (!readOnly) await mechanics.initialize();
   const observedOrigins = new Set<string>();
+  const observedInvocations = new Map<string, string>();
   const host = piAgentTurnHost({ root: join(home, 'native'), outputBytes: 1000000, resource: options.resource,
     async tools(policy) {
       if (!policy) throw Error('Immutable policy required');
@@ -78,12 +79,17 @@ export async function runRemoteDevelopment(options: {
         const ceiling = z.strictObject({ role: z.literal('reader'), allowed: z.array(z.never()).max(0) }).parse(JSON.parse(policy.text));
         return { async call() { throw Error(`Native ${ceiling.role} has no task effects`); } };
       }
-      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-history', 'git-log', 'git-show', 'git-diff'])) }).parse(JSON.parse(policy.text));
+      const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-history', 'git-log', 'git-show', 'git-diff', 'check-read'])) }).parse(JSON.parse(policy.text));
+      if (role.role !== 'reviewer' && role.allowed.includes('check-read')) throw Error('Check evidence is reviewer-only');
       if (role.role === 'reviewer' && role.allowed.some(op => ['write', 'git-commit', 'git-submit'].includes(op))) throw Error('Reviewer writes forbidden');
       return { async call(call) { if (!role.allowed.includes(call.args.operation as never)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
     } });
   const originalRun = host.run.bind(host);
-  host.run = async input => { observedOrigins.add(input.origin); return originalRun(input); };
+  host.run = async input => {
+    observedOrigins.add(input.origin);
+    observedInvocations.set(input.submission.binding.invocation, input.origin);
+    return originalRun(input);
+  };
   const bridge = await serveAgentInvocation(join(home, 'invoke.sock'), new AgentInvocationService(authority, recovery, host),
     { actor: record.actor, execution, owner: claim.owner, fence: 1, signal }, async tool => { if (tool !== 'agent_invoke') throw Error('Parent tool denied'); await active(); });
   const token = randomBytes(32).toString('hex'), socket = join(home, 'mechanics.sock');
@@ -92,7 +98,7 @@ export async function runRemoteDevelopment(options: {
     let settle!: () => void; const work = new Promise<void>(ok => { settle = ok; }); pending.add(work);
     try {
       if (req.headers.authorization !== `Bearer ${token}`) throw Error('Unauthorized mechanics');
-      let text = ''; for await (const part of req) { text += part; if (Buffer.byteLength(text) > 10000) throw Error('Mechanics bound exceeded'); }
+      let text = ''; for await (const part of req) text += part;
       const input = z.strictObject({ operation: z.string(), args: z.record(z.string(), z.unknown()) }).parse(JSON.parse(text));
       const value = await mechanics.operation(input.operation, input.args); res.writeHead(200); res.end(JSON.stringify(value));
     } catch { res.writeHead(409); res.end('Remote mechanics denied or failed'); }
@@ -106,7 +112,7 @@ export async function runRemoteDevelopment(options: {
     const env: NodeJS.ProcessEnv = { WORKFLOW_BRIDGE_DIAGNOSTICS: bridgeDiagnostics, PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', WORKFLOW_TOOL_SOCKET: bridge.socket, WORKFLOW_TOOL_TOKEN: bridge.token,
       DEVELOPMENT_SOCKET: socket, DEVELOPMENT_TOKEN: token, DEVELOPMENT_HELPER: join(options.runtime, 'agent-workflows/development/helper.ts') };
     const project = join(home, 'engine'); await mkdir(join(project, '.specify/workflows'), { recursive: true, mode: 0o700 });
-    await exec(cli, ['workflow', 'add', join(options.runtime, 'packages/workflow-runtime/resources/spec-kit/agent-invocation'), '--dev'], { cwd: project, env });
+    await retainedCommand(cli, ['workflow', 'add', join(options.runtime, 'packages/workflow-runtime/resources/spec-kit/agent-invocation'), '--dev'], { cwd: project, env, signal, logs: join(home, 'engine-setup-logs') });
     const graph = join(project, 'workflow.yml'); await writeFile(graph, options.graph, { mode: 0o600 });
     const result = await launchNativeEngine({ authority, execution, owner: claim.owner, fence: 1, project, cli, graph, env,
       inputs: { ...spec.intent.input, execution, model: settings.model }, signal, active, cancel: reason => bridge.cancel(reason) });
@@ -119,6 +125,38 @@ export async function runRemoteDevelopment(options: {
       const origins = [...observedOrigins];
       if (!origins.length) throw Error('Managed graph must invoke a native agent');
       for (const origin of origins) { const row = (await authority.records.read(origin))!; await host.prior(origin, row.value.session!); }
+      // Every consumed turn must seal independently, including turns on reused origins.
+      for (const [invocation, origin] of observedInvocations) {
+        const row = await authority.records.read(invocation), value = row?.value;
+        const input = value?.receipt.resolved.intent.input;
+        if (!value || value.actor !== record.actor || value.receipt.id !== invocation || value.receipt.state !== 'completed'
+          || input?.execution_ref !== execution || input.parentContext !== claim.contextDigest
+          || value.completion?.origin !== origin || value.completion.head.head !== invocation
+          || value.completion.head.parent !== execution) throw Error('Foreign managed invocation completion');
+        if (input.session_ref !== '' && input.session_ref !== `session:${origin}`) throw Error('Foreign managed session');
+        const prefix = await readFile(join(home, 'native', origin, 'session.jsonl'));
+        const historical = prefix.subarray(0, value.completion.head.bytes);
+        if (historical.length !== value.completion.head.bytes || JSON.parse(prefix.toString('utf8').split('\n')[0]).id !== value.completion.head.nativeId
+          || createHash('sha256').update(historical).digest('hex') !== value.completion.head.prefixDigest) throw Error('Managed invocation prefix mismatch');
+        const schemaRef = input.result_schema_ref;
+        if (typeof schemaRef !== 'string') throw Error('Invalid managed schema reference');
+        const schema = schemaRef ? await options.resource(current, schemaRef) : undefined;
+        if (schema) {
+          const resources = input.resources as any[];
+          if (!resources?.some(resource => resource && digest(resource.pin) === digest(schema.pin)
+            && resource.hash === createHash('sha256').update(schema.text).digest('hex'))) throw Error('Foreign managed schema resource');
+        }
+        const validator = schema ? new Ajv({ strict: true, allErrors: true }).compile(JSON.parse(schema.text)) : undefined;
+        const binding = { invocation, session: origin, occurrence: record.id,
+          contextDigest: digest({ actor: record.actor, parent: execution, admission: value.digest }),
+          schemaDigest: digest(schema ? { pin: schema.pin, text: schema.text } : { type: 'object', additionalProperties: true }) };
+        const sealed = await new AgentResult(binding, { async read() { return value.sealedResult; }, async write() { throw Error('Read only'); } },
+          payload => { if (validator && !validator(payload)) throw Error('Invalid managed result schema'); }, signal).read();
+        const output = value.receipt.result;
+        if (!sealed || !output || digest(output.result_receipt) !== digest(sealed.receipt)
+          || digest(output.result) !== digest(sealed.payload) || output.session_ref !== `session:${origin}`
+          || output.validation !== (schema ? 'valid' : 'not-requested')) throw Error('Managed result pending/inconsistent: submission receipt required');
+      }
       const parent = (await authority.records.read(execution))!;
       return { ...parent.value.receipt.result, nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true,
         sourceEffects: 'none', native: { execution, runId: result.runId, checkpointDigest: digest(checkpoint), independentSessions: origins } };

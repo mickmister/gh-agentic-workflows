@@ -76,7 +76,7 @@ export const definitions = [
     z.strictObject({ state: z.enum(['published', 'pull-request', 'uncertain']), definition: pin, url: z.string().url().optional() }), 'action'),
   capability('workspace_onboard', 'Reuse/provision a canonical workspace under selected storage policy. Local attachment and remote creation remain distinct; never infer a fork from origin.',
     z.strictObject({ key: name, profile: name, workspace: name,
-      repositories: z.array(z.strictObject({ member: name, repository, ref: z.string().min(1).max(200) })).min(1).max(16)
+      repositories: z.array(z.strictObject({ member: name, repository, ref: z.string().min(1).max(200) })).min(1)
         .refine(items => new Set(items.map(item => item.member)).size === items.length && new Set(items.map(item => item.repository.toLowerCase())).size === items.length, 'Duplicate source binding') }),
     z.strictObject({ workspace: name, workspaceRef: z.string().min(1), storage: z.string().min(1), created: z.boolean() }), 'action'),
 ] as const;

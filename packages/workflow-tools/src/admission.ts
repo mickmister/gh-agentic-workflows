@@ -20,6 +20,9 @@ export const sessionHead = z.strictObject({
   active: hash.optional(), acquisition: z.string().uuid().optional(),
 });
 const turnCompletion = z.strictObject({ origin: hash, previousHead: hash.optional(), head: sessionHead.omit({ active: true }) });
+const resultBinding = z.strictObject({ invocation: z.string(), session: z.string(), occurrence: z.string(), contextDigest: hash, schemaDigest: hash });
+const sealedResult = z.strictObject({ binding: resultBinding, key: z.string(), payload: z.json(),
+  receipt: resultBinding.extend({ id: hash, payloadDigest: hash }) });
 const stored = z.strictObject({
   version: z.literal(1), generation: z.string().uuid(), actor: z.string().min(1).max(200),
   digest: hash, phase: z.enum(['known-unsent', 'attempted', 'acknowledged']),
@@ -30,14 +33,15 @@ const stored = z.strictObject({
     installationId: z.number().int().positive(), repository: z.string().min(1), workspace: z.string().min(1),
     role: z.enum(['write', 'maintain', 'admin']), actions: z.literal('write'), policyDigest: hash.optional(), sourceEffects: z.array(z.string()) })]).optional(),
   completion: turnCompletion.optional(),
-  nativeAttempts: z.strictObject({ origins: z.array(hash).max(16), runs: z.array(z.string().regex(/^[a-f0-9]{8}$/)).max(4) }).optional(),
+  sealedResult: sealedResult.optional(),
+  nativeAttempts: z.strictObject({ origins: z.array(hash), runs: z.array(z.string().regex(/^[a-f0-9]{8}$/)) }).optional(),
   // Independent host observations never rewrite completed native/delivery facts.
   hostLifecycle: z.strictObject({
     stage: z.enum(['bootstrap', 'execution', 'retention', 'settled', 'unresolved']),
     observedAt: z.number().int().nonnegative().safe(),
     execution: z.enum(['not-started', 'active', 'settled', 'unknown']),
     retention: z.enum(['not-started', 'partial', 'unknown', 'retained']),
-    objects: z.number().int().nonnegative().max(1024), bytes: z.number().int().nonnegative().max(24000000),
+    objects: z.number().int().nonnegative().safe(), bytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     manifest: hash.optional(), manifestLocator: z.string().max(2000).optional(), manifestVersion: z.string().max(200).optional(), reason: z.string().max(200).optional(),
   }).optional(),
 });
@@ -58,7 +62,6 @@ export function canonical(value: unknown): string {
 }
 export const digest = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
 export function decodeRecord(text: string): Admission {
-  if (Buffer.byteLength(text) > recordLimit) throw new Error('Execution record exceeds bound');
   const value = stored.parse(JSON.parse(text));
   const { workspace, key } = value.receipt.resolved.intent;
   if (value.receipt.workspace !== workspace || value.receipt.id !== digest([workspace, value.actor, key])
@@ -109,7 +112,7 @@ export class AdmissionAuthority {
     if (current.value.actor !== actor || current.value.digest !== normalized) throw new Error('Intent key conflict');
     return { current, created: !!created };
   }
-  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery' | 'session' | 'completion' | 'hostLifecycle' | 'nativeAttempts'>>) {
+  async update(current: Versioned, patch: Partial<Pick<Admission, 'phase' | 'receipt' | 'cancellationRequested' | 'recovery' | 'session' | 'completion' | 'hostLifecycle' | 'nativeAttempts' | 'sealedResult'>>) {
     const value = { ...current.value, ...patch, generation: randomUUID() };
     const beforeAttempts = current.value.nativeAttempts, afterAttempts = value.nativeAttempts;
     if (beforeAttempts && (!afterAttempts || beforeAttempts.origins.some(id => !afterAttempts.origins.includes(id))
@@ -149,6 +152,7 @@ export class AdmissionAuthority {
           || digest(idle(before)) !== digest(idle(after))) throw new Error('Session completion must match active invocation');
       }
     }
+    if (current.value.sealedResult && digest(value.sealedResult) !== digest(current.value.sealedResult)) throw new Error('Sealed result is immutable');
     if (current.value.completion && digest(value.completion) !== digest(current.value.completion)) throw new Error('Turn completion is immutable');
     if (value.completion && (value.receipt.state !== 'completed' || value.completion.head.head !== value.receipt.id)) throw new Error('Invalid turn completion');
     if (current.value.receipt.state === 'completed' && digest(value.receipt) !== digest(current.value.receipt)) throw new Error('Completed primary result is immutable');

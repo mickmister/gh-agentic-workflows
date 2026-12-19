@@ -1,1 +1,1 @@
-{"role":"reviewer","allowed":["list","read","git-status","git-log","git-show","git-diff"]}
+{"role":"reviewer","allowed":["list","read","git-status","git-log","git-show","git-diff","check-read"]}

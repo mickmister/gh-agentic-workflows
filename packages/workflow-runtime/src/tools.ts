@@ -4,7 +4,6 @@ import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { assert } from "./validation.ts";
-import { boundedText } from "./bounds.ts";
 import type { EvidenceSink } from "./evidence-sink.ts";
 import type { SessionIdentity } from "./session.ts";
 import { classify } from "./diagnostics.ts";
@@ -37,7 +36,6 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
       let bytes = 0; const parts: Buffer[] = [];
       for await (const part of req) {
         bytes += part.length;
-        assert(bytes <= 160000, "Tool request exceeds bound");
         parts.push(Buffer.from(part));
       }
       const call = JSON.parse(Buffer.concat(parts).toString("utf8"));
@@ -47,7 +45,6 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
       if (!accepting) throw new Error('Tool admission closed');
       cancellation.signal.throwIfAborted();
       const value = await tools.call(call, cancellation.signal);
-      boundedText(JSON.stringify(value), 256000, "tool result");
       const done = finish; finish = undefined;
       await done?.();
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ value }));
@@ -73,7 +70,8 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
       if (--active === 0) for (const done of drained) done();
     }
   });
-  server.requestTimeout = 300000;
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
   try {
     await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(socket, ok); });
     await chmod(socket, 0o600);

@@ -1,6 +1,8 @@
 // Production REST adapter with explicitly controlled fixture effects, no live API.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { bindDiscoveredWorkspace, installationBinding } from '../../workflow-runtime/src/remote-workspace.ts';
+import { managedRemoteCatalog } from '../src/remote-github.ts';
 import { githubRemoteHost, type RemoteBinding } from '../src/remote-github.ts';
 import { remoteDigest, type RemoteRecord } from '../src/remote-contract.ts';
 import { invoke, type Invocation } from '../src/definitions.ts';
@@ -12,6 +14,15 @@ const binding: RemoteBinding = { workspace: 'one', appId: 9, installationId: 7, 
   runtime: { repository: 'fixture/runtime', commit: runtime, path: 'package.json' },
   sources: [{ member: 'app', repository: 'fixture/source', branch: 'main' }], workflows: ['development'] };
 const context: Invocation = { actor: 'github:123', callId: 'fixture', signal: new AbortController().signal, async authorize() {}, services: {} };
+test('discovered authorized workspace binds 65 members and catalog accepts 65 workflows', () => {
+  const sources = Array.from({ length: 65 }, (_, i) => ({ member: `member-${i}`, repository: `fixture/repo-${i}`, branch: 'main' }));
+  const { workspace: _workspace, ...installation } = binding;
+  const grants = installationBinding.parse({ ...installation, sources });
+  const bound = bindDiscoveredWorkspace(grants, 'large', { workspace: 'large', repositories: sources.map(source => ({ path: source.member, branch: 'refs/heads/main', remotes: [{ url: `https://github.com/${source.repository}.git` }] })) });
+  assert.equal(bound.sources.length, 65);
+  const catalog = managedRemoteCatalog.parse({ version: 1, workflows: sources.map((_, i) => ({ descriptor: { id: `workflow-${i}`, title: 'Controlled catalog', interfaceEncoding: 'spec-kit-native', inputSchema: {}, outputSchema: {}, capabilities: [], effects: 'read', qualification: [] }, definition: `workflows/item-${i}.yml`, resources: [] })) });
+  assert.equal(catalog.workflows.length, 65);
+});
 function fixture(account = false) {
   const selected = account ? { ...binding, appId: undefined, installationId: undefined, accountScope: 'shared', engagement: 'attached-engagement', workspaceRef: 'ws-' + '1'.repeat(32) } : structuredClone(binding);
   let token = account ? 'classic-controlled-fixture' : 'ghu_fixture';

@@ -43,18 +43,15 @@ export class RemoteS3Records implements RemoteRecords {
     this.signal?.addEventListener('abort', abort, { once: true });
     try {
       this.signal?.throwIfAborted();
-      if ((result.ContentLength ?? 0) > remoteObjectLimit) throw Error('Remote object exceeds bound');
       const chunks: Buffer[] = []; let bytes = 0;
       for await (const chunk of body as AsyncIterable<Uint8Array>) {
         this.signal?.throwIfAborted(); bytes += chunk.byteLength;
-        if (bytes > remoteObjectLimit) throw Error('Remote object stream exceeds bound');
         chunks.push(Buffer.from(chunk));
       }
       return { text: Buffer.concat(chunks).toString('utf8'), version: result.ETag };
     } finally { this.signal?.removeEventListener('abort', abort); if ('destroy' in body) body.destroy(); }
   }
   async put(key: string, text: string, expected: string | null) {
-    if (Buffer.byteLength(text) > remoteObjectLimit) throw Error('Remote object exceeds bound');
     if (await this.client.config.maxAttempts() !== 1) throw Error('Remote conditional authority requires maxAttempts:1');
     this.signal?.throwIfAborted();
     try {
@@ -118,5 +115,5 @@ export function createRemoteS3Records(raw: unknown, signal?: AbortSignal) {
     throw Error('Explicit private HTTPS S3 endpoint required');
   return new RemoteS3Records(new S3Client({ endpoint: endpoint.href, region: config.region, forcePathStyle: true,
     credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey, ...(config.sessionToken ? { sessionToken: config.sessionToken } : {}) },
-    maxAttempts: 1, requestHandler: { connectionTimeout: 10000, requestTimeout: 30000 }, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }), config, signal);
+    maxAttempts: 1, requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }), config, signal);
 }

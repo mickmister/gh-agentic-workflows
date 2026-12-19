@@ -24,9 +24,12 @@ test('bootstrap failure and independent retention uncertainty survive authority 
   assert.equal((await restarted.records.read(id))!.value.phase, 'attempted');
   const current = (await restarted.records.read(id))!;
   const completed = await restarted.update(current, { receipt: { ...current.value.receipt, state: 'completed', result: { delivery: { state: 'delivered', key: 'stable', repository: 'test/source', branch: 'main', candidate: 'b'.repeat(40), base: 'c'.repeat(40) } } } });
-  const partial = { ...fact, observedAt: 2, execution: 'settled' as const, retention: 'partial' as const, objects: 1, bytes: 10 };
+  const partial = { ...fact, observedAt: 2, execution: 'settled' as const, retention: 'partial' as const, objects: 1, bytes: 30000000 };
   await retainHostFact(restarted, id, partial, new AbortController().signal);
   assert.deepEqual((await restarted.records.read(id))!.value.receipt, completed.value.receipt);
+  for (const bytes of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    await assert.rejects(retainHostFact(restarted, id, { ...partial, observedAt: 3, bytes }, new AbortController().signal));
+  }
   fail = true;
   await assert.rejects(retainHostFact(restarted, id, { ...partial, observedAt: 3 }, new AbortController().signal), /unavailable/);
   assert.equal(evidenceObservation((await records.read(id))!.value).retention, 'partial');

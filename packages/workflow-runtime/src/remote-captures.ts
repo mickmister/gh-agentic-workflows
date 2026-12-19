@@ -17,7 +17,7 @@ function crc(bytes: Buffer) {
 }
 /** Validate structure, CRCs and bounded decoded raster; never trust extension alone. */
 export function validateCapturePng(bytes: Buffer) {
-  if (bytes.length > 2_000_000 || bytes.length < 57 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw Error('Invalid/bounded capture PNG');
+  if (bytes.length < 57 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw Error('Invalid/bounded capture PNG');
   let offset = 8, width = 0, height = 0, channels = 0, ended = false;
   const data: Buffer[] = [];
   while (offset < bytes.length) {
@@ -30,7 +30,7 @@ export function validateCapturePng(bytes: Buffer) {
     if (type === 'IHDR') {
       if (offset !== 8 || size !== 13) throw Error('Invalid PNG header');
       width = value.readUInt32BE(0); height = value.readUInt32BE(4); channels = value[9] === 6 ? 4 : value[9] === 2 ? 3 : 0;
-      if (width < 64 || height < 64 || width > 4096 || height > 4096 || width * height > 8_000_000 || value[8] !== 8 || !channels || value[10] || value[11] || value[12]) throw Error('Unsupported/bounded PNG raster');
+      if (width < 1 || height < 1 || value[8] !== 8 || !channels || value[10] || value[11] || value[12]) throw Error('Unsupported/bounded PNG raster');
     } else if (type === 'IDAT') data.push(value);
     else if (type === 'IEND') { if (size) throw Error('Invalid PNG end'); ended = true; }
     // Only screenshot raster chunks: reject metadata/text that could retain secrets.
@@ -55,11 +55,10 @@ export async function finishCaptures(capture: Awaited<ReturnType<typeof beginCap
   if ((await lstat(capture.directory)).isSymbolicLink()) throw Error('Unsafe capture directory');
   const names = (await readdir(capture.directory)).filter(name => !retained || name !== 'manifest.json').sort(), expected = captureScenarios.map(name => `${name}.png`).sort();
   if (JSON.stringify(names) !== JSON.stringify(expected)) throw Error('Required six scenario PNG captures missing/unexpected');
-  let total = 0;
   const files = [];
   for (const path of names) {
     const file = join(capture.directory, path), info = await lstat(file);
-    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 2_000_000 || (total += info.size) > 8_000_000) throw Error('Unsafe/unbounded capture file');
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) throw Error('Unsafe/unbounded capture file');
     const bytes = await readFile(file), dimensions = validateCapturePng(bytes);
     files.push({ path, bytes: bytes.length, sha256: hash(bytes), ...dimensions });
   }
@@ -69,7 +68,7 @@ export async function finishCaptures(capture: Awaited<ReturnType<typeof beginCap
 }
 export async function verifyRetainedCaptures(directory: string, invocation: string) {
   const file = join(directory, 'manifest.json'), info = await lstat(file);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > 16000) throw Error('Unsafe capture manifest');
+  if (!info.isFile() || info.isSymbolicLink()) throw Error('Unsafe capture manifest');
   const bytes = await readFile(file), manifest = JSON.parse(bytes.toString('utf8'));
   validateCaptureSource(manifest.source);
   const verified = await finishCaptures({ directory, invocation, source: manifest.source }, true);

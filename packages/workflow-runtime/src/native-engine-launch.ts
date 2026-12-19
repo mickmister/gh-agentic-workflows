@@ -1,7 +1,7 @@
 import { lstat, realpath, readdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { retainedCommand, evidenceWindow } from './retained-command.ts';
 import type { AdmissionAuthority } from '../../workflow-tools/src/admission.ts';
 import { bounded } from './local-lifecycle.ts';
 
@@ -39,24 +39,19 @@ export async function launchNativeEngine(options: {
   } }), signal);
   // Recheck owner/cancellation after CAS, immediately before checkpoint effects.
   await bounded(options.active(), signal); signal.throwIfAborted();
-  const child = spawn(options.cli, ['workflow', 'run', options.graph, '--json',
-    ...Object.entries(options.inputs).flatMap(([key, value]) => ['--input', `${key}=${value}`])], {
-    cwd: project, env: { ...options.env, SPECKIT_WORKFLOW_RUN_ID: runId }, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '', stderr = '';
-  const kill = () => {
-    if (child.pid) try { process.kill(-child.pid, 'SIGKILL'); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
-    }
-    options.cancel(signal.reason);
-  };
-  signal.addEventListener('abort', kill, { once: true });
-  if (signal.aborted) kill();
-  for (const [stream, append] of [[child.stdout, (v: string) => stdout += v], [child.stderr, (v: string) => stderr += v]] as const)
-    stream.on('data', b => { if (Buffer.byteLength(stdout) + Buffer.byteLength(stderr) + b.length > 2000000) kill(); else append(String(b)); });
-  let code: number | null;
-  try { code = await new Promise<number | null>((ok, fail) => { child.once('error', fail); child.once('close', ok); }); }
-  finally { signal.removeEventListener('abort', kill); }
-  await writeFile(join(project, '..', 'engine-output.json'), JSON.stringify({ code, stdout, stderr }), { mode: 0o600 });
+  let result;
+  try {
+    result = await retainedCommand(options.cli, ['workflow', 'run', options.graph, '--json',
+      ...Object.entries(options.inputs).flatMap(([key, value]) => ['--input', `${key}=${value}`])], {
+      cwd: project, env: { ...options.env, SPECKIT_WORKFLOW_RUN_ID: runId }, signal, logs: join(project, '..', 'engine-logs'),
+    });
+  } catch (error) {
+    if (signal.aborted) { options.cancel(signal.reason); throw error; }
+    if (!(error && typeof error === 'object' && 'stdout' in error && 'stderr' in error && 'code' in error)) throw error;
+    result = error as unknown as Awaited<ReturnType<typeof retainedCommand>>;
+  }
+  const { code, stdout, stderr } = result;
+  await writeFile(join(project, '..', 'engine-output.json'), JSON.stringify({ ...result,
+    stdout: evidenceWindow(stdout), stderr: evidenceWindow(stderr) }), { mode: 0o600 });
   return { runId, code, stdout, stderr };
 }

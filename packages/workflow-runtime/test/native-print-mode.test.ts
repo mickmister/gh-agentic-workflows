@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { piAgentTurnHost } from '../src/agent-invocation.ts';
 import { agentTurnProcess } from '../src/agent-turn-process.ts';
-import { NativeFailure } from '../src/native-failure.ts';
 
 test('actual pinned Pi text print completes streamed read/write workload that exceeds old JSON transport cap', { timeout: 60000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'native-print-')), previous = { ...process.env };
@@ -47,12 +46,12 @@ test('actual pinned Pi text print completes streamed read/write workload that ex
       } }; },
     });
     const input = { origin: 'd'.repeat(64), model: 'fixture', prompt: { text: 'Read then write fixture and return final result' }, policy: {},
+      submission: { binding: { invocation: 'print', session: 'print', occurrence: 'print', contextDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64) }, async read() { return undefined; }, async write() { throw Error('No submission expected'); } },
       deadline: Date.now() + 45000, signal: new AbortController().signal, async authorize() {} } as any;
-    await assert.rejects(host(true).run(input), error => { assert(error instanceof NativeFailure); assert.equal(error.kind, 'output-bound'); return true; });
-    const failure = JSON.parse(await readFile(join(root, 'json', input.origin, 'failure.json'), 'utf8'));
-    assert(failure.primary.facts.observedBytes > 1000000);
+    const verbose = await host(true).run(input);
+    assert.equal(verbose.text, final);
     const turn = await host(false).run(input);
-    assert.equal(turn.text, final); assert.equal(turn.validation, 'not-requested'); assert(turn.nativeId);
+    assert.equal(turn.text, final); assert.equal(turn.validation, 'invalid', 'ordinary final prose is not submission'); assert(turn.nativeId);
     assert.equal(await readFile(join(root, 'written.txt'), 'utf8'), payload);
     const rows = turn.prefix.trim().split('\n').map(line => JSON.parse(line));
     assert.equal(rows.filter(row => row.type === 'message' && row.message?.role === 'toolResult').length, 2);
@@ -61,11 +60,8 @@ test('actual pinned Pi text print completes streamed read/write workload that ex
     assert.equal(capture.stdout.trim(), final); assert(Buffer.byteLength(capture.stdout + capture.stderr) < 1000000);
     assert(requests >= 5); assert(toolCalls >= 3);
     final = 'oversized-final-'.repeat(200);
-    await assert.rejects(host(false, 1000).run({ ...input, origin: 'e'.repeat(64) }), error => {
-      assert(error instanceof NativeFailure); assert.equal(error.kind, 'output-bound'); return true;
-    });
-    const oversized = JSON.parse(await readFile(join(root, 'text', 'e'.repeat(64), 'failure.json'), 'utf8'));
-    assert(oversized.primary.facts.observedBytes > 1000);
+    const oversized = await host(false, 1000).run({ ...input, origin: 'e'.repeat(64) });
+    assert.equal(oversized.text, final);
   } finally {
     process.env = previous; server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); await rm(root, { recursive: true, force: true });
   }

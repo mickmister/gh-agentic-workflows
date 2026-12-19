@@ -1,13 +1,15 @@
-import { mkdir, readFile, writeFile, lstat } from 'node:fs/promises';
+import { mkdir, writeFile, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { configurePi, verifyNative } from './pi.ts';
 import { writeLaunchConfig } from './launch-config.ts';
 import { NativeCapture } from './native-capture.ts';
+import { readPrivateFile } from './local-files.ts';
 import { serveTools, type ToolCall } from './tools.ts';
 import { agentTurnProcess } from './agent-turn-process.ts';
 import { NativeFailure, retainNativeFailure } from './native-failure.ts';
+import { AgentResult } from '../../workflow-tools/src/agent-result.ts';
 import { invoke, type Invocation } from '../../workflow-tools/src/definitions.ts';
 import { AgentInvocationService, bytesDigest, type AgentTurnHost, type Turn } from '../../workflow-tools/src/agent-invocation.ts';
 
@@ -44,7 +46,7 @@ export function verifyAgentTurn(text: string, prior: string | undefined, model: 
 }
 
 /** Host-supplied ceiling/factory never derives permissions from a role or invocation key.
- * No worker delegation surface; existing workspace extension exposes workspace_operation only. */
+ * Result submission is independent of source capabilities; no worker delegation surface. */
 export function piAgentTurnHost(options: { root: string; outputBytes: number; resource: AgentTurnHost['resource'];
   process?: typeof agentTurnProcess; // Trusted deterministic subprocess seam; never graph/worker input.
   tools(policy: Parameters<AgentTurnHost['run']>[0]['policy']): Promise<{ call(call: ToolCall, signal: AbortSignal): Promise<unknown> }> }): AgentTurnHost {
@@ -62,8 +64,8 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
     },
     async prior(origin, head) {
       const file = join(directory(origin), 'session.jsonl'), info = await lstat(file);
-      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size > 2048000 || info.size !== head.bytes) throw new Error('Invalid native session file');
-      const text = await readFile(file, 'utf8');
+      if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1 || info.size !== head.bytes) throw new Error('Invalid native session file');
+      const text = (await readPrivateFile(directory(origin), 'session.jsonl', new AbortController().signal, Infinity)).toString('utf8');
       if (bytesDigest(text) !== head.prefixDigest || rows(text)[0]?.id !== head.nativeId) throw new Error('Corrupt native session');
       verifyNative(text.trimEnd().split('\n'));
       return text;
@@ -85,11 +87,20 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
       const lifetime = new AbortController();
       const signal = AbortSignal.any([input.signal, lifetime.signal]);
       const deadline = setTimeout(() => lifetime.abort(new Error('Parent deadline')), Math.max(0, input.deadline - Date.now()));
-      const server = await serveTools(join(dir, 'tools.sock'), { async call(call, channel) {
+      const submission = new AgentResult(input.submission.binding, input.submission, payload => {
+        if (validator && !validator(payload)) throw new Error('Declared result schema rejected submission: ' + JSON.stringify(validator.errors));
+      }, signal);
+      let toolQueue: Promise<unknown> = Promise.resolve();
+      const server = await serveTools(join(dir, 'tools.sock'), { call(call, channel) {
+        const work = toolQueue.then(async () => {
         const toolSignal = channel ? AbortSignal.any([signal, channel]) : signal;
         toolSignal.throwIfAborted(); await input.authorize(); toolSignal.throwIfAborted();
+        if (call.name === 'agent_result_submit') return submission.submit(call.args);
+        if (submission.effectsDenied) throw new Error('Result sealed: task effects denied');
         return tools.call(call, toolSignal);
-      } }, { names: ['workspace_operation'] });
+        });
+        toolQueue = work.catch(() => {}); return work;
+      } }, { names: ['workspace_operation', 'agent_result_submit'] });
       const canceled = () => server.cancel(signal.reason);
       signal.addEventListener('abort', canceled, { once: true });
       if (signal.aborted) canceled();
@@ -101,7 +112,7 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
       }, 50);
       let primary: unknown;
       const secondary: unknown[] = [];
-      const capture = new NativeCapture(dir);
+      const capture = new NativeCapture(dir, undefined, undefined, undefined, { rowBytes: null });
       try {
       const env: NodeJS.ProcessEnv = { HOME: dir, PI_CODING_AGENT_DIR: join(dir, 'pi'), WORKSPACE_AGENT_ROLE: 'worker',
         WORKFLOW_TOOL_SOCKET: server.socket, WORKFLOW_TOOL_TOKEN: server.token,
@@ -111,21 +122,16 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
         // avoids counting JSON delta-event framing as useful agent output.
         const output = await (options.process ?? agentTurnProcess)([fileURLToPath(new URL('./pi-launch.ts', import.meta.url)), '--mode', 'text', '--print', '--session', file,
           ...(input.prior ? ['--resume'] : []), '--model', input.model], { cwd: dir, env, deadline: input.deadline,
-          bytes: options.outputBytes, signal, prompt: input.payload ? input.prompt.text + '\n\nAuthored payload (JSON string):\n' + JSON.stringify(input.payload) : input.prompt.text });
+          bytes: options.outputBytes, signal, prompt: input.prompt.text + '\n\nCOMPLETION PROTOCOL: Final prose or JSON is commentary, never submission. Call agent_result_submit with {key:"primary",payload:<object>}. Correct validation errors with the same key before sealing. A durable receipt seals this invocation and ends task-tool permission; an identical repeat reconciles its receipt, changed intent conflicts. After receipt, stop. A reused session has a fresh submission for each invocation. ' + (input.schema ? 'The workflow-owned payload schema is:\n' + input.schema.text : 'No result schema is declared: submit an object {summary:<your textual result>} (additional object fields are allowed).') + (input.payload ? '\n\nAuthored payload (JSON string):\n' + JSON.stringify(input.payload) : '') });
         await writeFile(join(dir, 'capture.json'), JSON.stringify(output), { mode: 0o600 });
         try { await capture.collect(); await capture.finish(); }
         catch (error) { throw new NativeFailure('capture', undefined, String(error).slice(0, 24000)); }
-        if ((await lstat(file)).size > 2048000) throw new Error('Native session byte bound');
-        const prefix = await readFile(file, 'utf8');
+        const prefix = (await readPrivateFile(dir, 'session.jsonl', signal, Infinity)).toString('utf8');
         const turn = verifyAgentTurn(prefix, input.prior, input.model, input.nativeId);
-        let result: Turn['result'] = null;
-        let validation: Turn['validation'] = validator ? 'valid' : 'not-requested', validation_error = '';
-        if (validator) {
-          try {
-            result = JSON.parse(turn.text);
-            if (!validator(result)) throw new Error('Declared result schema rejected native output: ' + JSON.stringify(validator.errors));
-          } catch (error) { validation = 'invalid'; validation_error = String(error).slice(0, 2000); }
-        }
+        const sealed = await submission.read();
+        const result = (sealed?.payload ?? null) as Turn['result'];
+        const validation: Turn['validation'] = sealed ? (validator ? 'valid' : 'not-requested') : 'invalid';
+        const validation_error = sealed ? '' : 'Result pending: agent_result_submit receipt required';
         return { ...turn, prefix, result, validation, validation_error };
       } catch (error) {
         primary = error;

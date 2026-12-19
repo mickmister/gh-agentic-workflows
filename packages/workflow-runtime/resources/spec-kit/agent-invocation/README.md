@@ -15,32 +15,44 @@ Outputs are `session-ref`, `text`, `result`, `validation`, `validation-error`,
 `output-status`, and `output-evidence`. The pinned native engine only
 permits hyphenated safe output identifiers, so `session-ref` maps the service's
 `session_ref` JSON field. Consumers pass it explicitly into the next child's
-`session_ref` input. Empty schema permits ordinary nonempty prose; declared JSON
-schema validates shape, not approval, and a valid rejection is normal data.
-Schemas preflight before attempted inference. General JSON results (including
-false, scalar, array and null) are supported. `validation` is `not-requested`,
-`valid`, or `invalid`; invalid JSON/shape retains normal native completion, text,
-handle and bounded error. The workflow may explicitly author a same-session repair
-with a new key; no repair or approval interpretation is automatic.
+`session_ref` input. Results are submitted ONLY through authenticated
+`agent_result_submit` with `{key:"primary",payload:<object>}`. Final assistant
+prose/JSON is commentary and is never parsed as a result. The workflow-owned
+schema is validated before sealing; useful errors allow correction with the same
+key. No schema means an object payload, conventionally `{summary:"text result"}`;
+no fields are guessed from final prose. Scalar/array/null payloads are not supported
+by the shared v1 protocol. Shape validation is not approval; a valid rejection is
+normal data. `result-receipt` is the exact seal receipt.
 
-Inline output is additionally bounded by the actual serialized 256000-byte record
-and response envelopes, not independent field character limits. Both compact
-pre-dispatch reservation and inline-versus-overflow selection budget an origin's
-future active/acquisition fields and maximal supported session-head byte-count
-width using actual encodeRecord serialization. Its immutable primary output cannot
-consume space needed by later continuations. A non-origin child does not reserve
-invented mutable session metadata. Before attempted dispatch, the service reserves
-a conservative compact completion (including escaped diagnostics); a request that cannot support it refuses while known-unsent. After
-normal native settlement, full completion is serialized against both envelopes.
-If it cannot fit, or text exceeds 128000 UTF-8 bytes, `output-status: overflow`
-retains empty unavailable `text`, null inline `result`, exact text/result JSON byte
-counts and SHA-256 digests in `output-evidence`, plus native identity/prefix metadata
-on the child completion. It does NOT mean empty successful prose or a null model
-answer. `validation` remains the independently computed schema outcome (including
-valid output too large to inline). Raw output remains in private native transcript/
-capture, not in admission. Identical replay returns the same bounded factual
-outcome without inference; a new authored same-session turn may request a shorter
-answer. Inline outputs have `output-evidence: null`; ordinary prose cannot be empty.
+Each invocation has an independent AgentResult binding, even on a resumed native
+session. Its context digest binds actual actor, parent execution and immutable
+admission (including source pins, authored context and prompt/schema/policy hashes).
+Its seal is CAS-retained in authority-backed private admission storage, with exact
+readback before acknowledging. Same-key identical intent reconciles the receipt;
+changed sealed intent conflicts. Submission and task calls are serialized; all task
+effects are denied after sealing, while receipt reconciliation stays available.
+After receipt, stop. No source/shell/delegation capability is granted by submission.
+
+Schemas preflight before attempted inference. `validation` is `not-requested` for
+a sealed schema-free object, `valid` for a schema-valid sealed object, or `invalid`
+when no receipt exists. Missing submission is pending/incomplete, even when final
+JSON would validate. A settled native history can be retained separately from
+result completion; duplicate retrieval never infers approval or permission to
+replay task work. Failures after sealing preserve the durable result but do not
+claim missing native evidence verified or release uncertain session ownership.
+
+Submission payloads, requests and authority records have no application byte quota.
+The sealed object and receipt remain exact even when stdout commentary is verbose.
+Commentary above 128000 UTF-8 bytes uses `output-status: overflow`: empty inline
+`text` plus exact text/result byte counts and digests, while the submitted `result`
+is preserved. Complete commentary remains in private native transcripts; this
+preview policy does not invalidate a valid submission. Process stdout/stderr spool
+to complete private logs. Source/Git/check evidence exposes offset/length character
+windows with explicit next/total metadata. Identical retrieval never replays work.
+Current JSON authority consumers still materialize complete objects in memory;
+OS, S3, pinned engine and provider limits remain external constraints, not promises
+of unlimited resources. Post-run evidence receipts include measured storage usage
+and readback completeness; reporting failures do not erase verified delivery.
 
 `scripts/invoke.ts` uses Node built-ins only. Trusted host configuration supplies
 `WORKFLOW_TOOL_SOCKET` and `WORKFLOW_TOOL_TOKEN`, never graph inputs. The authenticated

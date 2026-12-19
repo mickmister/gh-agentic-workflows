@@ -10,20 +10,20 @@ import { remoteServices } from '../../workflow-tools/src/remote-services.ts';
 import { invoke } from '../../workflow-tools/src/definitions.ts';
 export const contextualStdioSettings = z.strictObject({ version: z.literal(2), connection: accountConnection, actor: z.string().regex(/^github:\d+$/) });
 export async function contextualRemote(raw: unknown, env: NodeJS.ProcessEnv, cwd = process.cwd(), fetcher: typeof fetch = fetch,
-  storeFactory = createRemoteS3Records) {
+  storeFactory = createRemoteS3Records, signal?: AbortSignal) {
   const timed = async <T>(phase: string, action: () => Promise<T>): Promise<T> => {
     const start = performance.now(); let ok = false;
     try { const value = await action(); ok = true; return value; }
     finally { console.error(JSON.stringify({ admissionPhase: phase, durationMs: Math.round(performance.now() - start), ok })); }
   };
-  const settings = contextualStdioSettings.parse(raw), attached = await timed('authenticated-discovery', () => contextualWorkspace(cwd, env)), connection = settings.connection;
+  const settings = contextualStdioSettings.parse(raw), attached = await timed('authenticated-discovery', () => contextualWorkspace(cwd, env, signal)), connection = settings.connection;
   const scope = { workspace: attached.context.workspace, engagement: attached.context.engagement, workspaceRef: attached.context.workspace_ref };
   const records = storeFactory({ ...accountStorage(connection, env), ...scope, actor: settings.actor, accountScope: connection.binding.accountScope });
   let first = true;
   return {
     async context(id: string, signal: AbortSignal) {
       const useInitial = first; first = false;
-      const current = useInitial ? attached : await timed('authenticated-discovery', () => attached.current());
+      const current = useInitial ? attached : await timed('authenticated-discovery', () => attached.current(signal));
       const binding = remoteBinding.parse({ ...connection.binding, ...scope });
       const host = githubRemoteHost({ async binding() { return binding; }, async token() { return accountToken(connection, env); },
         async resolveBinding(_context, input) {
@@ -48,8 +48,8 @@ export async function contextualRemote(raw: unknown, env: NodeJS.ProcessEnv, cwd
   };
 }
 export async function invokeContextual(raw: unknown, env: NodeJS.ProcessEnv, cwd: string, tool: string, input: Record<string, unknown>,
-  fetcher: typeof fetch = fetch, storeFactory = createRemoteS3Records) {
-  const remote = await contextualRemote(raw, env, cwd, fetcher, storeFactory);
-  try { return await invoke(await remote.context(randomUUID(), AbortSignal.timeout(180000)), tool, input); }
+  fetcher: typeof fetch = fetch, storeFactory = createRemoteS3Records, signal = new AbortController().signal) {
+  const remote = await contextualRemote(raw, env, cwd, fetcher, storeFactory, signal);
+  try { return await invoke(await remote.context(randomUUID(), signal), tool, input); }
   finally { remote.stop(); }
 }

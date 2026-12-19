@@ -30,11 +30,22 @@ test('candidate/check isolated captures validate, bind exact source and roundtri
       else assert.equal(createHash('sha256').update(bytes).digest('hex'), manifest.files.find(f => file.path.endsWith(f.path))!.sha256);
     }
     await writeFile(join(capture.directory, 'phone-portrait.png'), Buffer.from('changed'));
-    await assert.rejects(retainRemoteEvidence(store, 'e'.repeat(64), claim, home), /PNG/);
+    assert.equal((await retainRemoteEvidence(store, 'e'.repeat(64), claim, home)).usage.retentionComplete, false);
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
-test('capture validation rejects empty/non-media/oversized/links/unexpected files and tampered source manifest', async () => {
+test('valid controlled raster exceeds former 2MB and 4096 dimension limits with six bound captures', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'large-capture-'));
+  try {
+    const capture = await beginCaptures(home, captureSource); await writeCaptureFixtures(capture.directory);
+    const png = pngFixture(5000, 120, true); assert(png.length > 2000000);
+    await writeFile(join(capture.directory, 'phone-portrait.png'), png);
+    const manifest = await finishCaptures(capture);
+    assert.equal(manifest.files.find(file => file.path === 'phone-portrait.png')!.width, 5000);
+    assert.equal((await verifyRetainedCaptures(capture.directory, capture.invocation)).size, 7);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+test('capture validation rejects empty/non-media/malformed-large/links/unexpected files and tampered source manifest', async () => {
   const home = await mkdtemp(join(tmpdir(), 'capture-negative-'));
   try {
     for (const kind of ['empty', 'text', 'oversize', 'symlink', 'directory', 'extra', 'source']) {

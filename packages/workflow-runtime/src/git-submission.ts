@@ -1,6 +1,5 @@
-import { checkFormSource, formCheck } from './remote-source-check.ts';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { checkFormSource, formCheck, type CheckCommand } from './remote-source-check.ts';
+import { retainedCommand, evidenceWindow } from './retained-command.ts';
 import { readFile, writeFile, mkdir, lstat } from 'node:fs/promises';
 import { join, resolve, dirname, sep } from 'node:path';
 import { z } from 'zod';
@@ -8,7 +7,7 @@ import { path as safePath } from '../../workflow-tools/src/contracts.ts';
 import { sourceSubmission, submissionIdentity, bundleReview, type SourceSubmission } from '../../workflow-tools/src/source-submission.ts';
 import { digest } from '../../workflow-tools/src/admission.ts';
 import { DevelopmentMechanics } from './development-mechanics.ts';
-const exec = promisify(execFile);
+
 export type GitMember = { member: string; repository: string; branch: string; base: string; checkoutTip: string; directory: string; remote: string; check: string[] };
 type Delivery = { bundle: string; entries: Landing[]; state: string };
 type Landing = { member: string; repository: string; branch: string; base: string; checkoutTip: string; destinationBase: string; candidate: string; integrated: string;
@@ -25,20 +24,19 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
   private busy = false;
   private integrating = false;
   private conflicts: { member: string; original: string; destination: string; paths: string[] }[] = [];
-  private readonly inspected = new Set<string>();
   constructor(options: ConstructorParameters<typeof DevelopmentMechanics>[0] & { members: GitMember[]; pushMember?: (member: GitMember, tip: string) => Promise<void> }) {
     super(options); this.members = [...options.members].sort((a, b) => a.member.localeCompare(b.member)); this.pushMember = options.pushMember;
   }
   private async bundleGit(member: GitMember, args: string[], network = false, factual = false) {
-    const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=never', '-C', member.directory, ...args], {
+    const { stdout } = await retainedCommand('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=never', '-C', member.directory, ...args], {
       env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
-        ...(network ? this.options.networkEnv : {}) }, timeout: 30000, maxBuffer: 256000, signal: factual ? undefined : this.options.signal });
-    return stdout.trim();
+        ...(network ? this.options.networkEnv : {}) }, logs: join(this.options.home, 'command-logs'), signal: factual ? undefined : this.options.signal });
+    return ['log', 'show', 'diff'].includes(args[0]) ? stdout : stdout.trim();
   }
   private member(raw: unknown) { const value = this.members.find(member => member.member === raw); if (!value) throw Error('Source member denied'); return value; }
   override async initialize() {
     const retained = (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.sources;
-    if (retained.length !== this.members.length || !this.members.length || this.members.length > 16
+    if (retained.length !== this.members.length || !this.members.length
       || new Set(this.members.map(member => member.member)).size !== this.members.length
       || new Set(this.members.map(member => member.repository)).size !== this.members.length) throw Error('Complete unambiguous source vector required');
     for (const member of this.members) {
@@ -66,8 +64,6 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
       if (entry.repository !== member.repository || entry.base !== this.bases.get(member.member) || (entry.destinationBase ?? entry.base) !== this.destinationBases.get(member.member)) throw Error('Wrong submission repository/base');
       await this.bundleGit(member, ['merge-base', '--is-ancestor', entry.base, entry.tip]);
       await this.bundleGit(member, ['merge-base', '--is-ancestor', member.checkoutTip, entry.tip]);
-      const commits = (await this.bundleGit(member, ['rev-list', '--max-count=129', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
-      if (commits.length > 128) throw Error('Commit inspection bound exceeded');
       const paths = (await this.bundleGit(member, ['diff', '--name-only', entry.base, entry.tip])).split('\n');
       if (paths.some(path => path === '.gitmodules' || path.startsWith('.github/'))) throw Error('Deployment/control changes denied');
       if (current) await this.clean(member, entry.tip);
@@ -86,29 +82,44 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
         this.state.candidate = await submissionIdentity(bundle); this.state.checked = ''; this.state.approved = ''; await this.save(); return { bundle, identity: this.state.candidate }; });
     }
     const member = this.member(args.member);
-    if (operation === 'git-history' && policy === 'implementer' && this.integrating) return { original: await this.bundleGit(member, ['log', '-p', '--max-count=32', `${member.base}..${this.submitted!.entries.find(entry => entry.member === member.member)!.tip}`]), destination: await this.bundleGit(member, ['log', '-p', '--max-count=32', `${member.base}..${this.destinationBases.get(member.member)}`]) };
+    if (operation === 'check-read') {
+      if (policy !== 'reviewer') throw Error('Check evidence is reviewer-only');
+      const check = await this.currentCheck();
+      const entry = this.bundle!.entries.find(entry => entry.member === member.member)!;
+      if (!check || args.bundle !== check.bundle || args.repository !== entry.repository || args.candidate !== entry.tip) throw Error('Missing/stale/foreign check evidence');
+      const row = check.entries.find(row => row.member === member.member)!;
+      const selected = args.command === undefined ? row : row.commands?.find(command => command.id === args.command);
+      if (!selected) throw Error('Missing/foreign check command');
+      const stdout = evidenceWindow(selected.stdout, args), stderr = evidenceWindow(selected.stderr, args);
+      return { bundle: check.bundle, member: row.member, repository: row.repository, candidate: row.candidate, passed: selected.passed,
+        commands: row.commands?.map(({ stdout, stderr, ...command }) => ({ ...command, stdoutCharacters: stdout.length, stderrCharacters: stderr.length })),
+        stdout: stdout.text, stderr: stderr.text, windows: { stdout, stderr }, retention: 'Complete private logs retained in exact check journal; select command id and offset/length to page streams in characters' };
+    }
+    if (operation === 'git-history' && policy === 'implementer' && this.integrating) {
+      const original = evidenceWindow(await this.bundleGit(member, ['log', '-p', `${member.base}..${this.submitted!.entries.find(entry => entry.member === member.member)!.tip}`]), args);
+      const destination = evidenceWindow(await this.bundleGit(member, ['log', '-p', `${member.base}..${this.destinationBases.get(member.member)}`]), args);
+      return { original: original.text, destination: destination.text, windows: { original, destination } };
+    }
     if (operation === 'git-status') return { member: member.member, base: this.bases.get(member.member), checkoutTip: member.checkoutTip, destinationBase: this.destinationBases.get(member.member), tip: await this.bundleGit(member, ['rev-parse', 'HEAD']), status: await this.bundleGit(member, ['status', '--porcelain']) };
     if (['git-log', 'git-diff', 'git-show'].includes(operation)) {
       const bundle = this.integrating && policy === 'implementer' ? this.bundle! : await this.assertBundle(), entry = bundle.entries.find(entry => entry.member === member.member)!;
-      const commits = (await this.bundleGit(member, ['rev-list', '--max-count=129', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
-      if (commits.length > 128) throw Error('Commit inspection bound exceeded');
+      const commits = (await this.bundleGit(member, ['rev-list', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
       const destinationBase = this.destinationBases.get(member.member)!;
       if (operation === 'git-log') {
-        const log = await this.bundleGit(member, ['log', '--max-count=128', '--format=%H %P %s', `${entry.base}..${entry.tip}`]);
-        if (policy === 'reviewer') this.inspected.add(`${this.state.candidate}:${member.member}:log`);
-        return { bundle: this.state.candidate, member: member.member, log };
+        const log = await this.bundleGit(member, ['log', '--format=%H %P %s', `${entry.base}..${entry.tip}`]);
+        return { bundle: this.state.candidate, member: member.member, log: evidenceWindow(log, args).text, window: evidenceWindow(log, args) };
       }
       if (operation === 'git-show') {
         const commit = z.string().regex(/^[a-f0-9]{40}$/).parse(args.commit);
         if (!commits.includes(commit)) throw Error('Commit outside submission');
         const diff = await this.bundleGit(member, ['show', '-m', '--format=fuller', '--no-ext-diff', '--no-textconv', commit, '--']);
-        if (policy === 'reviewer') this.inspected.add(`${this.state.candidate}:${member.member}:${commit}`);
-        return { bundle: this.state.candidate, member: member.member, diff };
+        return { bundle: this.state.candidate, member: member.member, diff: evidenceWindow(diff, args).text, window: evidenceWindow(diff, args) };
       }
       const diff = await this.bundleGit(member, ['diff', '--no-ext-diff', '--no-textconv', entry.base, entry.tip, '--']);
       const integratedDiff = await this.bundleGit(member, ['diff', '--no-ext-diff', '--no-textconv', destinationBase, entry.tip, '--']);
-      if (policy === 'reviewer') this.inspected.add(`${this.state.candidate}:${member.member}:aggregate`);
-      return { bundle: this.state.candidate, member: member.member, base: entry.base, destinationBase, diff, integratedDiff };
+      return { bundle: this.state.candidate, member: member.member, base: entry.base, destinationBase,
+        diff: evidenceWindow(diff, args).text, integratedDiff: evidenceWindow(integratedDiff, args).text,
+        windows: { diff: evidenceWindow(diff, args), integratedDiff: evidenceWindow(integratedDiff, args) } };
     }
     if (operation === 'git-commit') {
       if (policy !== 'implementer') throw Error('Read-only reviewer');
@@ -127,8 +138,13 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
     let cursor = member.directory;
     for (const part of relative.split('/')) { cursor = join(cursor, part); const info = await lstat(cursor).catch((e: any) => { if (e.code !== 'ENOENT') throw e; return null; });
       if (info?.isSymbolicLink() || info && !info.isDirectory() && !info.isFile()) throw Error('Unsafe source entry'); }
-    if (operation === 'read') { if ((await lstat(target)).size > 128000) throw Error('File bound'); return { text: await readFile(target, 'utf8') }; }
-    if (relative.startsWith('.github/') || relative === '.gitmodules' || typeof args.text !== 'string' || Buffer.byteLength(args.text) > 128000) throw Error('Source write denied');
+    if (operation === 'read') {
+      if (policy === 'reviewer') await this.assertBundle();
+      const text = await readFile(target, 'utf8');
+      if (policy === 'reviewer') await this.assertBundle();
+      return { ...evidenceWindow(text, args), contentDigest: digest(text) };
+    }
+    if (relative.startsWith('.github/') || relative === '.gitmodules' || typeof args.text !== 'string') throw Error('Source write denied');
     return this.locked(async () => { await mkdir(dirname(target), { recursive: true }); await writeFile(target, args.text); if (!this.integrating) this.bundle = undefined; this.state.checked = ''; this.state.approved = ''; return { written: relative, member: member.member }; });
   }
   override async operation(operation: string, args: Record<string, any> = {}): Promise<any> {
@@ -163,30 +179,38 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
       }
       case 'freeze': { const bundle = await this.assertBundle(); this.state.candidate = await submissionIdentity(bundle); await this.retainSubmission(); await this.save(); return { bundle: this.state.candidate }; }
       case 'check': {
-        const bundle = await this.assertBundle(), identity = await submissionIdentity(bundle), checks: { member: string; repository: string; candidate: string; passed: boolean; stdout: string; stderr: string }[] = [];
+        const bundle = await this.assertBundle(), identity = await submissionIdentity(bundle), checks: { member: string; repository: string; candidate: string; passed: boolean; stdout: string; stderr: string; commands?: CheckCommand[] }[] = [];
         for (const entry of bundle.entries) {
           const member = this.member(entry.member); let passed = false, stdout = '', stderr = '';
+          const commands: CheckCommand[] = [];
           try { const result = member.check.length === 1 && member.check[0] === formCheck
-            ? { stdout: JSON.stringify({ passed: 'Frozen dependency preparation, form tests, UI policy, static/build and browser scenarios', captures: await checkFormSource(member.directory, this.options.home, this.options.signal, { bundle: identity, member: entry.member, repository: entry.repository, candidate: entry.tip }) }), stderr: '' }
-            : await exec(member.check[0], member.check.slice(1), { cwd: member.directory, env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, timeout: 60000, maxBuffer: 128000, signal: this.options.signal });
+            ? { stdout: JSON.stringify({ passed: 'Frozen dependency preparation, form tests, UI policy, static/build and browser scenarios', captures: await checkFormSource(member.directory, this.options.home, this.options.signal, { bundle: identity, member: entry.member, repository: entry.repository, candidate: entry.tip }, undefined, command => commands.push(command)) }), stderr: '' }
+            : await retainedCommand(member.check[0], member.check.slice(1), { cwd: member.directory, env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, logs: join(this.options.home, 'check-logs'), signal: this.options.signal });
             stdout = result.stdout; stderr = result.stderr; await this.clean(member, entry.tip); passed = true;
-          } catch (error: any) { stdout = error.stdout ?? ''; stderr = error.stderr || error.message; }
-          checks.push({ member: entry.member, repository: entry.repository, candidate: entry.tip, passed, stdout: stdout.slice(0, 16000), stderr: stderr.slice(0, 16000) });
+          } catch (error: any) { this.options.signal.throwIfAborted(); stdout = error.stdout ?? ''; stderr = error.stderr || error.message; }
+          checks.push({ member: entry.member, repository: entry.repository, candidate: entry.tip, passed, stdout, stderr, commands });
         }
         const passed = checks.every(check => check.passed); this.state.checked = passed ? identity : ''; this.state.approved = ''; this.state.feedback = passed ? '' : 'Bundle checks failed';
         await this.journal(value => ({ ...value, checks: [...(value.checks ?? []), { bundle: identity, passed, entries: checks }], check: { bundle: identity, passed, entries: checks } })); await this.save(); return { passed };
       }
-      case 'review-input': { this.inspected.clear(); return super.operation(operation, args); }
+      case 'review-input': {
+        this.state.approved = '';
+        // Reuse this parent's reviewer origin, but require a new attempt-bound result.
+        return super.operation(operation, args);
+      }
       case 'assess': {
         await this.assertBundle(); const row = await this.validateTurn(args.session, 'review'), result = row.value.receipt.result!;
-        let inspected = true;
-        for (const entry of this.bundle!.entries) {
-          const commits = (await this.bundleGit(this.member(entry.member), ['rev-list', '--max-count=129', `${entry.base}..${entry.tip}`])).split('\n').filter(Boolean);
-          if (commits.length > 128 || ![...commits, 'aggregate', 'log'].every(ref => this.inspected.has(`${this.state.candidate}:${entry.member}:${ref}`))) inspected = false;
-        }
-        const judge = bundleReview.safeParse(result.result), approved = inspected && result.validation === 'valid' && judge.success && judge.data.bundle === this.state.candidate
+        const blockers: string[] = [];
+        const judge = bundleReview.safeParse(result.result), approved = result.validation === 'valid' && judge.success && judge.data.bundle === this.state.candidate
           && judge.data.verdict === 'approve' && this.state.checked === this.state.candidate;
-        this.state.reviewer = args.session; this.state.approved = approved ? this.state.candidate : ''; this.state.feedback = judge.success ? judge.data.feedback || (this.state.checked !== this.state.candidate ? 'Bundle checks failed; inspect retained check stdout/stderr and correct the source' : approved ? '' : 'Complete independent inspection and approval required') : 'Invalid complete bundle review';
+        if (result.validation !== 'valid') blockers.push(`Review result validation failed${typeof result.validation_error === 'string' && result.validation_error ? `: ${result.validation_error.slice(0, 2000)}` : ''}`);
+        if (!judge.success) blockers.push('Invalid complete bundle review');
+        else {
+          if (judge.data.bundle !== this.state.candidate) blockers.push('Review bundle does not match current complete vector');
+        }
+        if (this.state.checked !== this.state.candidate) blockers.push('Bundle checks failed or are missing for current vector; use check-read to inspect retained stdout/stderr and correct the source');
+        this.state.reviewer = args.session; this.state.approved = approved ? this.state.candidate : '';
+        this.state.feedback = [blockers.length ? `Mechanical blockers:\n${blockers.join('\n')}` : '', judge.success && judge.data.feedback ? `Reviewer feedback:\n${judge.data.feedback}` : ''].filter(Boolean).join('\n\n');
         await this.journal(value => ({ ...value, reviews: [...(value.reviews ?? []), { bundle: this.state.candidate, approved, session: args.session, invocation: row.value.receipt.id, feedback: this.state.feedback }], review: { bundle: this.state.candidate, approved, session: args.session, invocation: row.value.receipt.id } })); await this.save(); return { retry: !approved };
       }
       case 'integrate': {
@@ -228,21 +252,25 @@ export class GitSubmissionMechanics extends DevelopmentMechanics {
       return { ...value, submission, submissions: { ...history, [identity]: submission } };
     });
   }
-  private async checkDiagnostics() {
+  private async currentCheck() {
     // Never present a previous vector's output as evidence for edited sources.
     if (!this.bundle) return null;
     try { await this.assertBundle(); } catch { return null; }
     const identity = await submissionIdentity(this.bundle);
     const check = (await this.options.authority.records.read(this.options.execution))!.value.receipt.result?.check as
-      { bundle: string; passed: boolean; entries: { member: string; repository: string; candidate: string; passed: boolean; stdout: string; stderr: string }[] } | undefined;
+      { bundle: string; passed: boolean; entries: { member: string; repository: string; candidate: string; passed: boolean; stdout: string; stderr: string; commands?: CheckCommand[] }[] } | undefined;
     if (!check || check.bundle !== identity || check.entries.length !== this.bundle.entries.length
       || !this.bundle.entries.every(entry => check.entries.some(row => row.member === entry.member && row.repository === entry.repository && row.candidate === entry.tip))) return null;
-    return { bundle: identity, passed: check.passed, entries: check.entries.map(row => ({ ...row, stdout: row.stdout.slice(-2000), stderr: row.stderr.slice(-2000) })) };
+    return check;
+  }
+  private async checkDiagnostics() {
+    const check = await this.currentCheck();
+    return check ? { ...check, entries: check.entries.map(({ commands, ...row }) => ({ ...row, stdout: row.stdout.slice(-2000), stderr: row.stderr.slice(-2000), commands: commands?.map(({ stdout, stderr, ...command }) => ({ ...command, stdoutCharacters: stdout.length, stderrCharacters: stderr.length })) })) } : null;
   }
   protected override async reviewPayload() {
     const bundle = await this.assertBundle();
     return JSON.stringify({ task: (await this.options.authority.records.read(this.options.execution))!.value.receipt.resolved.intent.input.task,
-      bundle, identity: await submissionIdentity(bundle), checkPassed: this.state.checked === this.state.candidate, feedback: this.state.feedback, checks: await this.checkDiagnostics() });
+      attempt: this.state.reviews, bundle, identity: await submissionIdentity(bundle), checkPassed: this.state.checked === this.state.candidate, feedback: this.state.feedback, checks: await this.checkDiagnostics() });
   }
   private async bundleRemoteHead(member: GitMember) { return (await this.bundleGit(member, ['ls-remote', member.remote, `refs/heads/${member.branch}`], true, true)).split(/\s/)[0]; }
   private async deliverBundle() {

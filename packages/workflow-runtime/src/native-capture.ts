@@ -8,7 +8,7 @@ import { relative } from "node:path";
 type Oversized = { bytes: number; retained: number; parts: number; hash: Hash };
 type Cursor = { offset: number; start: number; pending: Buffer; oversized?: Oversized };
 export type CaptureOptions = {
-  rowBytes?: number;
+  rowBytes?: number | null; // null: no row rejection (neutral invocation transcripts only)
   retainBytes?: number;
   diagnostic?: (value: unknown) => void;
 };
@@ -37,12 +37,12 @@ export class NativeCapture {
   private nearLimit = { at75Percent: 0, at90Percent: 0 };
   constructor(dir: string, emit: (row: unknown, path: string) => void = () => {}, flush: () => Promise<void> = async () => {}, pattern = /\.(jsonl|ndjson)$/, options: CaptureOptions = {}) {
     this.dir = dir; this.emit = emit; this.flush = flush; this.pattern = pattern;
-    assert(Number.isSafeInteger(options.rowBytes ?? limits.file) && (options.rowBytes ?? limits.file) > 0 && (options.rowBytes ?? limits.file) <= 3_000_000, "Invalid native row allowance");
+    assert(options.rowBytes === null || Number.isSafeInteger(options.rowBytes ?? limits.file) && (options.rowBytes ?? limits.file) > 0 && (options.rowBytes ?? limits.file) <= 3_000_000, "Invalid native row allowance");
     assert(Number.isSafeInteger(options.retainBytes ?? 8_000_000) && (options.retainBytes ?? 8_000_000) >= 0 && (options.retainBytes ?? 8_000_000) <= 8_000_000, "Invalid diagnostic retention allowance");
-    this.options = options; this.maximum = options.rowBytes ?? limits.file;
+    this.options = options; this.maximum = options.rowBytes === null ? Infinity : options.rowBytes ?? limits.file;
   }
   snapshot() { return [...this.headers.values(), ...this.tail]; }
-  metrics() { return { rowLimitBytes: this.maximum, maximumRowBytes: this.maximumRowBytes, maximumRow: this.maximumRow,
+  metrics() { return { rowLimitBytes: Number.isFinite(this.maximum) ? this.maximum : null, rowLimitUnlimited: !Number.isFinite(this.maximum), maximumRowBytes: this.maximumRowBytes, maximumRow: this.maximumRow,
     maximumByType: { ...this.maximumByType }, rows: this.rows, violations: this.violations, nearLimit: { ...this.nearLimit } }; }
   private retain(cursor: Cursor, path: string, data: Buffer) {
     const row = cursor.oversized!;

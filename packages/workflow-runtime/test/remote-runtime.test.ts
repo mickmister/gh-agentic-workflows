@@ -12,7 +12,7 @@ import { discoverRemoteWorkspace } from '../src/remote-bootstrap.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -309,6 +309,19 @@ test('direct contextual admission uses published attachment, selected credential
     assert.match(credential, /password=controlled-secret/); assert.doesNotMatch(await readFile(join(staged, '.gitconfig'), 'utf8'), /controlled-secret/);
   } finally { process.env.HOME = previousHome; await rm(root, { recursive: true, force: true }); }
 });
+test('discovery follows published filter-bound tokens beyond 32 entries and 256KB without exec quotas', async () => {
+  let calls = 0;
+  const command = async (_executable: string, args: string[], options: any) => {
+    assert.equal(options.signal.aborted, false); assert.equal(options.timeout, undefined); assert.equal(options.maxBuffer, undefined);
+    assert.equal(args[args.indexOf('--prefix') + 1], 'wanted');
+    const page = calls++;
+    if (page) assert.equal(args[args.indexOf('--token') + 1], 'opaque-filter-bound-token');
+    const item = { target: 'selected', workspace: 'wanted', commit: 'a'.repeat(40), manifest_version: 'b'.repeat(40), manifest: { workspace: 'wanted', repositories: [], diagnostic: 'x'.repeat(300000) } };
+    return { stdout: JSON.stringify({ discovery: { workspaces: page ? [item] : Array.from({ length: 100 }, (_, i) => ({ workspace: `wanted-${i}` })), ...(page ? {} : { next_token: 'opaque-filter-bound-token' }) } }), stderr: '', stdoutPath: '', stderrPath: '', code: 0, durationMs: 0 };
+  };
+  const found = await discoverRemoteWorkspace('selected', 'wanted', new AbortController().signal, undefined, command);
+  assert.equal(found.manifestCommit, 'a'.repeat(40)); assert.equal(calls, 2);
+});
 test('bounded source check prepares frozen workspace once and propagates install/build/test failure without credentials', async () => {
   const root = await mkdtemp(join(tmpdir(), 'form-check-'));
   try {
@@ -350,9 +363,9 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     assert.equal(baseline.jobs.baseline.steps.at(-1).if, 'always()');
     assert.match(baseline.jobs.baseline.steps.at(-1).run, /git status --porcelain --untracked-files=all/);
     const bootstrap = await readFile(new URL('../src/remote-bootstrap.ts', import.meta.url), 'utf8');
-    assert.match(bootstrap, /exec\('pnpm', \[\.\.\.sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'\]/);
+    assert.match(bootstrap, /retainedCommand\('pnpm', \[\.\.\.sourcePnpmArgs, 'install', '--frozen-lockfile', '--ignore-scripts'\]/);
     assert.match(bootstrap, /import \{ sourcePnpmArgs \} from '\.\/remote-source-check.ts'/);
-    assert.match(bootstrap, /exec\('uv', \['sync', '--project', 'toolchains\/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'\]/);
+    assert.match(bootstrap, /retainedCommand\('uv', \['sync', '--project', 'toolchains\/spec-kit', '--frozen', '--python', '3.12.16', '--no-dev'\]/);
     assert.equal(baseline.jobs.baseline.steps[1].with.ref, 'a70436ca1ded6ccff0f28be7bcd608b9723ce4b9');
     assert.equal(baseline.jobs.baseline.steps[1].with['persist-credentials'], false);
     assert.match(baseline.jobs.baseline.steps.at(-2).run, /env -i[\s\S]*--baseline/);
@@ -398,6 +411,26 @@ test('actual workflow inputs and production bootstrap load scoped record before 
     assert.ok(result.receipt.result?.evidence);
     assert.ok([...s.objects.keys()].some(key => key.includes('/evidence/') && key.includes('/manifest-')));
     assert.equal(g.sends(), 1);
+    // Retention failure after verified native completion must not erase truth.
+    const reporting = await admit(s, g, 'reporting');
+    const reportingResult = await runRemoteBootstrap(settings, { ...env, REMOTE_WORKSPACE: 'reporting', REMOTE_EXECUTION: reporting.record.id, REMOTE_SPECIFICATION_DIGEST: reporting.record.specDigest }, join(root, 'reporting'), g.fetcher, {
+      store(raw) { return s.store(raw as RemoteStorage); },
+      async discover(_target, workspace) { return { workspace, repositories: [{ path: 'app', branch: 'refs/heads/main', remotes: [{ url: 'https://github.com/fixture/source.git' }] }] }; },
+      async checkout(_repository, _commit, target) { await mkdir(target, { recursive: true }); await writeFile(join(target, 'package.json'), '{}'); },
+      async prepareRuntime() {},
+      async loadRuntime() { return { async runRemoteDevelopment(options) {
+        await mkdir(options.home); await symlink('/unreadable-foreign-evidence', join(options.home, 'unsafe'));
+        return { nativeCompletion: true, independentEvidenceVerified: true, deliveryVerified: true } as any;
+      } }; },
+    });
+    assert.equal(reportingResult.receipt.state, 'completed');
+    assert.equal(reportingResult.receipt.result?.nativeCompletion, true);
+    assert.equal(reportingResult.receipt.result?.deliveryVerified, true);
+    assert.equal(reportingResult.receipt.result?.retention, 'unavailable-or-incomplete');
+    assert.equal(reportingResult.receipt.result?.evidence, undefined);
+    const reportingUsage = reportingResult.receipt.result?.usage as { retentionComplete: boolean; entries: number };
+    assert.equal(reportingUsage.retentionComplete, false);
+    assert.equal(reportingUsage.entries, 2);
     const second = await admit(s, g, 'two');
     const secondEnv = { ...env, REMOTE_WORKSPACE: 'two', REMOTE_EXECUTION: second.record.id, REMOTE_SPECIFICATION_DIGEST: second.record.specDigest };
     let loaded = false;

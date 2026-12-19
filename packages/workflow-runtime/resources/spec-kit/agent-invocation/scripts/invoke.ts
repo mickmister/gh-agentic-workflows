@@ -2,6 +2,7 @@
 import { request } from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 const socket = process.env.WORKFLOW_TOOL_SOCKET, token = process.env.WORKFLOW_TOOL_TOKEN;
 if (!socket || !token) throw new Error('Missing trusted native workflow transport');
 const fields = ['execution_ref', 'invocation_key', 'logical_generation', 'harness', 'model', 'prompt_ref', 'payload', 'session_ref', 'result_schema_ref', 'tool_policy_ref'];
@@ -18,7 +19,7 @@ const value = await new Promise<unknown>((resolve, reject) => {
     res.on('data', (part: Buffer) => {
       const prefix = part.subarray(0, Math.max(0, 8000 - retainedResponseBytes));
       if (prefix.length) responseParts.push(prefix); retainedResponseBytes += prefix.length;
-      bytes += part.length; if (bytes > 256000) req.destroy(new Error('Invocation response exceeds bound')); else parts.push(part); });
+      bytes += part.length; parts.push(part); });
     res.on('error', reject);
     res.on('aborted', () => reject(new Error('Bridge response disconnected')));
     res.on('end', () => { try {
@@ -40,7 +41,7 @@ const value = await new Promise<unknown>((resolve, reject) => {
 }).catch(async error => {
   if (error instanceof Error && /^Agent invocation failed \((process-exit|process-signal|process-spawn|output-bound|canceled|deadline|containment|capture|host|unresolved-effects|cleanup|transport)\); reconcile without replay(?:; private evidence: native\/[a-f0-9]{64}\/failure\.json)?$/.test(error.message)) throw error;
   // Directory supplied only by trusted parent launch environment, never args
-  // or graph inputs. Exclusive bounded slots avoid overwrite/concurrent replay.
+  // or graph inputs. Exclusive UUID names avoid overwrite and slot exhaustion.
   let ref = '';
   const directory = process.env.WORKFLOW_BRIDGE_DIAGNOSTICS;
   if (directory) {
@@ -49,12 +50,11 @@ const value = await new Promise<unknown>((resolve, reject) => {
     const artifact = JSON.stringify({ version: 1, status: 'failed', kind: 'transport', replayAuthorized: false,
       httpStatus: status, message: clip(e?.message), stack: clip(e?.stack), code: clip(e?.code),
       response: Buffer.concat(responseParts).toString('base64') });
-    for (let slot = 0; slot < 64; slot++) {
-      try {
-        await writeFile(join(directory, `failure-${slot}.json`), artifact, { flag: 'wx', mode: 0o600 });
-        ref = `; private evidence: bridge-diagnostics/failure-${slot}.json`; break;
-      } catch (failure) { if ((failure as NodeJS.ErrnoException).code !== 'EEXIST') break; }
-    }
+    const name = `failure-${randomUUID()}.json`;
+    try {
+      await writeFile(join(directory, name), artifact, { flag: 'wx', mode: 0o600 });
+      ref = `; private evidence: bridge-diagnostics/${name}`;
+    } catch { /* Public prose never exposes filesystem errors or response bodies. */ }
   }
   throw new Error(`Agent invocation failed (transport); reconcile without replay${ref}`);
 });

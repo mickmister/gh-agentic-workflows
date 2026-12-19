@@ -30,7 +30,6 @@ export function modelPolicy(id: string, configuration = process.env.WORKFLOW_MOD
   assert(typeof id === "string" && id.trim().length > 0 && id.length <= 200 && !/[\s\x00-\x1f]/.test(id), "Invalid inference model ID");
   let profiles: Record<string, any> = {};
   if (configuration?.trim()) {
-    assert(Buffer.byteLength(configuration) <= 64000, "Model metadata configuration exceeds bound");
     profiles = JSON.parse(configuration);
     assert(profiles && typeof profiles === "object" && !Array.isArray(profiles), "Model metadata must be a model-ID map");
   }

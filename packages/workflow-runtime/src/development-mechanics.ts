@@ -1,12 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { retainedCommand, evidenceWindow } from './retained-command.ts';
 import { readFile, writeFile, lstat, mkdir } from 'node:fs/promises';
 import { join, resolve, dirname, sep } from 'node:path';
 import { z } from 'zod';
 import { AdmissionAuthority, digest } from '../../workflow-tools/src/admission.ts';
 import { path as safePath } from '../../workflow-tools/src/contracts.ts';
 import type { DevelopmentProfile } from './local-profile.ts';
-const exec = promisify(execFile);
 export type DevelopmentState = { cycle: number; integration: number; reviews: number; candidate: string; base: string; reviewer: string; implementer: string; checked: string; approved: string; feedback: string; delivered: string };
 export class DevelopmentMechanics {
   state: DevelopmentState = { cycle: 0, integration: 0, reviews: 0, candidate: '', base: '', reviewer: '', implementer: '', checked: '', approved: '', feedback: '', delivered: '' };
@@ -19,9 +17,9 @@ export class DevelopmentMechanics {
     remote: string; signal: AbortSignal; active(): Promise<unknown>; networkEnv?: NodeJS.ProcessEnv;
     push?: (candidate: string) => Promise<void> }) { this.options = options; }
   private async git(args: string[], network = false, factual = false) {
-    const { stdout } = await exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-C', this.options.directory, ...args], {
+    const { stdout } = await retainedCommand('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-C', this.options.directory, ...args], {
       env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_TERMINAL_PROMPT: '0', ...(network ? this.options.networkEnv : {}) }, maxBuffer: 1000000, timeout: 30000,
+        GIT_TERMINAL_PROMPT: '0', ...(network ? this.options.networkEnv : {}) }, logs: join(this.options.home, 'command-logs'),
       signal: factual ? undefined : this.options.signal }); return stdout.trim();
   }
   async initialize() {
@@ -56,8 +54,8 @@ export class DevelopmentMechanics {
     // Every existing component must be a plain directory/file; never traverse a symlink.
     let cursor = this.options.directory;
     for (const part of relative.split('/')) { cursor = join(cursor, part); const stat = await lstat(cursor).catch((e: any) => { if (e.code !== 'ENOENT') throw e; return null; }); if (stat?.isSymbolicLink() || stat && !stat.isFile() && !stat.isDirectory()) throw Error('Unsafe source entry'); }
-    if (operation === 'read') { const info = await lstat(target); if (info.size > 128000) throw Error('File bound'); return { text: await readFile(target, 'utf8'), candidate: this.state.candidate }; }
-    if (typeof args?.text !== 'string' || Buffer.byteLength(args.text) > 128000) throw Error('Write bound');
+    if (operation === 'read') return { ...evidenceWindow(await readFile(target, 'utf8'), args), candidate: this.state.candidate };
+    if (typeof args?.text !== 'string') throw Error('Invalid write');
     if (relative.startsWith('.github/') || relative === '.gitmodules') throw Error('Deployment/control edits not admitted');
     await mkdir(dirname(target), { recursive: true }); await writeFile(target, args.text); return { written: relative };
   }
@@ -81,12 +79,11 @@ export class DevelopmentMechanics {
         if (!s.candidate || await this.git(['rev-parse', 'HEAD']) !== s.candidate || await this.git(['status', '--porcelain'])) throw Error('Candidate changed before checks');
         const argv = this.options.profile.source.check;
         let passed = false, stdout = '', stderr = '';
-        try { const output = await exec(argv[0], argv.slice(1), { cwd: this.options.directory,
-          env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, timeout: 60000, maxBuffer: 128000, signal: this.options.signal });
+        try { const output = await retainedCommand(argv[0], argv.slice(1), { cwd: this.options.directory,
+          env: { PATH: process.env.PATH, HOME: this.options.home, LANG: 'C.UTF-8' }, logs: join(this.options.home, 'check-logs'), signal: this.options.signal });
           stdout = output.stdout; stderr = output.stderr; passed = true;
         } catch (error: any) { stdout = error.stdout ?? ''; stderr = error.stderr ?? String(error.message); }
         if (await this.git(['status', '--porcelain']) || await this.git(['rev-parse', 'HEAD']) !== s.candidate) passed = false;
-        stdout = Buffer.from(stdout).subarray(0, 16000).toString('utf8'); stderr = Buffer.from(stderr).subarray(0, 16000).toString('utf8');
         s.checked = passed ? s.candidate : ''; s.feedback = passed ? '' : 'Candidate checks failed';
         await this.journal(result => ({ ...result, check: { candidate: s.candidate, passed, stdout, stderr } })); await this.save(); return { passed };
       }
@@ -98,7 +95,7 @@ export class DevelopmentMechanics {
         const row = await this.validateTurn(args.session, 'review');
         const result = row.value.receipt.result!;
         s.reviewer = args.session;
-        const judge = z.strictObject({ candidate: z.string().regex(/^[a-f0-9]{40}$/), verdict: z.enum(['approve', 'reject']), feedback: z.string().max(12000) }).safeParse(result.result);
+        const judge = z.strictObject({ candidate: z.string().regex(/^[a-f0-9]{40}$/), verdict: z.enum(['approve', 'reject']), feedback: z.string() }).safeParse(result.result);
         const approved = result.validation === 'valid' && judge.success && judge.data.candidate === s.candidate && judge.data.verdict === 'approve' && s.checked === s.candidate;
         s.approved = approved ? s.candidate : ''; s.feedback = judge.success ? judge.data.feedback : 'Review result invalid';
         await this.journal(value => ({ ...value, review: { candidate: s.candidate, invocation: row.value.receipt.id, session: s.reviewer, approved } }));
@@ -133,6 +130,7 @@ export class DevelopmentMechanics {
     const expectedPayload = role === 'review' ? await this.reviewPayload() : null;
     if (!row || row.value.receipt.state !== 'completed' || input?.execution_ref !== this.options.execution || input.invocation_key !== role
       || role === 'review' && input.payload !== expectedPayload) throw Error('Review/worker completion not bound to this candidate');
+    if (!row.value.sealedResult || !row.value.receipt.result?.result_receipt) throw Error('Worker result pending: agent_result_submit receipt required');
     return row;
   }
   private async remoteHead() { return (await this.git(['ls-remote', this.options.remote, `refs/heads/${this.options.profile.source.branch}`], true, true)).split(/\s/)[0]; }

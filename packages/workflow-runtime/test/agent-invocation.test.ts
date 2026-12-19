@@ -20,7 +20,11 @@ test('native installed package invokes fresh, continued and independent Pi sessi
     await writeFile(join(root, 'requests.json'), JSON.stringify(requests));
     if (holdProvider) { res.on('close', () => canceledConnection = true); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end(`data: ${JSON.stringify({ id: 'loopback', choices: [{ index: 0, delta: { role: 'assistant', content: 'loopback ordinary prose' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
+    const last = payload.messages.findLastIndex((m: any) => m.role === 'user');
+    const done = payload.messages.slice(last + 1).some((m: any) => m.role === 'tool');
+    if (done) assert(JSON.stringify(payload.messages.at(-1)).includes('receipt'));
+    const delta = done ? { role: 'assistant', content: 'loopback ordinary prose' } : { role: 'assistant', tool_calls: [{ index: 0, id: 'submit', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: { summary: 'sealed' } }) } }] };
+    res.end(`data: ${JSON.stringify({ id: 'loopback', choices: [{ index: 0, delta, finish_reason: done ? 'stop' : 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
   let bridge: Awaited<ReturnType<typeof serveAgentInvocation>> | undefined;
@@ -47,16 +51,18 @@ test('native installed package invokes fresh, continued and independent Pi sessi
       const [ref, text] = (await readFile(join(project, 'received.txt'), 'utf8')).split('\n');
       assert.equal(text, 'loopback ordinary prose'); return ref;
     };
-    const first = await run('first', '', 'first dynamic payload'); assert.equal(requests.length, 1);
-    assert.equal(await run('first', '', 'first dynamic payload'), first); assert.equal(requests.length, 1, 'duplicate does not reach provider');
-    assert.equal(await run('continued', first, 'second dynamic payload'), first); assert.equal(requests.length, 2);
-    const independent = await run('independent'); assert.notEqual(independent, first); assert.equal(requests.length, 3);
+    const first = await run('first', '', 'first dynamic payload'); assert.equal(requests.length, 2);
+    const sealed = f.records.get(first.slice(8))!.value.sealedResult!;
+    assert.deepEqual(sealed.payload, { summary: 'sealed' }); assert(sealed.receipt.id);
+    assert.equal(await run('first', '', 'first dynamic payload'), first); assert.equal(requests.length, 2, 'duplicate does not reach provider');
+    assert.equal(await run('continued', first, 'second dynamic payload'), first); assert.equal(requests.length, 4);
+    const independent = await run('independent'); assert.notEqual(independent, first); assert.equal(requests.length, 6);
     assert(JSON.stringify(requests[0].messages).includes('first dynamic payload'));
-    assert(JSON.stringify(requests[1].messages).includes('second dynamic payload'));
+    assert(JSON.stringify(requests[2].messages).includes('second dynamic payload'));
     await assert.rejects(run('first', '', 'conflicting payload'));
-    assert.equal(requests.length, 3);
-    assert(requests[1].messages.some((message: any) => message.role === 'assistant' && JSON.stringify(message.content).includes('loopback ordinary prose')), 'provider sees previous conversation');
-    assert(!requests[2].messages.some((message: any) => message.role === 'assistant'), 'independent session has no inherited messages');
+    assert.equal(requests.length, 6);
+    assert(requests[2].messages.some((message: any) => message.role === 'assistant' && JSON.stringify(message.content).includes('loopback ordinary prose')), 'provider sees previous conversation');
+    assert(!requests[4].messages.some((message: any) => message.role === 'assistant'), 'independent session has no inherited messages');
     assert(!JSON.stringify(requests.map(request => request.tools)).includes('workspace_workers'));
     const firstHeader = JSON.parse((await readFile(join(root, 'sessions', first.slice(8), 'session.jsonl'), 'utf8')).split('\n')[0]);
     const independentHeader = JSON.parse((await readFile(join(root, 'sessions', independent.slice(8), 'session.jsonl'), 'utf8')).split('\n')[0]);
@@ -104,12 +110,13 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
     const schema = { pin: { ...pin, path: 'judge.json' }, text: JSON.stringify({ type: 'object', properties: { verdict: { enum: ['approve', 'reject'] } }, required: ['verdict'], additionalProperties: false }) };
     // The actual Pi extension calls the authenticated tool server in each turn.
     const common = { prompt: { pin, text: 'Return explicit judge JSON' }, schema, model: 'fixture', deadline: Date.now() + 30000,
-      signal: new AbortController().signal, authorize: async () => { activeEntries++; } };
+      signal: new AbortController().signal, authorize: async () => { activeEntries++; },
+      submission: { binding: { invocation: 'test', session: 'origin', occurrence: 'turn', contextDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64) }, async read() { return undefined; }, async write() { throw new Error('No durable store in prose-only fixture'); } } };
     const first = await host.run({ ...common, origin: '1'.repeat(64), policy: { pin, text: '{"allowed":["read","write"]}' } });
-    assert.deepEqual(first.result, { verdict: 'reject' });
+    assert.equal(first.result, null); assert.equal(first.validation, 'invalid', 'final JSON cannot submit');
     answer = '{"verdict":"unknown"}';
     const invalid = await host.run({ ...common, origin: '1'.repeat(64), prior: first.prefix, nativeId: first.nativeId, policy: { pin, text: '{"allowed":["read"]}' } });
-    assert.equal(invalid.validation, 'invalid'); assert.match(invalid.validation_error!, /schema rejected/);
+    assert.equal(invalid.validation, 'invalid'); assert.match(invalid.validation_error!, /receipt required/);
     assert.equal(providerEntries, 4); assert(activeEntries >= 4);
     await assert.rejects(host.run({ ...common, origin: '2'.repeat(64), policy: { pin, text: '{"allowed":["delegate"]}' } }), /host/);
     assert.match(await readFile(join(root, 'sessions', '2'.repeat(64), 'failure.json'), 'utf8'), /ceiling/);
@@ -118,7 +125,7 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
   } finally { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); process.env = previous; }
 });
 
-test('service retains invalid judge completion for authored repair and accepts scalar JSON', { timeout: 60000 }, async () => {
+test('service retains missing submissions without final-JSON fallback, including scalar schemas', { timeout: 60000 }, async () => {
   const root = await mkdtemp(join(process.env.AGENT_INVOCATION_EVIDENCE ?? tmpdir(), 'result-repair-'));
   const previous = { ...process.env }; let answer = '{"verdict":"unknown"}', entries = 0;
   const server = createServer(async (req, res) => { for await (const _ of req) {} entries++;
@@ -138,14 +145,14 @@ test('service retains invalid judge completion for authored repair and accepts s
     assert.deepEqual(await service.invoke(input, f.binding), invalid); assert.equal(entries, 1);
     answer = '{"verdict":"reject"}';
     const repaired = await service.invoke({ ...input, invocation_key: 'repair', session_ref: invalid.session_ref, payload: 'Repair the JSON format only' }, f.binding);
-    assert.equal(repaired.validation, 'valid'); assert.deepEqual(repaired.result, { verdict: 'reject' });
+    assert.equal(repaired.validation, 'invalid'); assert.equal(repaired.result, null);
     schema = '{"type":"boolean"}'; answer = 'false';
     const scalar = await service.invoke({ ...input, invocation_key: 'scalar' }, f.binding);
-    assert.equal(scalar.validation, 'valid'); assert.equal(scalar.result, false);
+    assert.equal(scalar.validation, 'invalid'); assert.equal(scalar.result, null);
     for (const [type, text, expected] of [['null', 'null', null], ['array', '[1,"two"]', [1, 'two']]] as const) {
       schema = JSON.stringify(type === 'array' ? { type, items: {} } : { type }); answer = text;
       const output = await service.invoke({ ...input, invocation_key: type }, f.binding);
-      assert.equal(output.validation, 'valid'); assert.deepEqual(output.result, expected);
+      assert.equal(output.validation, 'invalid'); assert.equal(output.result, null); assert.notEqual(expected, undefined);
     }
     schema = '{"type":"not-a-json-type"}';
     await assert.rejects(service.invoke({ ...input, invocation_key: 'invalid-schema' }, f.binding));
@@ -206,7 +213,7 @@ test('actual Pi inference and tool cancellation join cooperative work and fence 
 
 test('large-output durable overflow retains native evidence and supports explicit same-session repair', { timeout: 60000 }, async () => {
   const root = await mkdtemp(join(process.env.AGENT_INVOCATION_EVIDENCE ?? tmpdir(), 'output-overflow-'));
-  const previous = { ...process.env }; let answer = JSON.stringify('x'.repeat(120000)), entries = 0;
+  const previous = { ...process.env }; let answer = JSON.stringify('x'.repeat(2100000)), entries = 0;
   const server = createServer(async (req, res) => { for await (const _ of req) {} entries++;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ id: 'overflow', choices: [{ index: 0, delta: { role: 'assistant', content: answer }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`);
@@ -215,6 +222,7 @@ test('large-output durable overflow retains native evidence and supports explici
   try {
     Object.assign(process.env, { INFERENCE_BASE_URL: `http://127.0.0.1:${(server.address() as any).port}/v1`, INFERENCE_API_KEY: 'loopback-only' });
     const f = await invocationFixture();
+    process.env.WORKFLOW_MODEL_METADATA = JSON.stringify({ fixture: { reasoning: false, contextWindow: 4000000, maxTokens: 1000000 } });
     const host = piAgentTurnHost({ root, outputBytes: 3000000,
       async resource(parent, ref) { const value = await f.host.resource(parent, ref); return ref === 'schema.json' ? { ...value, text: '{"type":"string"}' } : value; },
       async tools() { return { async call() { throw new Error('No tools'); } }; },
@@ -222,16 +230,22 @@ test('large-output durable overflow retains native evidence and supports explici
     const service = new AgentInvocationService(f.authority, f.recovery, host);
     const input = { ...f.input, payload: 'p'.repeat(32000), result_schema_ref: 'schema.json' };
     const output = await service.invoke(input, f.binding);
-    assert.equal(output.output_status, 'overflow'); assert.equal(output.validation, 'valid'); assert.equal(output.text, '');
-    assert.equal(output.output_evidence!.text_bytes, 120002);
+    assert.equal(output.output_status, 'overflow'); assert.equal(output.validation, 'invalid'); assert.equal(output.text, '');
+    assert.equal(output.output_evidence!.text_bytes, 2100002);
     assert.deepEqual(await service.invoke(input, f.binding), output); assert.equal(entries, 1);
     const origin = output.session_ref.slice(8);
     const session = await readFile(join(root, origin, 'session.jsonl'), 'utf8');
-    assert(session.includes('x'.repeat(120000)), 'raw output retained only in private native evidence');
+    assert(Buffer.byteLength(session) > 2048000);
+    assert(session.split('\n').some(row => Buffer.byteLength(row) > 2000000));
+    assert(session.includes('x'.repeat(2100000)), 'raw output retained only in private native evidence');
     answer = '"small repaired result"';
     const repaired = await service.invoke({ ...input, invocation_key: 'repair', session_ref: output.session_ref, payload: 'Return a short string' }, f.binding);
-    assert.equal(repaired.output_status, 'inline'); assert.equal(repaired.validation, 'valid');
-    assert.equal(repaired.result, 'small repaired result'); assert.equal(entries, 2);
+    assert.equal(repaired.output_status, 'inline'); assert.equal(repaired.validation, 'invalid');
+    assert.equal(repaired.result, null); assert.equal(entries, 2);
+    assert.equal(repaired.session_ref, output.session_ref);
+    const continued = await readFile(join(root, origin, 'session.jsonl'), 'utf8');
+    assert(continued.startsWith(session), 'large exact prefix survives native resume');
+    assert.equal(JSON.parse(continued.split('\n')[0]).id, JSON.parse(session.split('\n')[0]).id);
     await writeFile(join(root, 'admissions.json'), JSON.stringify([...f.records.entries()]));
   } finally { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); process.env = previous; }
 });
@@ -250,10 +264,11 @@ test('current-turn verifier rejects old success, model mismatch, empty result an
   assert.equal(verifyAgentTurn(prior + user + assistant('recovered', 'fixture', 'error') + assistant('new'), prior, 'fixture', id).text, 'new');
 });
 
-test('owned process cancellation, parent deadline and output bound stop bounded work', async () => {
+test('owned process cancellation and parent deadline stop work, verbose output does not', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agent-bounds-'));
   const options = { cwd: root, env: process.env, deadline: Date.now() + 10000, bytes: 100, signal: new AbortController().signal, prompt: '' };
-  await assert.rejects(agentTurnProcess(['-e', 'process.stdout.write("x".repeat(1000));setInterval(()=>{},1000)'], options), /output-bound/);
+  const verbose = await agentTurnProcess(['-e', 'process.stdout.write("x".repeat(1100000))'], options);
+  assert.equal((await readFile(verbose.logs!.stdout)).length, 1100000);
   await assert.rejects(agentTurnProcess(['-e', 'setInterval(()=>{},1000)'], { ...options, deadline: Date.now() + 50 }), /deadline/);
   const controller = new AbortController(); const pending = agentTurnProcess(['-e', 'setInterval(()=>{},1000)'], { ...options, signal: controller.signal });
   controller.abort(new Error('explicit cancellation')); await assert.rejects(pending, /canceled/);

@@ -139,7 +139,7 @@ export async function createLocalHost(raw: LocalProfile, env: NodeJS.ProcessEnv,
           };
           for (const path of plan.paths) {
             try {
-              const body = await readPrivateFile(home, path, retention, 24000000 - fact.bytes);
+              const body = await readPrivateFile(home, path, retention, Infinity);
               manifest.push(await upload(path, body));
               await observe({ objects: fact.objects + 1, bytes: fact.bytes + body.length }, retention);
             } catch { plan.missing.push(`Retention missing/unknown: ${path}`); }
