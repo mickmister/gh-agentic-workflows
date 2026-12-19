@@ -1,3 +1,6 @@
+import './remote-authoring.test.ts';
+import './remote-registration.test.ts';
+import './remote-native-validation.test.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { githubRemoteHost } from '../src/remote-github.ts';
@@ -22,8 +25,7 @@ steps:
 test('managed non-development native graph resolves and authorizes pinned interface/capability closure; shell/effect widening denied', async () => {
   let unsafe = false;
   const binding = { workspace: 'one', appId: 9, installationId: 7, members: ['1'], deployment: { repository: 'fixture/deploy', branch: 'main', workflow: '.github/workflows/remote.yml', catalog: 'catalog.json' },
-    runtime: { repository: 'fixture/runtime', commit: sha, path: 'package.json' }, sources: [{ member: 'unused', repository: 'fixture/source', branch: 'main' }], workflows: ['research'],
-    execution: { model: 'fixture', timeoutSeconds: 60, sources: [] } };
+    runtime: { repository: 'fixture/runtime', commit: sha, path: 'package.json' }, sources: [{ member: 'unused', repository: 'fixture/source', branch: 'main' }], workflows: ['research'], execution: { model: 'fixture', timeoutSeconds: 60, sources: [] } };
   const fetcher: typeof fetch = async input => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.endsWith('/user')) return Response.json({ id: 1, login: 'fixture' });

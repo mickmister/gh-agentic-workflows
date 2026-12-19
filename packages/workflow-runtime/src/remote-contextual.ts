@@ -8,6 +8,7 @@ import { createRemoteS3Records } from './remote-records.ts';
 import { githubRemoteHost, remoteBinding } from '../../workflow-tools/src/remote-github.ts';
 import { remoteServices } from '../../workflow-tools/src/remote-services.ts';
 import { invoke } from '../../workflow-tools/src/definitions.ts';
+import { validateRemoteDraft } from './remote-draft-validation.ts';
 export const contextualStdioSettings = z.strictObject({ version: z.literal(2), connection: accountConnection, actor: z.string().regex(/^github:\d+$/) });
 export async function contextualRemote(raw: unknown, env: NodeJS.ProcessEnv, cwd = process.cwd(), fetcher: typeof fetch = fetch,
   storeFactory = createRemoteS3Records, signal?: AbortSignal) {
@@ -26,6 +27,7 @@ export async function contextualRemote(raw: unknown, env: NodeJS.ProcessEnv, cwd
       const current = useInitial ? attached : await timed('authenticated-discovery', () => attached.current(signal));
       const binding = remoteBinding.parse({ ...connection.binding, ...scope });
       const host = githubRemoteHost({ async binding() { return binding; }, async token() { return accountToken(connection, env); },
+        validateDraft: validateRemoteDraft, authoringStore: records,
         async resolveBinding(_context, input) {
           if (input.workflow !== 'development') return binding;
           const requested = Array.isArray(input.input.repos) ? input.input.repos : [];

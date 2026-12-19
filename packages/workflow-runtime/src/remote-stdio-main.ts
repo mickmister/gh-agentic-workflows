@@ -7,6 +7,7 @@ import { sameRemoteScope, threadContext } from '../../workflow-tools/src/remote-
 import { remoteServices } from '../../workflow-tools/src/remote-services.ts';
 import { connectRemoteStdio } from '../../workflow-tools/src/remote-stdio.ts';
 import { createRemoteS3Records, remoteStorage } from './remote-records.ts';
+import { validateRemoteDraft } from './remote-draft-validation.ts';
 export const remoteStdioSettings = z.strictObject({ version: z.literal(1), binding: remoteBinding,
   actor: z.string().regex(/^github:\d+$/), tokenEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
   storage: remoteStorage.omit({ accessKeyId: true, secretAccessKey: true, sessionToken: true }),
@@ -26,15 +27,14 @@ export async function startRemoteStdio(file: string, env: NodeJS.ProcessEnv, sig
   const raw = JSON.parse(await readFile(file, 'utf8'));
   if (raw.version === 2) return startContextualStdio(raw, env, undefined, undefined, signal);
   const settings = remoteStdioSettings.parse(raw);
-  if (settings.actor !== settings.storage.actor || settings.binding.workspace !== settings.storage.workspace
-    || !sameRemoteScope(settings.binding, settings.storage)) throw Error('Remote settings binding/storage scope mismatch');
+  if (settings.actor !== settings.storage.actor || settings.binding.workspace !== settings.storage.workspace || !sameRemoteScope(settings.binding, settings.storage)) throw Error('Remote settings binding/storage scope mismatch');
   const secret = (key: string) => { const value = env[key]; if (!value) throw Error(`Missing remote credential environment variable: ${key}`); return value; };
   const token = secret(settings.tokenEnv);
   const records = createRemoteS3Records({ ...settings.storage, accessKeyId: secret(settings.accessKeyEnv), secretAccessKey: secret(settings.secretKeyEnv),
     ...(settings.sessionTokenEnv ? { sessionToken: secret(settings.sessionTokenEnv) } : {}) });
   try {
     const handle = await connectRemoteStdio(async (_id, signal) => {
-      const host = githubRemoteHost({ async binding() { return settings.binding; }, async token() { return token; }, async thread() { return settings.thread; } });
+      const host = githubRemoteHost({ async binding() { return settings.binding; }, async token() { return token; }, async thread() { return settings.thread; }, validateDraft: validateRemoteDraft, authoringStore: records });
       return { callId: _id, actor: settings.actor, signal, services: remoteServices(records, host).services,
         async authorize() { signal.throwIfAborted(); } };
     });

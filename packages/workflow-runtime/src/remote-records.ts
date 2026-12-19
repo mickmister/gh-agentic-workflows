@@ -5,6 +5,7 @@ import { remoteScopeFields, sameRemoteScope } from '../../workflow-tools/src/rem
 import { name } from '../../workflow-tools/src/contracts.ts';
 import { remoteRecordPrefix, stableJson, validateRemoteRecord, type RemoteRecord, type RemoteVersioned } from '../../workflow-tools/src/remote-contract.ts';
 import type { RemoteRecords } from '../../workflow-tools/src/remote-services.ts';
+import { authoringDraft, authoringEffect, type AuthoringDraft, type AuthoringEffect, type AuthoringStore } from '../../workflow-tools/src/remote-authoring.ts';
 
 export const remoteStorage = z.strictObject({
   endpoint: z.string().url(), region: z.string().min(1), bucket: z.string().min(1),
@@ -20,7 +21,7 @@ export const remotePageSize = 32;
 export async function remoteNamespace(config: Pick<RemoteStorage, 'prefix' | 'installationId' | 'accountScope' | 'engagement' | 'workspaceRef' | 'workspace' | 'actor'>) {
   return (await remoteRecordPrefix(config.prefix, config)).slice(0, -'records/'.length);
 }
-export class RemoteS3Records implements RemoteRecords {
+export class RemoteS3Records implements RemoteRecords, AuthoringStore {
   readonly client: S3Client; readonly config: RemoteStorage; readonly signal?: AbortSignal;
   constructor(client: S3Client, config: RemoteStorage, signal?: AbortSignal) { this.client = client; this.config = config; this.signal = signal; }
   async namespace() { return remoteNamespace(this.config); }
@@ -106,6 +107,24 @@ export class RemoteS3Records implements RemoteRecords {
       if (!row) throw Error('Listed authoritative remote record disappeared'); rows.push(row);
     }
     return { rows, ...(result.IsTruncated ? { cursor: Buffer.from(JSON.stringify({ scope: prefix, token: result.NextContinuationToken })).toString('base64url') } : {}) };
+  }
+  async authoringKey(kind: 'drafts' | 'effects', id: string) {
+    if (!/^[a-f0-9]{64}$/.test(id)) throw Error('Invalid authoring identity');
+    return `${await this.namespace()}authoring/${kind}/${id}.json`;
+  }
+  async readDraft(id: string) {
+    const row = await this.get(await this.authoringKey('drafts', id));
+    return row ? authoringDraft.parse(JSON.parse(row.text)) : null;
+  }
+  async createDraft(id: string, value: AuthoringDraft) {
+    return await this.put(await this.authoringKey('drafts', id), stableJson(authoringDraft.parse(value)), null) !== null;
+  }
+  async readEffect(id: string) {
+    const row = await this.get(await this.authoringKey('effects', id));
+    return row ? authoringEffect.parse(JSON.parse(row.text)) : null;
+  }
+  async createEffect(id: string, value: AuthoringEffect) {
+    return await this.put(await this.authoringKey('effects', id), stableJson(authoringEffect.parse(value)), null) !== null;
   }
   destroy() { this.client.destroy(); }
 }

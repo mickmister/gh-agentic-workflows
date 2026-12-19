@@ -97,6 +97,26 @@ async function admit(s: ReturnType<typeof controlledS3>, g: ReturnType<typeof co
   const receipt = await invoke(context, 'workflow_run', { workspace, key, workflow: 'development', input: { task: 'controlled', repos: ['app'] } });
   return { store, record: (await store.read((receipt as { id: string }).id))!.value };
 }
+test('typed authoring S3 uses isolated private namespaces and conditional no-retry effects', async () => {
+  const s = controlledS3(), id = 'd'.repeat(64);
+  try {
+    const draft = { version: 1 as const, owner: 'e'.repeat(64), base: sha, workflow: 'reader', files: [{ path: 'agent-workflows/authored/prompt.md', text: 'x'.repeat(300000) }], catalog: '{}', registration: false };
+    assert.equal(await s.store().createDraft(id, draft), true);
+    assert.equal(await s.store().createDraft(id, draft), false);
+    assert.deepEqual(await s.store().readDraft(id), draft);
+    assert.equal(await s.store({ ...config, actor: 'github:456' }).readDraft(id), null);
+    const effect = { version: 1 as const, owner: draft.owner, draft: id, base: sha, candidate: runtime };
+    s.lose(); const before = s.puts();
+    await assert.rejects(s.store().createEffect(id, effect), /lost ACK/);
+    assert.equal(s.puts(), before + 1);
+    assert.deepEqual(await s.store().readEffect(id), effect);
+    assert.equal(await s.store().createEffect(id, effect), false);
+    assert([...s.objects.keys()].every(key => /\/authoring\/(drafts|effects)\/[a-f0-9]{64}\.json$/.test(key)));
+    await assert.rejects(s.store().readDraft('../escape'), /identity/);
+    await assert.rejects(s.store().createDraft(id, { ...draft, version: 2 } as never));
+  } finally { s.client.destroy(); }
+});
+
 test('production S3 conditional adapter: two namespaces, fresh authoritative discovery, lost ACK/readback, stale writes, bounded pages', async () => {
   const s = controlledS3(), g = controlledGitHub();
   const one = await admit(s, g), two = await admit(s, g, 'two');
