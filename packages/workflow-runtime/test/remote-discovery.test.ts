@@ -82,7 +82,7 @@ test('clean Actions TS staging + published nugs discovers different repository/b
         cwd: join(root, workspace), env: { ...env, PATH: env.PATH ?? '', DEVFRAME_CONNECTION_JSON: shared, DEVFRAME_AGENT_TOKEN: 'classic-controlled', AWS_ENDPOINT_URL_S3: 'https://private.invalid', AWS_DEFAULT_REGION: 'auto', S3_CACHE_BUCKET: 'private', AWS_ACCESS_KEY_ID: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' }, stderr: 'pipe' });
       try {
         await client.connect(transport);
-        assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), [
+        assert.deepEqual((await client.listTools()).tools.map((tool: { name: string }) => tool.name).sort(), [
           'workflow_list', 'workflow_describe', 'workflow_validate', 'workflow_run', 'workflow_status',
           'workflow_evidence', 'workflow_read', 'workflow_write', 'workflow_publish',
         ].sort());
