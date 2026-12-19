@@ -81,7 +81,7 @@ steps:
   };
   const context: Invocation = { actor: 'github:123', callId: 'registration', signal: AbortSignal.timeout(30000), async authorize() {}, services: {} };
   async function host() {
-    const h = githubRemoteHost({ async binding() { return binding; }, async token() { return 'fixture'; }, async thread() {},
+    const h = githubRemoteHost({ async binding() { return binding; }, async token() { return 'fixture'; }, async thread() { return undefined; },
       authoringStore: privateState.store,
       async validateDraft(bundle, signal) { nativeCalls++; await validateRemoteDraft(bundle, signal); } }, fetcher);
     return { h, p: await h.principal(context) };

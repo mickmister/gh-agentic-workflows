@@ -21,7 +21,7 @@ export function workflowMcpProjection(contextFor: ContextFactory, allowed: reado
       for (const definition of definitions.filter(value => allowed.includes(value.name))) {
         ctx.agent.registerTool({ id: definition.name, title: definition.agent!.title, safety: definition.agent!.safety,
           description: definition.agent!.description,
-          inputSchema: z.toJSONSchema(definition.args![0]), outputSchema: z.toJSONSchema(definition.returns!),
+          inputSchema: z.toJSONSchema(definition.args![0], { io: 'input' }), outputSchema: z.toJSONSchema(definition.returns!),
           async handler(raw: unknown) {
             const context = calls.getStore();
             if (!context) throw new Error('Unbound MCP invocation');
