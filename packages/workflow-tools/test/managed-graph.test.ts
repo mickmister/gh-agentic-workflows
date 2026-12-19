@@ -3,6 +3,9 @@ import './remote-registration.test.ts';
 import './remote-native-validation.test.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { parse, stringify } from 'yaml';
+import { validateManagedGraph } from '../src/managed-graph.ts';
 import { githubRemoteHost } from '../src/remote-github.ts';
 import type { Invocation } from '../src/definitions.ts';
 const sha = 'a'.repeat(40);
@@ -44,4 +47,25 @@ test('managed non-development native graph resolves and authorizes pinned interf
   assert.equal(spec.execution?.adapter, 'native-read'); assert.deepEqual(spec.resolved.sources, []); await h.authorize(spec, p);
   unsafe = true; await assert.rejects(h.authorize(spec, p));
   const h2 = host(), p2 = await h2.principal(context); await assert.rejects(h2.resolve(spec.intent, p2));
+});
+test('plan-review allows only backward packet/result/text references and distinct roles', async () => {
+  const text = await readFile(new URL('../../../agent-workflows/plan-review/workflow.yml', import.meta.url), 'utf8');
+  const catalog = JSON.parse(await readFile(new URL('../../../agent-workflows/remote-catalog.json', import.meta.url), 'utf8'));
+  const entry = catalog.workflows.find((item: any) => item.descriptor.id === 'plan-review');
+  const validate = (value: string) => validateManagedGraph(value, 'plan-review', 'native-read', entry.resources);
+  validate(text);
+  for (const expression of ['{{ steps.final.output.result }}', '{{ steps.reconcile.output.result }}', '{{ inputs.unknown }}', '{{ inputs.packet | unsafe }}', '{{ steps.critique.output.session-ref }}', '{{ steps.critique.output.result.foo }}', '{{ process.env }}', '{{ inputs.packet', '{{ inputs.execution }}']) {
+    const value = parse(text); value.steps[1].input.payload = expression;
+    assert.throws(() => validate(stringify(value)), expression);
+  }
+  for (const change of [
+    (g: any) => { g.inputs.packet.type = 'object'; },
+    (g: any) => { g.inputs.extra = { type: 'string' }; g.steps[0].input.payload = '{{ inputs.extra }}'; },
+    (g: any) => { g.steps[1].id = 'critique'; },
+    (g: any) => { g.steps[1].input.invocation_key = 'critique'; },
+    (g: any) => { g.steps[1].input.session_ref = '{{ steps.critique.output.session-ref }}'; },
+    (g: any) => { g.steps[0].input.prompt_ref = 'foreign.md'; },
+    (g: any) => { g.steps[0].type = 'shell'; },
+    (g: any) => { g.steps[0].input.logical_generation = '{{ inputs.packet }}'; },
+  ]) { const value = parse(text); change(value); assert.throws(() => validate(stringify(value))); }
 });
