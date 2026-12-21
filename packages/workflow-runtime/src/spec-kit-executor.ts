@@ -46,7 +46,7 @@ export async function prepare(request: Request, binding: Binding) {
   // Default repository skills are admitted from the exact reviewed Git tree,
   // not the working checkout. Supporting files need no manual enumeration.
   if(graph['x-portable'].native || /"pi-native"/.test(JSON.stringify(graph.steps))) {
-    const { stdout } = await exec('git',['ls-tree','-r','--name-only',request.workflow.commit],{cwd:binding.checkout});
+    const { stdout } = await exec('git',['ls-tree','-r','--name-only',request.workflow.commit],{cwd:binding.checkout,maxBuffer:Infinity});
     for(const name of stdout.split('\n').filter(name=>repositorySkillResource(name))) {
       if(!files.some(f=>f.path===name)) files.push({path:name,content:await gitFile(name)});
     }
