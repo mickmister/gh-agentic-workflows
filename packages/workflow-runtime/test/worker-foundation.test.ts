@@ -96,7 +96,14 @@ test('shared catalog adapter validates before mechanics; no-source discovery and
   const canceled = AbortSignal.abort(); await assert.rejects(reviewer.call({ name: 'source_list', callId: 'canceled', args: { member: 'app' } }, canceled)); assert.equal(calls, 2);
 });
 
-test('production worker host + actual pinned extension registration/dispatch, progressive skills, seal fencing, fresh resumed invocation', async () => {
+test('production worker host + actual pinned extension registration/dispatch, progressive skills, seal fencing, fresh resumed invocation', async t => {
+  const environment = { ...process.env };
+  t.after(() => { process.env = environment; });
+  // The subprocess seam never calls inference. Keep this fixture independent of
+  // the operator's credentials, including in a fresh credential-free CI job.
+  Object.assign(process.env, { INFERENCE_BASE_URL: 'http://127.0.0.1:9/v1', INFERENCE_API_KEY: 'fixture-only' });
+  delete process.env.CF_ACCESS_CLIENT_ID;
+  delete process.env.CF_ACCESS_CLIENT_SECRET;
   const root = await mkdtemp(join(tmpdir(), 'worker-host-')), repo = join(root, 'repo'); await repository(repo, 'repo');
   const resolver = workerSkillResolver({ roots: [{ id: 'app', directory: repo }], resources: new Map() });
   let sealed: SealedResult | undefined, effects = 0, turn = 0;
