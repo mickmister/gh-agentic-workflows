@@ -4,6 +4,7 @@ import { readFile, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assert } from "../../../packages/workflow-runtime/src/validation.ts";
 import type { ToolCall } from "../../../packages/workflow-runtime/src/tools.ts";
+import { validateSmokeWorkspace } from "./spec-kit-smoke-schema.ts";
 
 export const roles = ["planner", "implementer", "reviewer"] as const;
 export type SmokeRole = typeof roles[number];
@@ -39,19 +40,22 @@ export class SmokeTools {
       throw error;
     }
   }
-  async execute({ area, operation, args = {} }: any) {
-    if (area === "help") return { role: this.role, task,
+  async execute(input: unknown) {
+    assert(validateSmokeWorkspace(input), "Invalid smoke workspace arguments");
+    if (input.area === "help") return { role: this.role, task,
       operations: ["read {path:plan.md|slug.ts|slug.test.ts}", "test", "status",
         ...(this.role === "planner" ? ["write {path:plan.md,content}"] : this.role === "implementer" ? ["write {path:slug.test.ts|slug.ts,content}", "commit {message}"] : [])],
       instructions: "Use area:'source' and operation with args. No delegation, push, PR, approval or arbitrary shell. Implementer must first write tests, observe RED against the stub, then implement, observe GREEN and commit. Reviewer must independently run tests. Tests are frozen after RED." };
-    assert(area === "source", "Tool not permitted");
+    const { operation } = input;
     if (operation === "read") {
+      const { args } = input;
       assert(["plan.md", "slug.ts", "slug.test.ts"].includes(args.path), "Unknown context entry");
       return { path: args.path, content: await readFile(join(this.cwd, args.path), "utf8") };
     }
     if (operation === "status") return { red: this.red, green: this.green, commit: this.commit,
       status: await git(this.cwd, ["status", "--porcelain"]), head: await git(this.cwd, ["rev-parse", "HEAD"]) };
     if (operation === "write") {
+      const { args } = input;
       assert(!this.commit && typeof args.content === "string" && Buffer.byteLength(args.content) <= 32000, "Invalid write");
       assert(this.role === "planner" && args.path === "plan.md" || this.role === "implementer" &&
         (args.path === "slug.test.ts" && !this.red || args.path === "slug.ts" && this.red), "Write outside role/TDD capability");
@@ -68,6 +72,8 @@ export class SmokeTools {
       return result;
     }
     assert(operation === "commit" && this.role === "implementer" && this.red && this.green && !this.commit, "Commit outside role/TDD capability");
+    assert(input.operation === "commit", "Unknown smoke operation");
+    const { args } = input;
     assert(typeof args.message === "string" && args.message.trim() && args.message.length <= 160, "Invalid commit message");
     await git(this.cwd, ["add", "--", "plan.md", "slug.ts", "slug.test.ts"]);
     await git(this.cwd, ["-c", "user.name=Spec Kit Pi Demo", "-c", "user.email=agent@users.noreply.github.com", "commit", "-m", args.message]);

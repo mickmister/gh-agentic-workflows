@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { configurePi } from "../../../packages/workflow-runtime/src/pi.ts";
 import { inspectSmoke, smokeNative, smokeHistory } from "./spec-kit-smoke.ts";
 import { git, SmokeTools, roles, type SmokeRole } from "./spec-kit-smoke-tools.ts";
+import { smokeWorkspaceTool, validateSmokeWorkspace } from "./spec-kit-smoke-schema.ts";
 
 const source = "export function slugify(input: string): string { return input.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }\n";
 const tests = "import {test} from 'node:test'; import assert from 'node:assert/strict'; import {slugify} from './slug.ts'; test('normalizes separators, case, digits and empty input',()=>{assert.equal(slugify(' A__B 12! '),'a-b-12'); assert.equal(slugify('!!!'),''); assert.equal(slugify(''),'');});\n";
@@ -18,6 +19,36 @@ async function initialize(root: string) {
   await git(join(root, "workspace"), ["init", "--quiet"]); await git(join(root, "workspace"), ["add", "slug.ts"]);
   await git(join(root, "workspace"), ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "initial"]);
 }
+test("smoke declaration admits implemented operations and host denies malformed calls", async () => {
+  const valid = [
+    { area: "help" },
+    { area: "source", operation: "read", args: { path: "plan.md" } },
+    { area: "source", operation: "write", args: { path: "slug.test.ts", content: "" } },
+    { area: "source", operation: "test" },
+    { area: "source", operation: "status", args: {} },
+    { area: "source", operation: "commit", args: { message: "test: fixture" } },
+  ];
+  for (const call of valid) assert(validateSmokeWorkspace(call), JSON.stringify(call));
+  // A nonexistent root ensures malformed calls cannot reach filesystem/command effects.
+  const host = new SmokeTools("/nonexistent-smoke-schema-fixture", "implementer");
+  for (const call of [
+    null, { area: "help", operation: "write" },
+    { area: "source", operation: "read" },
+    { area: "source", operation: "read", args: { path: "../secret" } },
+    { area: "source", operation: "write", args: { path: "slug.ts", text: "wrong protocol" } },
+    { area: "source", operation: "write", args: { path: "slug.ts", content: 1 } },
+    { area: "source", operation: "write", args: { path: "slug.ts", content: "x".repeat(32001) } },
+    { area: "source", operation: "test", args: { command: "arbitrary" } },
+    { area: "source", operation: "status", extra: true },
+    { area: "source", operation: "commit", args: { message: "   " } },
+    { area: "source", operation: "commit", args: { message: "x".repeat(161) } },
+    { area: "source", operation: "git-commit", args: { message: "wrong protocol" } },
+  ]) {
+    assert.equal(validateSmokeWorkspace(call), false, JSON.stringify(call));
+    await assert.rejects(host.execute(call), /Invalid smoke workspace arguments/);
+  }
+});
+
 test("smoke roles enforce read/write and actual RED GREEN commit boundaries", async () => {
   const root = await mkdtemp(join(tmpdir(), "smoke-tools-"));
   try {
@@ -28,6 +59,8 @@ test("smoke roles enforce read/write and actual RED GREEN commit boundaries", as
     await assert.rejects(impl.execute(write("slug.ts", source)), /role\/TDD/);
     await assert.rejects(impl.execute({ area: "source", operation: "commit", args: { message: "premature" } }), /role\/TDD/);
     await planner.execute(write("plan.md", "# Plan\nNormalize ASCII slugs, test, commit, independently review.\n"));
+    const status = await planner.execute({ area: "source", operation: "status" });
+    assert("red" in status); assert.equal(status.red, false);
     await impl.execute(write("slug.test.ts", tests));
     const red = await impl.execute({ area: "source", operation: "test" }); assert("code" in red); assert.notEqual(red.code, 0); assert(impl.red);
     await assert.rejects(impl.execute(write("slug.test.ts", "")), /role\/TDD/);
@@ -61,6 +94,8 @@ test("real pinned engine dispatches built-in Pi to three native agents; rejected
     assert(role);
     assert.deepEqual(payload.tools.map((tool: any) => tool.function.name), ["workspace_operation"],
       "Smoke bridge implements workspace operations only; no submission or delegation capability");
+    assert.deepEqual(payload.tools[0].function.parameters, smokeWorkspaceTool.parameters,
+      "Pi must advertise the exact historical smoke protocol");
     const key = `${rejected}/${role}`, turn = turns.get(key) ?? 0; turns.set(key, turn + 1);
     const call = calls[role][turn];
     const result = role === "reviewer" ? { verdict: rejected ? "reject" : "accept", findings: rejected ? ["Synthetic blocking finding"] : [], summary: "Inspected actual fixture and tests" } : { status: "complete", summary: "Assignment complete" };
