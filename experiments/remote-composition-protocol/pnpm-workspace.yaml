@@ -1,0 +1,7 @@
+packages:
+  - '.'
+allowBuilds:
+  esbuild: true
+overrides:
+  '@tanstack/workflow-core': file:vendor/workflow-core-0.0.5-local-experimental.tgz
+  '@tanstack/workflow-runtime': file:vendor/workflow-runtime-0.0.4-local-experimental.tgz

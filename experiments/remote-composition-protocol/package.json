@@ -1,0 +1,32 @@
+{
+  "name": "remote-composition-protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsx src/integration.ts",
+    "typecheck": "tsc --noEmit",
+    "test:native": "tsx src/native-integration.ts",
+    "test:factories": "tsx tests/factory/integration.ts",
+    "test:native:factories": "tsx tests/factory/native.ts",
+    "factory:subject": "tsx src/factory/model-subject.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.972.0",
+    "@backloghq/agentdb": "2.3.0",
+    "@backloghq/opslog-s3": "0.4.1",
+    "@electric-sql/pglite": "0.3.14",
+    "@opentelemetry/api": "1.9.0",
+    "@tanstack/workflow-core": "file:vendor/workflow-core-0.0.5-local-experimental.tgz",
+    "@tanstack/workflow-runtime": "file:vendor/workflow-runtime-0.0.4-local-experimental.tgz",
+    "@tanstack/workflow-store-drizzle-postgres": "file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz",
+    "@types/node": "22.19.11",
+    "@types/pg": "8.15.6",
+    "devframe": "1.4.0",
+    "drizzle-orm": "0.45.1",
+    "pg": "8.16.3",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "zod": "4.3.6"
+  }
+}
