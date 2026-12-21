@@ -61,13 +61,16 @@ not the machine user's Pi/Agent Skills directories. The checked-in
 
 By default every assigned source checkout root is searched recursively beneath
 its own `.agents/skills` and `.pi/skills`, with no author enumeration. Discovery
-stops at each directory containing SKILL.md and retains all its supporting files.
+uses pinned Pi discovery: directory-style SKILL.md packages (including nested
+packages) and frontmatter-bearing Markdown files directly in each discovery root.
+It retains supporting files under each selected file's directory, preserving safe
+relative references. Native Pi ignore rules and metadata validation apply.
 No ancestor, machine HOME or sibling-worktree discovery occurs. Symlink/special
 entries are rejected rather than following them. Native-read gets zero source
 roots even when deployment skills are configured. Trusted callers of
 `runWorkflowHost` can supply `sourceRoots`; invocation/workflow payloads cannot.
-Deployment packages currently require directory-style `*/SKILL.md`, not standalone
-Markdown files or npm/Git skill packages.
+Explicit deployment selections require directory-style `SKILL.md`, not npm/Git
+skill packages. Default repository discovery also supports root Markdown skills.
 
 Selected files are copied into `native/<origin>/skills/<invocation>/`, with
 `manifest.json` recording origins, SHA-256 identities and excluded/duplicate
@@ -78,7 +81,21 @@ current assigned source skills again before launching inference. Repository skil
 content can therefore change between turns, with each turn independently retained.
 Skill scripts are retained resources, not executable grants: workers have no shell.
 
-Pi 1.5.2's actual `loadSkills` parses the retained SKILL.md; the launcher retains
+The Spec Kit native-policy path uses the same configuration and resolver at
+`workflow-pi.ts` launch, with the actual graph-assigned role (including fanout).
+Legacy settings.skills selections remain effective alongside deployment selections.
+`prepare` automatically admits repository skill trees and supporting files from the
+reviewed Git revision; dirty checkout content and machine HOME are never discovery
+inputs. Explicit deployment config/packages still belong in the graph's admitted
+files. `.pi/skills` resources are supported; executable `.pi` settings/resources
+remain forbidden. Skill/config inputs cannot be native edit targets.
+Each native session retains `skills/manifest.json`; `native-resources.json` includes
+the effective origins and content identities. Native read retains its operator
+ceiling and snapshot scope, additionally allowing only exact effective retained
+skill files, not other session files or original checkout paths. Resolved skills
+are not limited by the legacy explicit settings.skills array's validation limit.
+
+Pi 1.5.2's actual `loadSkills` parses the retained skill entries; the launcher retains
 `--no-skills` to disable ambient resources but supplies each effective file with
 native `--skill`. Pi advertises metadata and progressively loads bodies. The
 host's restricted `read {path,base?,offset?,length?}` supports absolute advertised

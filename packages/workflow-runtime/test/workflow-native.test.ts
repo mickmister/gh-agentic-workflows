@@ -195,6 +195,11 @@ test('native selection rejects escaped, undeclared and executable project resour
   assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['NOT-SKILL.md'],defaultTools:['read']})},{path:'agents/NOT-SKILL.md',content:'skill'}],authority),/explicit SKILL/);
   for(const patch of [{cwd:'../escape'},{cwd:'missing'},{config:'../outside'},{config:'undeclared'}]) assert.throws(()=>nativeConfiguration({...step,...patch},files,authority));
   assert.throws(()=>nativeConfiguration(step,[...files,{path:'.pi/settings.json',content:'{}'}],authority),/trust boundary/);
+  assert.doesNotThrow(()=>nativeConfiguration(step,[...files,{path:'.pi/skills/root.md',content:'skill'}],authority));
+  assert.throws(()=>nativeConfiguration(step,[...files,{path:'.pi/skills/pkg/.pi/settings.json',content:'{}'}],authority),/trust boundary/);
+  const resources=[...files,{path:'agent-workflows/skills.json',content:JSON.stringify({version:1,global:{include:['skills/global/SKILL.md']}})},{path:'skills/global/SKILL.md',content:'skill'},{path:'skills/global/reference.md',content:'reference'},{path:'editor.json',content:JSON.stringify({skills:[],defaultTools:['native_edit']})}];
+  const editAuthority={tools:['read','native_edit'],mcpDigests:[],writePaths:['skills/global/reference.md']};
+  assert.throws(()=>nativeConfiguration({cwd:'.',config:'editor.json',writable:['skills/global/reference.md']},resources,editAuthority),/Cannot edit deployment skill/);
   assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['../../outside'],defaultTools:['read']})},files[1]],authority));
   assert.throws(()=>nativeConfiguration(step,[{...files[0],content:JSON.stringify({skills:['SKILL.md'],defaultTools:['bash']})},files[1]],{...authority,tools:['bash']}),/ceiling/);
 });

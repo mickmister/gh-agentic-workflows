@@ -2,14 +2,14 @@
 import { basename, dirname, join } from 'node:path';
 import { assert } from "./validation.ts";
 import { object, path, digest } from './execution-contract.ts';
-import { deploymentSkills, deploymentSkillsPath } from './worker-skills.ts';
+import { deploymentSkills, deploymentSkillsPath } from './worker-skill-config.ts';
 export const repositorySkillResource = (name: string) => /(?:^|\/)\.(?:pi|agents)\/skills\//.test(name);
 export type NativeAuthority = { tools: string[]; mcpDigests: string[]; writePaths?: string[] };
 export function nativeConfiguration(step: any, files: {path:string;content:string}[], authority?: NativeAuthority) {
   assert(authority && Array.isArray(authority.tools) && Array.isArray(authority.mcpDigests), 'Native Pi requires operator tool and MCP authority');
   // Pi reads project sessionDir even before trust. Do not materialize executable
   // project settings; native resources are selected explicitly from agentDir.
-  assert(files.every(f=>!f.path.split('/').includes('.pi') || repositorySkillResource(f.path)), 'Project .pi resources require a separate trust boundary');
+  assert(files.every(f=>f.path.split('/').every((part,i,parts)=>part!=='.pi' || parts[i+1]==='skills' && i+2<parts.length)),  'Project .pi resources require a separate trust boundary');
   const deployment = files.find(f=>f.path===deploymentSkillsPath);
   if(deployment) deploymentSkills.parse(JSON.parse(deployment.content));
   assert(step.cwd === '.' || typeof step.cwd === 'string', 'Invalid native cwd');
@@ -29,7 +29,7 @@ export function nativeConfiguration(step: any, files: {path:string;content:strin
     assert(authority.writePaths?.includes(name) && settings.defaultTools.includes('native_edit'), 'Source edit exceeds operator ceiling');
     assert(name !== step.config && name !== step.mcp && !skills.includes(name), 'Cannot edit native configuration');
     // Skill inputs and configuration are reviewed resources, never edit targets.
-    assert(name !== deploymentSkillsPath && !repositorySkillResource(name) && !skills.some(skill=>dirname(skill)==='.' || name.startsWith(dirname(skill)+'/')),
+    assert(name !== deploymentSkillsPath && !repositorySkillResource(name) && !skills.some((skill:string)=>dirname(skill)==='.' || name.startsWith(dirname(skill)+'/')),
       'Cannot edit native skill resources');
     if(deployment) {
       const config=deploymentSkills.parse(JSON.parse(deployment.content));
@@ -52,6 +52,9 @@ export function nativeConfiguration(step: any, files: {path:string;content:strin
       // are native Pi syntax, but only explicitly supplied session vars can resolve.
     }
   }
-  return {writable,cwd:step.cwd,config:step.config,mcpPath:step.mcp ?? null,skills,tools:settings.defaultTools as string[],mcp,
+  const deploymentConfig=deployment ? deploymentSkills.parse(JSON.parse(deployment.content)) : null;
+  const entries=[...skills,...(deploymentConfig ? [...deploymentConfig.global.include,...Object.values(deploymentConfig.sets).flat(),...Object.values(deploymentConfig.global.override),...Object.values(deploymentConfig.roles).flatMap(s=>[...s.include,...Object.values(s.override)])] : [])];
+  const immutableSkills=files.filter(f=>f.path===deploymentSkillsPath || repositorySkillResource(f.path) || entries.some((entry:string)=>dirname(entry)==='.' || f.path.startsWith(dirname(entry)+'/'))).map(f=>f.path);
+  return {immutableSkills,writable,cwd:step.cwd,config:step.config,mcpPath:step.mcp ?? null,skills,tools:settings.defaultTools as string[],mcp,
     resources:files.map(f=>({path:f.path,digest:digest(f.content)}))};
 }

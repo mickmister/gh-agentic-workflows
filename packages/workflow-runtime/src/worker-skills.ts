@@ -2,14 +2,11 @@ import { mkdir, readdir, lstat, readFile, writeFile } from 'node:fs/promises';
 import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 import { loadSkills } from '@earendil-works/pi-coding-agent';
-import { z } from 'zod';
-import { path as resourcePath } from '../../workflow-tools/src/contracts.ts';
+import { deploymentSkills, deploymentSkillsPath } from './worker-skill-config.ts';
+export { deploymentSkills, deploymentSkillsPath } from './worker-skill-config.ts';
 import type { Resource } from '../../workflow-tools/src/agent-invocation.ts';
 import { evidenceWindow } from './retained-command.ts';
 
-export const deploymentSkillsPath = 'agent-workflows/skills.json';
-const selection = z.strictObject({ include: z.array(resourcePath).default([]), sets: z.array(z.string()).default([]), exclude: z.array(z.string()).default([]), override: z.record(z.string(), resourcePath).default({}) });
-export const deploymentSkills = z.strictObject({ version: z.literal(1), repositoryDiscovery: z.boolean().default(true), global: selection.default({ include: [], sets: [], exclude: [], override: {} }), sets: z.record(z.string(), z.array(resourcePath)).default({}), roles: z.record(z.string(), selection).default({}) });
 const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 type Package = { origin: string; entry: string; files: Map<string, Buffer> };
 /** Assigned roots are host-owned; deployment resources are exact admitted blobs.

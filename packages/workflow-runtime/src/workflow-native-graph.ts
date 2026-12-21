@@ -13,7 +13,7 @@ export function authorizeNativeGraph(graph:any, files:{path:string;content:strin
     manifest[id]=nativeConfiguration(selection,files,authority);
   }
   const configs=Object.values(manifest) as ReturnType<typeof nativeConfiguration>[];
-  const immutable=new Set(configs.flatMap(c=>[c.config,c.mcpPath,...c.skills]).filter(Boolean));
+  const immutable=new Set(configs.flatMap(c=>[c.config,c.mcpPath,...c.skills,...c.immutableSkills]).filter(Boolean));
   assert(configs.every(c=>c.writable.every(name=>!immutable.has(name))), 'Source edits cannot change selected native configuration');
   const ids=new Set<string>();
   const visit=(steps:any[],depth=0)=>{
