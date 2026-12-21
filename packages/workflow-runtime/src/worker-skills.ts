@@ -14,7 +14,7 @@ const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).dige
 type Package = { origin: string; entry: string; files: Map<string, Buffer> };
 /** Assigned roots are host-owned; deployment resources are exact admitted blobs.
  * No settings, HOME, ancestor walk, executable skill loader, or worker-chosen roots. */
-export function workerSkillResolver(options: { roots: { id: string; directory: string }[]; resources: Map<string, Resource> }) {
+export function workerSkillResolver(options: { roots: { id: string; directory: string }[]; resources: Map<string, Resource>; explicit?: string[] }) {
   const config = deploymentSkills.parse(JSON.parse(options.resources.get(deploymentSkillsPath)?.text ?? '{"version":1}'));
   async function repositoryPackages() {
     const packages: Package[] = [];
@@ -29,12 +29,18 @@ export function workerSkillResolver(options: { roots: { id: string; directory: s
       const stat = await lstat(directory).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
       if (!stat) return;
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Unsafe skill directory');
-      const entries = (await readdir(directory)).sort();
-      if (entries.includes('SKILL.md')) {
-        const content = new Map<string, Buffer>(); await files(directory, directory, content);
-        packages.push({ origin: `repository:${id}:${relative(root, directory)}`, entry: 'SKILL.md', files: content }); return;
+      // Validate the tree before Pi can follow links. Use Pi's own discovery,
+      // including root Markdown, nested SKILL.md, and ignore rules.
+      const content = new Map<string, Buffer>(); await files(directory, directory, content);
+      const loaded = loadSkills({ cwd: directory, agentDir: directory, skillPaths: [directory], includeDefaults: false });
+      for (const skill of loaded.skills) {
+        const base = dirname(skill.filePath), retained = new Map<string, Buffer>();
+        for (const [path, bytes] of content) {
+          const local = relative(base, join(directory, path));
+          if (local !== '..' && !local.startsWith('../') && !isAbsolute(local)) retained.set(local, bytes);
+        }
+        packages.push({ origin: `repository:${id}:${relative(root, skill.filePath.endsWith('/SKILL.md') ? base : skill.filePath)}`, entry: relative(base, skill.filePath), files: retained });
       }
-      for (const entry of entries) { const child = join(directory, entry), info = await lstat(child); if (info.isSymbolicLink()) throw Error('Unsafe skill discovery link'); if (info.isDirectory()) await scan(root, child, id); }
     }
     if (config.repositoryDiscovery) for (const root of options.roots) {
       // Check every component of each fixed relative discovery root.
@@ -47,15 +53,15 @@ export function workerSkillResolver(options: { roots: { id: string; directory: s
     return packages;
   }
   function deployed(entry: string): Package {
-    if (!entry.endsWith('/SKILL.md') || !options.resources.has(entry)) throw Error('Skill outside admitted deployment closure: ' + entry);
+    if (!(entry === 'SKILL.md' || entry.endsWith('/SKILL.md')) || !options.resources.has(entry)) throw Error('Skill outside admitted deployment closure: ' + entry);
     const base = dirname(entry), files = new Map<string, Buffer>();
-    for (const [path, value] of options.resources) if (path.startsWith(base + '/')) files.set(relative(base, path), Buffer.from(value.text));
+    for (const [path, value] of options.resources) if (base === '.' || path.startsWith(base + '/')) files.set(relative(base, path), Buffer.from(value.text));
     return { origin: `deployment:${entry}`, entry: 'SKILL.md', files };
   }
   return async (role: string, directory: string) => {
     const global = config.global, selected = config.roles[role];
     const include = (s: typeof global | undefined) => s ? [...s.sets.flatMap(set => { if (!config.sets[set]) throw Error('Unknown skill set: ' + set); return config.sets[set]; }), ...s.include] : [];
-    const packages = [...await repositoryPackages(), ...include(global).map(deployed), ...include(selected).map(deployed)];
+    const packages = [...await repositoryPackages(), ...include(global).map(deployed), ...include(selected).map(deployed), ...(options.explicit ?? []).map(deployed)];
     const overrides = { ...global.override, ...selected?.override };
     packages.push(...Object.values(overrides).map(deployed));
     const exclude = new Set([...global.exclude, ...selected?.exclude ?? []]);
