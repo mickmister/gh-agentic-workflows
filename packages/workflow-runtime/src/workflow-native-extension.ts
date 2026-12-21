@@ -21,7 +21,7 @@ export default async function(pi:ExtensionAPI) {
   const audit=join(process.env.PI_CODING_AGENT_DIR!,'native-resources.json');
   pi.on('before_agent_start', async(event)=>{
     await writeFile(audit,JSON.stringify({source:policy.source,resources:policy.resources,cwd:policy.cwd,
-      skills:event.systemPromptOptions.skills,contextFiles:event.systemPromptOptions.contextFiles,
+      skillManifest:policy.skillManifest,skills:event.systemPromptOptions.skills,contextFiles:event.systemPromptOptions.contextFiles,
       tools:pi.getAllTools().map(t=>({name:t.name,exposure:t.exposure,authorized:allowed.has(t.name)})),
       activeTools:pi.getActiveTools()}),{mode:0o600});
   });
@@ -30,7 +30,16 @@ export default async function(pi:ExtensionAPI) {
     if(event.toolName==='read') {
       const target=await realpath(resolve(ctx.cwd,String(event.input.path)));
       const root=await realpath(policy.snapshot);
-      if(!target.startsWith(root+sep)) return {block:true,reason:'Read outside pinned snapshot'};
+      if(!target.startsWith(root+sep)) {
+        // Only exact effective retained files, not their parent session directory.
+        let retained=false;
+        for(const skill of policy.skillManifest?.skills ?? []) {
+          for(const file of skill.identities) {
+            if(target===await realpath(resolve(skill.path,'..',file.path))) retained=true;
+          }
+        }
+        if(!retained) return {block:true,reason:'Read outside pinned snapshot and effective retained skills'};
+      }
     }
   });
   pi.on('before_provider_request',async()=>{

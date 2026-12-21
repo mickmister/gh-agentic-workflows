@@ -33,10 +33,14 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
     if(quiet) {arrived();return;}
     const prior=body.messages.filter((m:any)=>m.role==='tool');
     const full=JSON.stringify(body.messages);
-    const skill=/\/[^"\s<>]*\/source\/(?:agents\/(?:alpha|beta)\/)?SKILL.md/.exec(full)?.[0];
+    const skills=[...new Set(full.match(/\/[^"\s<>]*\/skills\/[a-f0-9]+\/(?:SKILL|root-skill)\.md/g) ?? [])];
     const selected=full.includes('PINNED_beta_PROMPT')?'summarize':'lookup';
     const toolCalls=prior.length===0 ? [
-      {name:'read',arguments:JSON.stringify({path:skill})},
+      ...skills.flatMap(path=>[{name:'read',arguments:JSON.stringify({path})}, {name:'read',arguments:JSON.stringify({path:join(dirname(path),'references/details.md')})}]),
+      {name:'read',arguments:JSON.stringify({path:join(root,'checkout','prompt.md')})},
+      {name:'read',arguments:JSON.stringify({path:join(root,'checkout','.pi/skills/root-skill.md')})},
+      {name:'read',arguments:JSON.stringify({path:skills[0] ? join(dirname(skills[0]),'../../models.json') : '/etc/passwd'})},
+      {name:'read',arguments:JSON.stringify({path:'/etc/passwd'})},
       {name:'codemode',arguments:JSON.stringify({code:`text(await tools.mcp__catalog__${selected}({})); const found=await searchTools('publish'); text(found.some(t=>t.name==='mcp__catalog__publish')?'FORBIDDEN_DISCOVERED':'SEARCH_FILTERED'); text((await describeTool('mcp__catalog__publish'))?'FORBIDDEN_DESCRIBED':'DESCRIPTION_FILTERED'); try { await tools.mcp__catalog__publish({}); } catch(e) {text('FORBIDDEN_DENIED');}`})},
       {name:'mcp__catalog__'+selected,arguments:'{}'},
       {name:'tool_search',arguments:JSON.stringify({query:'publish'})},
@@ -71,7 +75,28 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
         .replace('id: team','id: team.v1').replaceAll('inspect','inspect.v1');
       await writeFile(join(checkout,f),content);
     }
+    const skillText=(name:string)=>`---\nname: ${name}\ndescription: Native production ${name}.\n---\nRETAINED_${name}\nRead references/details.md.\n`;
+    // More default skills than the legacy explicit-list limit, with no graph
+    // enumeration. Both native roles must receive the same reviewed defaults.
+    await mkdir(join(checkout,'.pi/skills/references'),{recursive:true});
+    await writeFile(join(checkout,'.pi/skills/root-skill.md'),skillText('root-markdown'));
+    await writeFile(join(checkout,'.pi/skills/references/details.md'),'PINNED_SUPPORT');
+    for(let i=0;i<16;i++) {
+      await mkdir(join(checkout,`.agents/skills/repo-${i}/references`),{recursive:true});
+      await writeFile(join(checkout,`.agents/skills/repo-${i}/SKILL.md`),skillText(`repo-${i}`));
+      await writeFile(join(checkout,`.agents/skills/repo-${i}/references/details.md`),'PINNED_SUPPORT');
+    }
+    const graph=parse(await readFile(join(checkout,'workflow.yml'),'utf8'));
+    const deployment:any={version:1,global:{include:['skills/global/SKILL.md']},sets:{common:['skills/shared/SKILL.md']},roles:{'root-reader':{sets:['common'],include:['skills/reader/SKILL.md']},'root-skeptic':{sets:['common'],exclude:['global']}}};
+    const extra=[{path:'agent-workflows/skills.json',content:JSON.stringify(deployment)}];
+    for(const name of ['global','shared','reader']) {
+      extra.push({path:`skills/${name}/SKILL.md`,content:skillText(name)},{path:`skills/${name}/references/details.md`,content:'PINNED_SUPPORT'});
+    }
+    for(const file of extra) { await mkdir(dirname(join(checkout,file.path)),{recursive:true}); await writeFile(join(checkout,file.path),file.content); graph['x-portable'].files.push(file.path); }
+    await writeFile(join(checkout,'workflow.yml'),(await import('yaml')).stringify(graph));
     await git(['init','-q']);await git(['add','.']);await git(['-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture']);
+    await writeFile(join(checkout,'.pi/skills/root-skill.md'),'DIRTY_SKILL');
+    await writeFile(join(checkout,'.pi/skills/references/details.md'),'DIRTY_SUPPORT');
     const commit=await git(['rev-parse','HEAD']);
     const binding={repository:'owner/repo',checkout,workspace:{handle:'native',ref:'one'},capabilities:['pi-native'],native:{tools:['read','codemode','tool_search','mcp__catalog__lookup','mcp__catalog__summarize'],mcpDigests:mcpPins}};
     for(const name of ['alpha','beta','root']) {
@@ -105,11 +130,21 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
       for(const id of sessions) {
         const dir=join(execution,'pi-sessions',id);
         const loaded=JSON.parse(await readFile(join(dir,'native-resources.json'),'utf8'));
-        assert.equal(loaded.source.commit,commit);assert.equal(loaded.skills.length,1);
-        assert.equal(loaded.skills[0].name,name); assert.equal(loaded.cwd,'.'); assert.deepEqual(loaded.contextFiles,[]);
+        assert.equal(loaded.source.commit,commit);
+        const identity=JSON.parse(await readFile(join(dir,'identity.json'),'utf8'));
+        const expected=[name,'root-markdown',...Array.from({length:16},(_,i)=>`repo-${i}`),...(name==='root' ? identity.role==='root-reader' ? ['global','reader','shared'] : ['shared'] : [])].sort();
+        assert.deepEqual(loaded.skills.map((s:any)=>s.name).sort(),expected);
+        assert.deepEqual(loaded.skillManifest.skills.map((s:any)=>s.name).sort(),expected);
+        assert.equal(loaded.skillManifest.role,identity.role);
+        assert(loaded.skillManifest.skills.every((s:any)=>s.identities.every((f:any)=>/^[a-f0-9]{64}$/.test(f.sha256))));
+        assert(loaded.skillManifest.skills.some((s:any)=>s.origin.includes('repository:owner/repo:.pi/skills/root-skill.md'))); assert.equal(loaded.cwd,'.'); assert.deepEqual(loaded.contextFiles,[]);
         const transcript=await readFile(join(dir,'session.jsonl'),'utf8');
         assert(transcript.includes('FULL_'+name+'_SKILL'),transcript);
         assert(transcript.includes('CATALOG_RESULT'),transcript);
+        assert(transcript.includes('RETAINED_root-markdown'));
+        assert(transcript.includes('PINNED_SUPPORT'));
+        assert(transcript.includes('Read outside pinned snapshot and effective retained skills'));
+        assert(!transcript.includes('DIRTY_SUPPORT')); assert(!transcript.includes('DIRTY_SKILL'));
         const audit=(await readFile(join(dir,'tool-audit.jsonl'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
         assert(audit.some(t=>t.tool==='mcp__catalog__'+(name==='beta'?'summarize':'lookup') && t.parent && !t.error),'authorized MCP must actually execute nested in codemode');
         assert(audit.some(t=>t.tool==='bash' && t.error));
@@ -118,7 +153,7 @@ test('locked Spec Kit/Pi native configurations load distinct skills and enforce 
         const outputs=JSON.stringify(results); assert(!outputs.includes('FORBIDDEN_DISCOVERED'));assert(!outputs.includes('FORBIDDEN_DESCRIBED')); assert(outputs.includes('SEARCH_FILTERED'));assert(outputs.includes('DESCRIPTION_FILTERED')); assert(transcript.includes('publish'));assert(transcript.includes('not found') || transcript.includes('Unknown tool'));
       }
       assert.equal(calls.length-before,4);
-      const messages=JSON.stringify(calls.slice(before)); assert(messages.includes('PINNED_'+name+'_PROMPT')); assert(!messages.includes('DIRTY')); assert(!messages.includes('UNAUTHORIZED_'));
+      const messages=JSON.stringify(calls.slice(before)); assert(messages.includes('PINNED_'+name+'_PROMPT')); assert(!messages.includes('DIRTY')); assert(!messages.includes('UNAUTHORIZED_')); assert(!messages.includes('DIRTY_SKILL')); assert(!messages.includes('DIRTY_SUPPORT'));
       if(name==='beta') assert(JSON.stringify(calls.slice(before).filter(c=>JSON.stringify(c.messages).includes('Synthesize'))).includes('DISTINCTIVE_PRIVATE_FINDING_729'));
       const homes=sessions.map(id=>join(execution,'pi-sessions',id));assert.equal(new Set(homes).size,2);
     }

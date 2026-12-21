@@ -7,7 +7,7 @@ import { parse, stringify } from 'yaml';
 import { configurePi } from './pi.ts';
 import { assert } from "./validation.ts";
 import { object, path, text, validateRequest, engine, digest, type Request } from './execution-contract.ts';
-import { nativeConfiguration, type NativeAuthority } from './workflow-native.ts';
+import { nativeConfiguration, repositorySkillResource, type NativeAuthority } from './workflow-native.ts';
 import { authorizeNativeGraph } from './workflow-native-graph.ts';
 const exec = promisify(execFile);
 export type Binding = { repository: string; checkout: string; workspace: { handle: string; ref: string }; capabilities: string[]; native?: NativeAuthority };
@@ -43,6 +43,14 @@ export async function prepare(request: Request, binding: Binding) {
     files.push({path:name,content:await gitFile(name)});
   }
   assert(new Set(files.map(f => f.path)).size === files.length, 'Duplicate graph resource');
+  // Default repository skills are admitted from the exact reviewed Git tree,
+  // not the working checkout. Supporting files need no manual enumeration.
+  if(graph['x-portable'].native || /"pi-native"/.test(JSON.stringify(graph.steps))) {
+    const { stdout } = await exec('git',['ls-tree','-r','--name-only',request.workflow.commit],{cwd:binding.checkout});
+    for(const name of stdout.split('\n').filter(name=>repositorySkillResource(name))) {
+      if(!files.some(f=>f.path===name)) files.push({path:name,content:await gitFile(name)});
+    }
+  }
   assert(Array.isArray(graph.steps) && graph.steps.length > 0 && graph.steps.length <= 32, 'Invalid steps');
   if(graph['x-portable'].native) {
     authorizeNativeGraph(graph,files,request.policy.capabilities,binding.native);

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { loadSkills, DefaultResourceLoader, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { workerSkillResolver, deploymentSkillsPath } from '../src/worker-skills.ts';
 import { workerDispatcher } from '../src/worker-operations.ts';
 import { piAgentTurnHost } from '../src/agent-invocation.ts';
@@ -56,6 +56,28 @@ test('native Pi resolution: defaults, deployment global/role/shared sets, exclus
   assert(!loader.getSkills().skills.some(s => s.name === 'leak'));
   await symlink(sibling, join(repo, '.agents/skills/unsafe'));
   await assert.rejects(resolver('implementer', join(root, 'unsafe')), /Unsafe/);
+});
+
+test('default root Markdown and nested packages match pinned Pi discovery with retained relative resources', async () => {
+  const root=await mkdtemp(join(tmpdir(),'root-markdown-')), repo=join(root,'repo');
+  for(const base of ['.pi/skills','.agents/skills']) {
+    const directory=join(repo,base); await mkdir(join(directory,'references'),{recursive:true});
+    await writeFile(join(directory,'root.md'),skill(base.startsWith('.pi')?'pi-root':'agents-root'));
+    await writeFile(join(directory,'notes.md'),'Not a skill: no frontmatter');
+    await writeFile(join(directory,'references/details.md'),'retained relative support');
+    await mkdir(join(directory,'nested/package'),{recursive:true});
+    await writeFile(join(directory,'nested/package/SKILL.md'),skill(base.startsWith('.pi')?'pi-nested':'agents-nested'));
+  }
+  const native=['.pi/skills','.agents/skills'].flatMap(base=>loadSkills({cwd:root,agentDir:root,skillPaths:[join(repo,base)],includeDefaults:false}).skills).map(s=>s.name).sort();
+  const resolved=await workerSkillResolver({roots:[{id:'app',directory:repo}],resources:new Map()})('reviewer',join(root,'retained'));
+  assert.deepEqual(resolved.manifest.skills.map(s=>s.name).sort(),native);
+  assert.deepEqual(native,['agents-nested','agents-root','pi-nested','pi-root']);
+  for(const selected of resolved.manifest.skills.filter(s=>s.name.endsWith('-root'))) {
+    assert.equal(resolved.read({path:'references/details.md',base:join(selected.path,'..')}).text,'retained relative support');
+    assert.throws(()=>resolved.read({path:join(repo,'.pi/skills/references/details.md')}),/outside/);
+  }
+  const disabled=await workerSkillResolver({roots:[{id:'app',directory:repo}],resources:resources({version:1,roles:{reviewer:{exclude:['pi-root','agents-nested']}}})})('reviewer',join(root,'excluded'));
+  assert.deepEqual(disabled.manifest.skills.map(s=>s.name).sort(),['agents-root','pi-nested']);
 });
 
 test('shared catalog adapter validates before mechanics; no-source discovery and reviewer writes denied', async () => {

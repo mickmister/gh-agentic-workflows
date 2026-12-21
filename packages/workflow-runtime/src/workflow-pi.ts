@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { assert } from "./validation.ts";
 import { verifyNative } from './pi.ts';
+import { workerSkillResolver } from './worker-skills.ts';
 const args = process.argv.slice(2);
 const modelIndex=args.indexOf('--model');
 const model=modelIndex>=0 ? args[modelIndex+1] : undefined;
@@ -43,6 +44,13 @@ if(configuration) {
   // Explicit selection avoids ancestor context/skills and inherited project trust.
   configuration.snapshot=snapshot;
   configuration.editRoot=process.env.HOME;
+  const resources = new Map();
+  for(const resource of configuration.resources) resources.set(resource.path, {
+    pin: {...configuration.source, path:resource.path}, text:await readFile(join(snapshot,resource.path),'utf8')
+  });
+  const skills = await workerSkillResolver({ roots:[{id:configuration.source.repository,directory:snapshot}], resources, explicit:configuration.skills })(role,join(dir,'skills'));
+  configuration.resolvedSkills=skills.paths;
+  configuration.skillManifest=skills.manifest;
   await writeFile(join(dir,'native-policy.json'),JSON.stringify(configuration),{mode:0o600});
   await writeFile(join(dir,'mcp.json'),JSON.stringify(configuration.mcp),{mode:0o600});
   env.WORKFLOW_NATIVE_POLICY=join(dir,'native-policy.json');

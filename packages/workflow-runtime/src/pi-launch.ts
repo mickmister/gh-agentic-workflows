@@ -72,7 +72,7 @@ const child = spawn(
       '--no-approve',
       '--extension',fileURLToPath(new URL('./workflow-native-extension.ts',import.meta.url)),
       '--extension','builtin:mcp','--extension','builtin:codemode','--extension','builtin:tool-search',
-      ...native.skills.flatMap((name:string)=>['--skill',join(native.snapshot,name)]),
+      ...(native.resolvedSkills ?? native.skills.map((name:string)=>join(native.snapshot,name))).flatMap((path:string)=>['--skill',path]),
     ] : launch
       ? ["--no-builtin-tools", "--extension", launch.extension, ...launch.skills.flatMap(path => ['--skill', path])]
       : ["--no-tools"]),

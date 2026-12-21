@@ -2,12 +2,16 @@
 import { basename, dirname, join } from 'node:path';
 import { assert } from "./validation.ts";
 import { object, path, digest } from './execution-contract.ts';
+import { deploymentSkills, deploymentSkillsPath } from './worker-skills.ts';
+export const repositorySkillResource = (name: string) => /(?:^|\/)\.(?:pi|agents)\/skills\//.test(name);
 export type NativeAuthority = { tools: string[]; mcpDigests: string[]; writePaths?: string[] };
 export function nativeConfiguration(step: any, files: {path:string;content:string}[], authority?: NativeAuthority) {
   assert(authority && Array.isArray(authority.tools) && Array.isArray(authority.mcpDigests), 'Native Pi requires operator tool and MCP authority');
   // Pi reads project sessionDir even before trust. Do not materialize executable
   // project settings; native resources are selected explicitly from agentDir.
-  assert(files.every(f=>!f.path.split('/').includes('.pi')), 'Project .pi resources require a separate trust boundary');
+  assert(files.every(f=>!f.path.split('/').includes('.pi') || repositorySkillResource(f.path)), 'Project .pi resources require a separate trust boundary');
+  const deployment = files.find(f=>f.path===deploymentSkillsPath);
+  if(deployment) deploymentSkills.parse(JSON.parse(deployment.content));
   assert(step.cwd === '.' || typeof step.cwd === 'string', 'Invalid native cwd');
   if(step.cwd !== '.') path(step.cwd);
   assert(step.cwd === '.' || files.some(f=>f.path.startsWith(step.cwd+'/')), 'Native cwd must exist in pinned resources');
@@ -24,6 +28,14 @@ export function nativeConfiguration(step: any, files: {path:string;content:strin
     path(name); get(name);
     assert(authority.writePaths?.includes(name) && settings.defaultTools.includes('native_edit'), 'Source edit exceeds operator ceiling');
     assert(name !== step.config && name !== step.mcp && !skills.includes(name), 'Cannot edit native configuration');
+    // Skill inputs and configuration are reviewed resources, never edit targets.
+    assert(name !== deploymentSkillsPath && !repositorySkillResource(name) && !skills.some(skill=>dirname(skill)==='.' || name.startsWith(dirname(skill)+'/')),
+      'Cannot edit native skill resources');
+    if(deployment) {
+      const config=deploymentSkills.parse(JSON.parse(deployment.content));
+      const entries=[...config.global.include,...Object.values(config.sets).flat(),...Object.values(config.global.override),...Object.values(config.roles).flatMap(s=>[...s.include,...Object.values(s.override)])];
+      assert(!entries.some(entry=>dirname(entry)==='.' || name.startsWith(dirname(entry)+'/')), 'Cannot edit deployment skill resources');
+    }
   }
   assert(!settings.defaultTools.includes('native_edit') || writable.length > 0, 'Edit tool requires explicit source paths');
   let mcp:any = {mcpServers:{}};
