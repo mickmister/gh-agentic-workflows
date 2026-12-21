@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { invocationFixture } from '../../workflow-tools/test/agent-invocation.test.ts';
 import { AgentInvocationService } from '../../workflow-tools/src/agent-invocation.ts';
 import { piAgentTurnHost, serveAgentInvocation, verifyAgentTurn } from '../src/agent-invocation.ts';
+import { workerDispatcher } from '../src/worker-operations.ts';
 import { agentTurnProcess } from '../src/agent-turn-process.ts';
 
 // Evidence remains private when requested; only deterministic loopback responses are used.
@@ -127,7 +128,7 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
     const payload = JSON.parse(body); providerEntries++;
     const userIndex = payload.messages.findLastIndex((m: any) => m.role === 'user');
     const toolDone = payload.messages.slice(userIndex + 1).some((m: any) => m.role === 'tool');
-    const delta = toolDone ? { role: 'assistant', content: answer } : { role: 'assistant', content: '', tool_calls: [{ index: 0, id: 'fixture-write', type: 'function', function: { name: 'workspace_operation', arguments: JSON.stringify({ area: 'fixture', operation: 'write', args: {} }) } }] };
+    const delta = toolDone ? { role: 'assistant', content: answer } : { role: 'assistant', content: '', tool_calls: [{ index: 0, id: 'fixture-write', type: 'function', function: { name: 'workspace_operation', arguments: JSON.stringify({ area: 'source', operation: 'write', args: { path: 'file', text: 'fixture' } }) } }] };
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.end(`data: ${JSON.stringify({ id: 'loopback', choices: [{ index: 0, delta, finish_reason: toolDone ? 'stop' : 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
   });
@@ -139,7 +140,7 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
       async tools(policy) {
         const allowed = policy ? JSON.parse(policy.text).allowed : [];
         if (allowed.some((name: string) => !['read', 'write'].includes(name))) throw new Error('Operator ceiling');
-        return { async call(call) { if (!allowed.includes(call.args.operation)) { denied++; throw new Error('Tool policy denied'); } handlerEntries++; return { ok: true }; } };
+        return workerDispatcher(allowed, { async call() { handlerEntries++; return { ok: true }; } });
       },
     });
     const pin = { repository: 'test/deployment', commit: 'a'.repeat(40), path: 'prompt.md' };
@@ -157,7 +158,7 @@ test('Pi adapter validates explicit judge shape and freshly narrows tools on con
     await assert.rejects(host.run({ ...common, origin: '2'.repeat(64), policy: { pin, text: '{"allowed":["delegate"]}' } }), /host/);
     assert.match(await readFile(join(root, 'sessions', '2'.repeat(64), 'failure.json'), 'utf8'), /ceiling/);
     assert.equal(providerEntries, 4);
-    assert.equal(handlerEntries, 1, 'write enters first turn only'); assert.equal(denied, 1, 'narrowed continuation denies write before handler entry');
+    assert.equal(handlerEntries, 1, 'write enters first turn only'); assert.equal(denied, 0, 'narrowed continuation rejects write in the shared schema before dispatch');
   } finally { server.closeAllConnections(); await new Promise<void>(ok => server.close(() => ok())); process.env = previous; }
 });
 
@@ -206,7 +207,7 @@ test('actual Pi inference and tool cancellation join cooperative work and fence 
     for await (const _ of req) {}
     if (mode === 'inference' || mode === 'stale') { res.on('close', () => providerClosed = true); entered(); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
-    res.end(`data: ${JSON.stringify({ id: 'cancel', choices: [{ index: 0, delta: { role: 'assistant', content: '', tool_calls: [{ index: 0, id: 'held', type: 'function', function: { name: 'workspace_operation', arguments: '{"area":"fixture","operation":"hold","args":{}}' } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
+    res.end(`data: ${JSON.stringify({ id: 'cancel', choices: [{ index: 0, delta: { role: 'assistant', content: '', tool_calls: [{ index: 0, id: 'held', type: 'function', function: { name: 'workspace_operation', arguments: '{"area":"source","operation":"read","args":{"path":"file"}}' } }] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`);
   });
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok));
   try {
@@ -216,12 +217,12 @@ test('actual Pi inference and tool cancellation join cooperative work and fence 
       const f = await invocationFixture(); const controller = new AbortController();
       const providerStarted = new Promise<void>(ok => entered = ok), toolStarted = new Promise<void>(ok => handlerEntered = ok);
       const host = piAgentTurnHost({ root: join(root, behavior), outputBytes: 1000000, resource: f.host.resource.bind(f.host),
-        async tools() { return { async call(_call, signal) {
+        async tools() { return workerDispatcher(['read'], { async call(_call, signal) {
           handlerCount++; handlerEntered();
           if (behavior === 'unresolved') return new Promise(() => {});
           await new Promise<void>(ok => { signal.addEventListener('abort', () => ok(), { once: true }); if (signal.aborted) ok(); });
           await new Promise(ok => setTimeout(ok, 30)); cleaned = true; throw new Error('handler canceled and joined');
-        } }; },
+        } }); },
       });
       const service = new AgentInvocationService(f.authority, f.recovery, host);
       const pending = service.invoke(f.input, { ...f.binding, signal: controller.signal });

@@ -38,7 +38,7 @@ test(`managed-research plan-review real pinned ${mode} packet/result/text and di
         assert.ok(!text.includes(overflowingCommentary), 'Unavailable inline commentary is not forwarded');
         assert.ok(text.includes(authored[0]), 'Complete authored critique still propagates');
       }
-      assert.deepEqual(input.tools.map((tool: any) => tool.function.name).sort(), ['agent_result_submit', 'workspace_operation']);
+      assert.deepEqual(input.tools.map((tool: any) => tool.function.name).sort(), ['agent_result_submit', 'read', 'worker_discover', 'workspace_operation']);
       delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'seal', type: 'function', function: { name: 'agent_result_submit', arguments: JSON.stringify({ key: 'primary', payload: {
         summary: authored[turn], analysis: 'Grounded in ' + packet + (turn === 2 ? 'x'.repeat(140000) : ''),
         questions: [{ question: 'Is scope sufficient?', context: 'Packet explicitly excludes writes.', choices: ['Keep read-only: no publication.', 'Return to parent for broader authority.'] }], limitations: ['No repository access.'],

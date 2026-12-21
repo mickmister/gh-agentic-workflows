@@ -5,6 +5,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { piAgentTurnHost } from '../src/agent-invocation.ts';
+import { workerDispatcher } from '../src/worker-operations.ts';
 import { agentTurnProcess } from '../src/agent-turn-process.ts';
 
 test('actual pinned Pi text print completes streamed read/write workload that exceeds old JSON transport cap', { timeout: 60000 }, async () => {
@@ -19,7 +20,7 @@ test('actual pinned Pi text print completes streamed read/write workload that ex
     const send = (delta: unknown, finish_reason: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'print-fixture', choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
     if (completed >= 2) { send({ role: 'assistant', content: final }, 'stop'); }
     else {
-      const args = JSON.stringify({ area: 'fixture', operation: completed ? 'write' : 'read', args: completed ? { content: payload } : { path: 'fixture.txt' } });
+      const args = JSON.stringify({ area: 'source', operation: completed ? 'write' : 'read', args: completed ? { path: 'fixture.txt', text: payload } : { path: 'fixture.txt' } });
       send({ role: 'assistant', tool_calls: [{ index: 0, id: `call-${completed}`, type: 'function', function: { name: 'workspace_operation', arguments: '' } }] });
       // Many small provider deltas each acquire JSON event framing; canonical
       // session keeps only completed messages/tool results, not delta frames.
@@ -38,12 +39,12 @@ test('actual pinned Pi text print completes streamed read/write workload that ex
         const changed = [...args]; const index = changed.indexOf('--mode'); assert.equal(changed[index + 1], 'text'); changed[index + 1] = 'json';
         return agentTurnProcess(changed, options);
       } } : {}),
-      async tools() { return { async call(call) {
+      async tools() { return workerDispatcher(['read', 'write'], { async call(call) {
         toolCalls++;
         if (call.args.operation === 'read') return { content: payload };
-        assert.equal(call.args.operation, 'write'); assert.equal(call.args.args.content, payload);
-        await writeFile(join(root, 'written.txt'), call.args.args.content); return { written: true };
-      } }; },
+        assert.equal(call.args.operation, 'write'); assert.equal(call.args.args.text, payload);
+        await writeFile(join(root, 'written.txt'), call.args.args.text); return { written: true };
+      } }); },
     });
     const input = { origin: 'd'.repeat(64), model: 'fixture', prompt: { text: 'Read then write fixture and return final result' }, policy: {},
       submission: { binding: { invocation: 'print', session: 'print', occurrence: 'print', contextDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64) }, async read() { return undefined; }, async write() { throw Error('No submission expected'); } },
