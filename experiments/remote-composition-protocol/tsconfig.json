@@ -11,6 +11,7 @@
   "include": [
     "src/**/*.ts",
     "tests/factory/**/*.ts",
-    "tests/grouped-goal/**/*.ts"
+    "tests/grouped-goal/**/*.ts",
+    "tests/lifecycle/**/*.ts"
   ]
 }

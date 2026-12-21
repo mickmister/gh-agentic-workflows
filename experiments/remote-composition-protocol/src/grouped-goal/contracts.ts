@@ -7,16 +7,17 @@ export function canonical(value: unknown): string {
 }
 export const digest = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
 export const id = z.string().min(1).max(500);
+export const authoredText = z.string().min(1);
 export const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const taskRef = z.strictObject({ id, revision: id });
 export const source = z.strictObject({ repository: id, commit: z.string().regex(/^[a-f0-9]{40,64}$/), tree: z.string().regex(/^[a-f0-9]{40,64}$/) });
 export const workflowPin = z.strictObject({ id, version: id, definition: hash, resources: hash, policy: hash, inputSchema: hash, outputSchema: hash });
-export const goalStart = z.strictObject({ key: id, workspace: id, taskRefs: z.array(taskRef).min(1), outcome: id, contextRefs: z.array(id) });
-export const graphSchema = z.strictObject({ revision: id, source, tasks: z.array(z.strictObject({ ref: taskRef, requires: z.array(taskRef), outcome: id })) });
-export const unitSchema = z.strictObject({ id, tasks: z.array(taskRef).min(1), workflow: workflowPin, requires: z.array(id), rationale: id,
-  input: z.strictObject({ outcome: id, source, contextRefs: z.array(id) }), resultContract: z.literal('exact-source-check-independent-review/v1') });
-export const proposalSchema = z.strictObject({ graphRevision: id, source, catalogRevision: hash, rationale: id, units: z.array(unitSchema),
-  blocked: z.array(z.strictObject({ task: taskRef, reason: id })) });
+export const goalStart = z.strictObject({ key: id, workspace: id, taskRefs: z.array(taskRef).min(1), outcome: authoredText, contextRefs: z.array(id) });
+export const graphSchema = z.strictObject({ revision: id, source, tasks: z.array(z.strictObject({ ref: taskRef, requires: z.array(taskRef), outcome: authoredText })) });
+export const unitSchema = z.strictObject({ id, tasks: z.array(taskRef).min(1), workflow: workflowPin, requires: z.array(id), rationale: authoredText,
+  input: z.strictObject({ outcome: authoredText, source, contextRefs: z.array(id) }), resultContract: z.literal('exact-source-check-independent-review/v1') });
+export const proposalSchema = z.strictObject({ graphRevision: id, source, catalogRevision: hash, rationale: authoredText, units: z.array(unitSchema),
+  blocked: z.array(z.strictObject({ task: taskRef, reason: authoredText })) });
 export const executionScopeSchema = z.strictObject({ goal: hash, actor: id, workspace: id, binding: hash, authority: hash, generation: z.number().int().positive() });
 export type ExecutionScope = z.infer<typeof executionScopeSchema>;
 export const qualifiedResultSchema = z.strictObject({ scope: executionScopeSchema, round: z.number().int().min(0).max(1), unit: id, tasks: z.array(taskRef), source, candidate: id, checks: id, review: id,
@@ -68,8 +69,35 @@ export function validateGraph(start: Start, raw: unknown): Graph {
   }
   acyclic([...tasks.keys()], n => tasks.get(n)!.requires.map(d => d.id)); return graph;
 }
+export type PlanDiagnostic = { kind: 'submission-error' | 'revision-conflict' | 'host-configuration'; path: string; message: string; action: string };
+export class PlanValidationError extends Error {
+  constructor(readonly diagnostics: PlanDiagnostic[]) { super(diagnostics.map(d => `${d.path}: ${d.message}; ${d.action}`).join('\n')); }
+}
+/** This classification is shared by pre-seal submission and transactional acceptance. */
 export function validatePlan(view: PlanView, raw: unknown, catalog: Catalog): Proposal {
-  catalogContext(catalog);
+  try { catalogContext(catalog); validateGraph(view.start, view.graph); }
+  catch (error) { throw new PlanValidationError([{ kind: 'host-configuration', path: '$host', message: String(error), action: 'Repair the retained graph/catalog in the host; do not spend planner corrections.' }]); }
+  try { return validatePlanSubmission(view, raw, catalog); }
+  catch (error) {
+    if (error instanceof z.ZodError) throw new PlanValidationError(error.issues.map(i => ({ kind: 'submission-error', path: '$.' + i.path.join('.'), message: i.message, action: 'Use the supplied schema and exact catalog input contract.' })));
+    const message = error instanceof Error ? error.message : String(error);
+    const rules: [RegExp, string, string][] = [
+      [/stale graph\/source/, '$.graphRevision/source', 'Copy the current graph revision and full source pin.'],
+      [/stale catalog/, '$.catalogRevision', 'Use the current catalog revision.'],
+      [/task|coverage/, '$.units[].tasks / $.blocked[].task', 'Cover each supplied exact task revision exactly once; do not invent refs.'],
+      [/workflow pin/, '$.units[].workflow', 'Copy an entire allowed workflow pin from catalog.workflows.'],
+      [/unit source/, '$.units[].input.source', 'Copy the exact graph source pin.'],
+      [/internal sequence/, '$.units[].tasks', 'Order prerequisites before their dependents.'],
+      [/external intermediate/, '$.units[].tasks', 'Split the group so outside consumers can observe the prerequisite result.'],
+      [/remain blocked/, '$.blocked', 'Keep descendants of blocked prerequisites explicitly blocked.'],
+      [/prerequisite|dependency/, '$.units[].requires', 'Use exactly the distinct external owner unit IDs of task prerequisites; no self, missing, invented or cyclic edges.'],
+      [/binding|retained unit/, '$.units', 'Preserve every retained unit byte-for-byte.'],
+    ];
+    const rule = rules.find(([pattern]) => pattern.test(message));
+    throw new PlanValidationError([{ kind: /^stale/.test(message) ? 'revision-conflict' : 'submission-error', path: rule?.[1] ?? '$.units', message, action: rule?.[2] ?? 'Use unique unit IDs and follow the supplied structural contract.' }]);
+  }
+}
+function validatePlanSubmission(view: PlanView, raw: unknown, catalog: Catalog): Proposal {
   const p = proposalSchema.parse(raw), graph = validateGraph(view.start, view.graph);
   if (p.graphRevision !== graph.revision || !same(p.source, graph.source)) throw Error('stale graph/source');
   if (p.catalogRevision !== catalog.revision) throw Error('stale catalog');

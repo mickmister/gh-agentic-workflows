@@ -1,4 +1,41 @@
-# Remote composition protocol — executable vertical model, not acceptance
+# TanStack grouped workflow experiments
+
+This directory contains the reviewed local grouped workflow core and its earlier
+protocol and factory models. `src/grouped-goal/` implements explicit task targeting,
+constructor-bound services, agent plan acceptance, PostgreSQL admission and exact
+candidate/check/reviewer result qualification.
+
+The current lifecycle increment is incomplete. Planner instructions now explain
+the structural rules. Outcomes and rationales no longer use the 500-character
+identifier limit. Diagnostics distinguish submission errors, revision conflicts
+and invalid host configuration.
+
+`src/grouped-goal/lifecycle/` adds private chunked evidence restoration and an owned
+local OTLP receiver. Its native test captures a complete 26 MB request, exports
+the stopped service, and restores its data and a new process in fresh HOME.
+The feature has an optional receiver startup and health hook. Its authored
+pause/checkpoint/restore path is not connected to these helpers, and the service
+test does not qualify the feature lifecycle. Genuine grouped Pi-session pause
+and restoration are not implemented.
+An upstream inference outage interrupted implementation before that integration
+and before independent review. The recorded local checks are not release approval.
+
+The storage helper currently uses one immutable snapshot namespace per supplied
+execution/owner. Repeating the same snapshot reconciles its bytes. Changed content
+needs a separately admitted snapshot identity before use in a multi-checkpoint
+workflow. It must not silently replace existing paged indexes.
+
+Run the focused contracts with `pnpm test:lifecycle:contracts`.
+For service and storage qualification, set `LIFECYCLE_EVIDENCE` to a new owned
+evidence directory and `GROUPED_MINIO_BINARY` to the pinned MinIO binary, then run
+`pnpm test:native:lifecycle`. The test checks the binary hash before use.
+Use `pnpm typecheck` for the experiment's source and test types.
+
+The TanStack tarballs remain local experimental fork packages. Actions/Fly
+activation, native session restoration and production source delivery remain
+unqualified. The sections below describe the earlier protocol model.
+
+## Earlier executable vertical model
 
 This experiment runs **actual TanStack Workflow** in separate Node OS job processes.
 It is not a new replay engine, general graph scheduler, GH adapter, or Spec Kit

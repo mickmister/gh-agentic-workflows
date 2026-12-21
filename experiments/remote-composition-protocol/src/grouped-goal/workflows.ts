@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { defineFactory } from '../factory/define.js';
-import { catalogContext, validatePlan, equal, goalStart, proposalSchema, unitSchema, qualifiedResultSchema, type Graph, type QualifiedResult, type Start, type Unit } from './contracts.js';
+import { PlanValidationError, catalogContext, validatePlan, equal, goalStart, proposalSchema, unitSchema, qualifiedResultSchema, type Graph, type QualifiedResult, type Start, type Unit } from './contracts.js';
 import { GoalStore, type Dispatch } from './store.js';
 import { Invocations } from './invocations.js';
 import { candidateSchema, reviewSchema, GitEvidence, ResultAuthority } from './evidence.js';
+import type { LocalServices } from './lifecycle/services.js';
 export interface TrackerReader { read(taskRefs: Start['taskRefs']): Promise<Graph> }
 export interface UnitTransport {
   /** Stable binding must be the provider's durable admission key. */
@@ -12,7 +13,7 @@ export interface UnitTransport {
   reconcile(dispatch: Dispatch): Promise<'attached' | 'uncertain'>;
 }
 export type GoalServices = { store: GoalStore; invocations: Invocations; tracker: TrackerReader; actor: string; transport: UnitTransport };
-export type FeatureServices = { store: GoalStore; invocations: Invocations; git: GitEvidence; results: ResultAuthority; actor: string };
+export type FeatureServices = { store: GoalStore; invocations: Invocations; git: GitEvidence; results: ResultAuthority; actor: string; localServices?: LocalServices };
 export async function startGoal(s: GoalServices, raw: unknown) {
   const input = goalStart.parse(raw); return s.store.start(s.actor, input, await s.tracker.read(input.taskRefs));
 }
@@ -28,6 +29,7 @@ export async function reconcileGoal(s: GoalServices, goal: string) {
     const proposal = await s.invocations.run('planner', `${pass.key}:correction:${round}`, { view: pass.view, catalog: catalogContext(s.store.catalog), feedback }, proposalSchema);
     try { validatePlan(pass.view, proposal.value, s.store.catalog); }
     catch (e) {
+      if (!(e instanceof PlanValidationError) || e.diagnostics.some(d => d.kind !== 'submission-error')) throw e;
       feedback = { kind: 'mechanical-rejection', message: e instanceof Error ? e.message : String(e) };
       await s.store.pool.query('insert into gg_planner_feedback values($1,$2,$3) on conflict do nothing', [pass.key, round, feedback]);
       continue;
@@ -53,6 +55,10 @@ export async function runFeature(s: FeatureServices, goal: string, unit: Unit): 
   const binding = (await s.store.inspect(goal, s.actor)).units.find(u => u.id === unit.id);
   if (!binding || !equal(binding.unit, unit)) throw Error('foreign feature binding');
   if (binding.result) return binding.result;
+  // A job-scoped injected owner reuses one real receiver across feature steps.
+  // Admission is checked before service effects, just as before model/source effects.
+  const telemetry = await s.localServices?.otlp('workflow-otel');
+  if (telemetry && !await telemetry.health()) throw Error('Workflow telemetry service unavailable');
   // Workflow-owned bounded repair policy is pinned by the definition, never caller input.
   let reasons: string[] = [];
   for (let round = 0; round < 2; round++) {

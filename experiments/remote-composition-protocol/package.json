@@ -9,6 +9,8 @@
     "test:native": "tsx src/native-integration.ts",
     "test:factories": "tsx tests/factory/integration.ts",
     "test:native:factories": "tsx tests/factory/native.ts",
+    "test:lifecycle:contracts": "tsx tests/lifecycle/contracts.ts",
+    "test:native:lifecycle": "tsx tests/lifecycle/native.ts",
     "factory:subject": "tsx src/factory/model-subject.ts"
   },
   "dependencies": {
@@ -27,6 +29,7 @@
     "pg": "8.16.3",
     "tsx": "4.21.0",
     "typescript": "5.9.3",
+    "yaml": "2.8.1",
     "zod": "4.3.6"
   }
 }
