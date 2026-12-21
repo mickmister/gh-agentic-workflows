@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import { configurePi, verifyNative } from './pi.ts';
 import { writeLaunchConfig } from './launch-config.ts';
+import { workerCatalog, workspaceSchema, resourceReadTool, type WorkerTool } from './worker-operations.ts';
+import type { WorkerSkills } from './worker-skills.ts';
 import { NativeCapture } from './native-capture.ts';
 import { readPrivateFile } from './local-files.ts';
 import { serveTools, type ToolCall } from './tools.ts';
@@ -50,7 +52,8 @@ export function verifyAgentTurn(text: string, prior: string | undefined, model: 
  * Result submission is independent of source capabilities; no worker delegation surface. */
 export function piAgentTurnHost(options: { root: string; outputBytes: number; resource: AgentTurnHost['resource'];
   process?: typeof agentTurnProcess; // Trusted deterministic subprocess seam; never graph/worker input.
-  tools(policy: Parameters<AgentTurnHost['run']>[0]['policy']): Promise<{ call(call: ToolCall, signal: AbortSignal): Promise<unknown> }> }): AgentTurnHost {
+  skills?(policy: Parameters<AgentTurnHost['run']>[0]['policy'], directory: string): Promise<WorkerSkills>;
+  tools(policy: Parameters<AgentTurnHost['run']>[0]['policy']): Promise<{ catalog?: WorkerTool[]; call(call: ToolCall, signal: AbortSignal): Promise<unknown> }> }): AgentTurnHost {
   const directory = (origin: string) => {
     if (!/^[a-f0-9]{64}$/.test(origin)) throw new Error('Invalid session origin');
     return join(options.root, origin);
@@ -61,6 +64,8 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
     async preflight(input) {
       if (input.harness !== 'pi') throw new Error('Unsupported agent harness: ' + input.harness);
       if (input.deadline - Date.now() > 2147470000) throw new Error('Unsupported parent deadline: exceeds native transport timer envelope');
+      await options.tools(input.policy);
+      await options.skills?.(input.policy, join(options.root, 'skill-preflight', bytesDigest(input.policy?.text ?? '')));
       if (input.schema) new Ajv({ strict: true, allErrors: true }).compile(JSON.parse(input.schema.text));
     },
     async prior(origin, head) {
@@ -85,6 +90,12 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
       }
       await configurePi(dir, { setEnvironment: false, model: input.model });
       const tools = await options.tools(input.policy);
+      const skills = await options.skills?.(input.policy, join(dir, 'skills', input.submission.binding.invocation));
+      const catalog = tools.catalog ?? workerCatalog([]);
+      const compatibility = { name: 'workspace_operation', description: 'Compatibility adapter. Call {area:"help"} for the effective catalog; source calls use {area:"source",operation,args}. No delegation.', parameters: workspaceSchema(catalog) };
+      const registrations = [...catalog, compatibility];
+      await writeFile(join(dir, 'worker-tools.json'), JSON.stringify(registrations), { mode: 0o600 });
+      const validators = new Map(registrations.map(tool => [tool.name, new Ajv({ strict: false }).compile(tool.parameters)]));
       const lifetime = new AbortController();
       const signal = AbortSignal.any([input.signal, lifetime.signal]);
       const deadline = setTimeout(() => lifetime.abort(new Error('Parent deadline')), Math.max(0, input.deadline - Date.now()));
@@ -96,12 +107,16 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
         const work = toolQueue.then(async () => {
         const toolSignal = channel ? AbortSignal.any([signal, channel]) : signal;
         toolSignal.throwIfAborted(); await input.authorize(); toolSignal.throwIfAborted();
+        const validate = validators.get(call.name);
+        if (!validate || !validate(call.args)) throw Error('Invalid or unavailable worker tool arguments: ' + JSON.stringify(validate?.errors));
         if (call.name === 'agent_result_submit') return submission.submit(call.args);
         if (submission.effectsDenied) throw new Error('Result sealed: task effects denied');
+        if (call.name === 'worker_discover' || call.name === 'workspace_operation' && (call.args as { area: string }).area === 'help') return { tools: registrations, skills: skills?.manifest ?? { skills: [] } };
+        if (call.name === resourceReadTool.name) { if (!skills) throw Error('No retained skill resources'); return skills.read(call.args as { path: string }); }
         return tools.call(call, toolSignal);
         });
         toolQueue = work.catch(() => {}); return work;
-      } }, { names: ['workspace_operation', 'agent_result_submit'] });
+      } }, { names: registrations.map(tool => tool.name) });
       const canceled = () => server.cancel(signal.reason);
       signal.addEventListener('abort', canceled, { once: true });
       if (signal.aborted) canceled();
@@ -116,8 +131,8 @@ export function piAgentTurnHost(options: { root: string; outputBytes: number; re
       const capture = new NativeCapture(dir, undefined, undefined, undefined, { rowBytes: null });
       try {
       const env: NodeJS.ProcessEnv = { HOME: dir, PI_CODING_AGENT_DIR: join(dir, 'pi'), WORKSPACE_AGENT_ROLE: 'worker',
-        WORKFLOW_TOOL_SOCKET: server.socket, WORKFLOW_TOOL_TOKEN: server.token,
-        WORKFLOW_LAUNCH_CONFIG: await writeLaunchConfig(dir, fileURLToPath(new URL('./agent-tool-extension.ts', import.meta.url))) };
+        WORKFLOW_TOOL_SOCKET: server.socket, WORKFLOW_TOOL_TOKEN: server.token, WORKFLOW_WORKER_TOOLS: join(dir, 'worker-tools.json'),
+        WORKFLOW_LAUNCH_CONFIG: await writeLaunchConfig(dir, fileURLToPath(new URL('./agent-tool-extension.ts', import.meta.url)), skills?.paths ?? []) };
       for (const key of ['PATH', 'INFERENCE_BASE_URL', 'INFERENCE_API_KEY', 'CF_ACCESS_CLIENT_ID', 'CF_ACCESS_CLIENT_SECRET', 'WORKFLOW_MODEL_METADATA']) if (process.env[key]) env[key] = process.env[key];
         // Canonical proof/results come from session.jsonl below. Text print
         // avoids counting JSON delta-event framing as useful agent output.

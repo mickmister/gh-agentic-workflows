@@ -1,5 +1,7 @@
 // Separate remote adapter for the existing native graph/agent mechanics. No
 // WorkflowProfile or local runner admission; remote CAS owns all parent effects.
+import { workerDispatcher } from './worker-operations.ts';
+import { workerSkillResolver } from './worker-skills.ts';
 import { NativeFailure, retainNativeFailure } from './native-failure.ts';
 import { Ajv } from 'ajv';
 import { AgentResult } from '../../workflow-tools/src/agent-result.ts';
@@ -76,17 +78,19 @@ export async function runRemoteDevelopment(options: {
   if (!readOnly) await mechanics.initialize();
   const observedOrigins = new Set<string>();
   const observedInvocations = new Map<string, string>();
-  const host = piAgentTurnHost({ root: join(home, 'native'), outputBytes: 1000000, resource: options.resource,
+  const skillResources = new Map(await Promise.all(spec.resources.map(async pin => [pin.path, await options.resource(admitted.current, pin.path)] as const)));
+  const resolveSkills = workerSkillResolver({ roots: readOnly ? [] : (options.members ?? []).map(member => ({ id: member.member, directory: member.directory })), resources: skillResources });
+  const host = piAgentTurnHost({ skills: (policy, directory) => resolveSkills(JSON.parse(policy!.text).role, directory), root: join(home, 'native'), outputBytes: 1000000, resource: options.resource,
     async tools(policy) {
       if (!policy) throw Error('Immutable policy required');
       if (readOnly) {
         const ceiling = z.strictObject({ role: z.literal('reader'), allowed: z.array(z.never()).max(0) }).parse(JSON.parse(policy.text));
-        return { async call() { throw Error(`Native ${ceiling.role} has no task effects`); } };
+        return workerDispatcher([], { async call() { throw Error(`Native ${ceiling.role} has no task effects`); } });
       }
       const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write', 'git-status', 'git-commit', 'git-submit', 'git-history', 'git-log', 'git-show', 'git-diff', 'check-read'])) }).parse(JSON.parse(policy.text));
       if (role.role !== 'reviewer' && role.allowed.includes('check-read')) throw Error('Check evidence is reviewer-only');
       if (role.role === 'reviewer' && role.allowed.some(op => ['write', 'git-commit', 'git-submit'].includes(op))) throw Error('Reviewer writes forbidden');
-      return { async call(call) { if (!role.allowed.includes(call.args.operation as never)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
+      return workerDispatcher(role.allowed, { async call(call) { return mechanics.worker(role.role, call); } }, true);
     } });
   const originalRun = host.run.bind(host);
   host.run = async input => {

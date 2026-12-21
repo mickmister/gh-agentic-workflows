@@ -1,3 +1,4 @@
+import { workerSkillResolver } from './worker-skills.ts';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AdmissionAuthority, digest } from '../../workflow-tools/src/admission.ts';
@@ -13,6 +14,7 @@ import type { ToolCall } from './tools.ts';
 export async function runWorkflowHost(options: {
   authority: AdmissionAuthority; recovery: RecoveryAuthority; profile: WorkflowProfile;
   binding: RunnerBinding; checkout: string; home: string; signal: AbortSignal;
+  sourceRoots?: { id: string; directory: string }[];
   tools(policy: Parameters<Parameters<typeof piAgentTurnHost>[0]['tools']>[0]): Promise<{ call(call: ToolCall, signal: AbortSignal): Promise<unknown> }>;
   native(input: { socket: string; token: string; deadline: number; home: string; signal: AbortSignal }): Promise<{
     nativeCompleted: boolean; checksPassed: boolean; reviewedCandidate: string; deliveredCandidate: string; evidenceRetained: boolean;
@@ -28,7 +30,11 @@ export async function runWorkflowHost(options: {
   if (!claim.admitted) return claim.current.value.receipt;
   return admission.start(async owner => {
     await mkdir(options.home, { recursive: true, mode: 0o700 });
-    const service = new AgentInvocationService(authority, recovery, piAgentTurnHost({ root: join(options.home, 'native'), outputBytes: 2000000,
+    const resource = pinnedResources(options.checkout, profile);
+    const parent = (await authority.records.read(binding.execution))!;
+    const resources = new Map(await Promise.all(profile.resources.map(async ref => [ref, await resource(parent, ref)] as const)));
+    const resolveSkills = workerSkillResolver({ roots: options.sourceRoots ?? [], resources });
+    const service = new AgentInvocationService(authority, recovery, piAgentTurnHost({ skills: (policy, directory) => resolveSkills(policy ? JSON.parse(policy.text).role : '', directory), root: join(options.home, 'native'), outputBytes: 2000000,
       resource: pinnedResources(options.checkout, profile), tools: policy => options.tools(policy) }));
     const bridge = await serveAgentInvocation(join(options.home, 'invocation.sock'), service,
       { actor: binding.actor, execution: binding.execution, owner, fence: 1, signal }, async tool => {

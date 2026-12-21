@@ -1,19 +1,19 @@
+import { readFile } from 'node:fs/promises';
+import { workerCatalog, workspaceSchema, type WorkerTool } from './worker-operations.ts';
 import { request } from "node:http";
 import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { agentResultInput, agentResultDescription } from "../../workflow-tools/src/agent-result.ts";
-
-export default function(pi: ExtensionAPI) {
-  registerAgentTools(pi, ["workspace_operation", "agent_result_submit"]);
+export default async function(pi: ExtensionAPI) {
+  const tools: WorkerTool[] = JSON.parse(await readFile(process.env.WORKFLOW_WORKER_TOOLS!, 'utf8'));
+  registerAgentTools(pi, tools);
 }
 
 /** Trusted host selection must match the authenticated bridge's implemented tools. */
-export function registerAgentTools(pi: ExtensionAPI, names: readonly ("workspace_operation" | "agent_result_submit")[]) {
-  for (const name of names) pi.registerTool(defineTool({ name, label: name, executionMode: "sequential",
-    description: name === "agent_result_submit" ? agentResultDescription : name === "workspace_operation"
-      ? "Execute a workspace capability. First call {area:'help'} for actual operations and authority. You decide workflow semantics from instructions/artifacts; tool successes never imply methodology approval."
-      : "Dispatch an explicit group of independent workers concurrently, then await every outcome. Pass {workers:[{id,role,prompt,promptFiles?:['agents/canonical-agent.md'],artifactAccess?:{read:['input.md'],write:['output.md']},task?,documents?:[{resource,version_kind:'git-blob',version,snapshot}],access:'read'|'write'|'test'}]}. Spec Kit workers require canonical promptFiles. Read access to product source is separate from explicitly assigned process-artifact outputs. Assign task for source reads and exact pins for document reads. No parent conversation is inherited. Select work under the methodology; never retry uncertain work.",
-    parameters: name === "agent_result_submit" ? Type.Unsafe(agentResultInput) : Type.Object({ area: Type.Optional(Type.String()), operation: Type.Optional(Type.String()), args: Type.Optional(Type.Any()), workers: Type.Optional(Type.Array(Type.Any(), { maxItems: 2 })) }),
+export function registerAgentTools(pi: ExtensionAPI, names: readonly ("workspace_operation" | "agent_result_submit")[] | WorkerTool[]) {
+  const defaults = workerCatalog([]);
+  const tools = names.map(item => typeof item === 'string' ? defaults.find(tool => tool.name === item) ?? { name: item, description: 'Compatibility adapter; call {area:"help"} to inspect effective operations. No delegation.', parameters: workspaceSchema(defaults) } : item);
+  for (const { name, description, parameters } of tools) pi.registerTool(defineTool({ name, label: name, executionMode: "sequential",
+    description, parameters: Type.Unsafe(parameters),
     async execute(callId, args, signal) {
       const value = await new Promise<string>((ok, fail) => {
         const req = request({ socketPath: process.env.WORKFLOW_TOOL_SOCKET, path: "/tool", method: "POST", signal,

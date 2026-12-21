@@ -50,6 +50,7 @@ for (const key of [
   "WORKFLOW_TOOL_TOKEN",
   "WORKSPACE_AGENT_ROLE",
   "WORKFLOW_RESULT_TOOL",
+  "WORKFLOW_WORKER_TOOLS",
 ])
   if (process.env[key]) env[key] = process.env[key];
 const nativePolicy = process.env.WORKFLOW_NATIVE_POLICY;
@@ -73,7 +74,7 @@ const child = spawn(
       '--extension','builtin:mcp','--extension','builtin:codemode','--extension','builtin:tool-search',
       ...native.skills.flatMap((name:string)=>['--skill',join(native.snapshot,name)]),
     ] : launch
-      ? ["--no-builtin-tools", "--extension", launch.extension]
+      ? ["--no-builtin-tools", "--extension", launch.extension, ...launch.skills.flatMap(path => ['--skill', path])]
       : ["--no-tools"]),
     ...(native ? [] : ["--no-mcp"]),
     "--no-extensions",

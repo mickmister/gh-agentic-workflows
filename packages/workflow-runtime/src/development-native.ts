@@ -1,3 +1,5 @@
+import { workerDispatcher } from './worker-operations.ts';
+import { workerSkillResolver } from './worker-skills.ts';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -38,12 +40,14 @@ export async function runDevelopment(options: { profile: DevelopmentProfile; aut
     await mkdir(home, { recursive: true, mode: 0o700 });
     const mechanics = new DevelopmentMechanics({ ...options, execution: binding.execution, signal, active }); await mechanics.initialize();
     const resource = pinnedResources(options.checkout, profile.execution);
-    const host = piAgentTurnHost({ root: join(home, 'native'), outputBytes: 1000000, resource,
+    const skillResources = new Map(await Promise.all(profile.execution.resources.map(async ref => [ref, await resource(retained, ref)] as const)));
+    const resolveSkills = workerSkillResolver({ roots: [{ id: profile.source.member, directory: options.directory }], resources: skillResources });
+    const host = piAgentTurnHost({ skills: (policy, directory) => resolveSkills(JSON.parse(policy!.text).role, directory), root: join(home, 'native'), outputBytes: 1000000, resource,
       async tools(policy) {
         if (!policy) throw Error('Immutable policy required');
         const role = z.strictObject({ role: z.enum(['implementer', 'reviewer']), allowed: z.array(z.enum(['list', 'read', 'write'])) }).parse(JSON.parse(policy.text));
         if (role.role === 'reviewer' && role.allowed.includes('write')) throw Error('Reviewer writes forbidden');
-        return { async call(call) { if (!role.allowed.includes(call.args.operation as any)) throw Error('Policy denied'); return mechanics.worker(role.role, call); } };
+        return workerDispatcher(role.allowed, { async call(call) { return mechanics.worker(role.role, call); } });
       } });
     const bridge = await serveAgentInvocation(join(home, 'invoke.sock'), new AgentInvocationService(authority, recovery, host),
       { actor: binding.actor, execution: binding.execution, owner, fence: 1, signal }, async tool => { if (tool !== 'agent_invoke') throw Error('Parent tool denied'); await active(); });
