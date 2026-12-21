@@ -1,0 +1,42 @@
+---
+options:
+  max_actions: 12
+  max_concurrent_actions: 1
+  crash_on_yield: false
+deadlock_detection: false
+---
+# Human-pause independence; bounded retry failures; not yet bound to subject API.
+MUTATION = "none"
+action Init:
+    paused = False
+    a = False
+    b = False
+    resumed = False
+    progressed_while_paused = False
+    attempts = 0
+
+atomic action PauseA:
+    require not a and not resumed
+    paused = True
+
+atomic action ProgressB:
+    require not b
+    require not paused or MUTATION != "global-pause"
+    b = True
+    progressed_while_paused = paused
+
+atomic action RetryA:
+    require paused and attempts < 2
+    attempts += 1
+
+atomic action ResumeA:
+    require paused and attempts == 2
+    paused = False
+    resumed = True
+    a = True
+
+exists assertion IndependentProgress:
+    return progressed_while_paused
+
+exists assertion ResumeWitness:
+    return resumed and a and b
