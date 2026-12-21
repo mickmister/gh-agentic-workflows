@@ -91,7 +91,7 @@ for (const mode of ['development', 'large-valid', 'reused-valid', 'reused-missin
   const model = createServer(async (req, res) => {
     let text = ''; for await (const part of req) text += part;
     const input = JSON.parse(text), lastUser = input.messages.findLastIndex((message: any) => message.role === 'user');
-    const reviewing = JSON.stringify(input.messages.slice(0, lastUser + 1)).includes('Independently inspect');
+    const reviewing = JSON.stringify(input.messages.slice(0, lastUser + 1)).includes('Independently assess');
     const count = input.messages.slice(lastUser + 1).filter((message: any) => message.role === 'tool').length;
     // Reviewer chooses source reads and retained checks, not a host-prescribed
     // Git checklist. Later turns reuse human WIP context from the same session.

@@ -26,7 +26,7 @@ test('pinned Pi submits corrected durable results, reconciles receipts, fences e
       ['agent_result_submit', { key: 'primary', payload: { verdict: 'reject' } }],
       ['agent_result_submit', { key: 'primary', payload: { verdict: 'reject' } }],
       ['agent_result_submit', { key: 'primary', payload: { verdict: 'approve' } }],
-      ['workspace_operation', { area: 'source', operation: 'write', args: {} }],
+      ['worker_discover', {}],
     ];
     if (results.length === 1) assert.match(JSON.stringify(results[0]), /schema rejected/);
     if (results.length === 2) assert.match(JSON.stringify(results[1]), /receipt/);
