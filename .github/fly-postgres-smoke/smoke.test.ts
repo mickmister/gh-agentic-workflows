@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { configuration, identity, ProofError, safeCode, writeProof, readAndDeleteProof, waitForDatabase, table } from './proof.ts';
-import { startProcess, processEnvironment, verifyArchive } from './runtime.ts';
+import { cleanupOwnedState, ownedAgentRunning, startProcess, stopOwnedAgent, processEnvironment, verifyArchive } from './runtime.ts';
 
 const env = {
   FLY_API_TOKEN: 'synthetic-token', FLY_MPG_CLUSTER_ID: 'synthetic-cluster',
@@ -125,6 +125,79 @@ test('readiness requires successful query, closes failed clients, retries finite
   await assert.rejects(waitForDatabase(() => ({ async connect() { failures++; throw new Error('offline'); }, async query() { return { rows: [] }; }, async end() {} }), () => true, async () => {}, 2));
   assert.equal(failures, 2);
 });
+test('scoped agent shutdown waits for exit and suppresses command output', async () => {
+  const scoped = processEnvironment('/synthetic-home', env.FLY_API_TOKEN);
+  const executable = '/synthetic-root/bin/flyctl';
+  const calls: string[] = [];
+  let inspections = 0;
+  await stopOwnedAgent(executable, scoped, {
+    async running(command, environment) {
+      assert.equal(command, executable); assert.equal(environment, scoped);
+      calls.push('inspect'); return ++inspections < 3;
+    },
+    async run(command, args, environment) {
+      assert.equal(command, executable); assert.deepEqual(args, ['agent', 'stop']);
+      assert.equal(environment, scoped); calls.push('stop'); return '';
+    },
+    async pause() { calls.push('pause'); },
+  });
+  assert.deepEqual(calls, ['inspect', 'stop', 'inspect', 'pause', 'inspect']);
+});
+test('no agent and early startup exit require no stop command', async () => {
+  await stopOwnedAgent('/synthetic-root/bin/flyctl', processEnvironment('/synthetic-home'), {
+    async running() { return false; },
+    async run() { assert.fail('no agent must not invoke stop'); },
+    async pause() { assert.fail('no wait necessary'); },
+  });
+  assert.equal(await ownedAgentRunning('/nonexistent-proof-executable', processEnvironment('/synthetic-home')), false);
+});
+test('shutdown failure and exit timeout fail closed with fixed codes', async () => {
+  const scope = processEnvironment('/synthetic-home');
+  await assert.rejects(stopOwnedAgent('/synthetic/flyctl', scope, {
+    async running() { return true; },
+    async run() { throw new Error(env.FLY_API_TOKEN); }, async pause() {},
+  }), { code: 'AGENT_STOP_FAILED', message: 'AGENT_STOP_FAILED' });
+  let waits = 0;
+  await assert.rejects(stopOwnedAgent('/synthetic/flyctl', scope, {
+    async running() { return true; }, async run() { return ''; },
+    async pause() { waits++; },
+  }), { code: 'AGENT_EXIT_TIMEOUT' });
+  assert.equal(waits, 50);
+});
+test('cleanup orders reaping and shutdown before removal, even after primary failure', async () => {
+  const calls: string[] = [];
+  const primary = new ProofError('PAYLOAD_MISMATCH');
+  let observed: unknown;
+  let cleanup: unknown;
+  try { throw primary; }
+  catch (error) { observed = error; }
+  finally {
+    cleanup = await cleanupOwnedState({
+      async closeClient() { calls.push('client'); throw new Error('close failure'); },
+      async stopProxy() { calls.push('proxy'); },
+      async stopAgent() { calls.push('agent'); throw new ProofError('AGENT_STOP_FAILED'); },
+      async removeState() { calls.push('remove'); },
+    });
+  }
+  assert.equal(observed, primary);
+  assert.equal(safeCode(cleanup), 'AGENT_STOP_FAILED');
+  assert.deepEqual(calls, ['client', 'proxy', 'agent']);
+  calls.length = 0;
+  assert.equal(await cleanupOwnedState({
+    async closeClient() { calls.push('client'); },
+    async stopProxy() { calls.push('proxy'); },
+    async stopAgent() { calls.push('agent'); },
+    async removeState() { calls.push('remove'); },
+  }), undefined);
+  assert.deepEqual(calls, ['client', 'proxy', 'agent', 'remove']);
+  calls.length = 0;
+  assert.ok(await cleanupOwnedState({
+    async closeClient() {}, async stopProxy() { throw new Error('not reaped'); },
+    async stopAgent() { calls.push('agent'); }, async removeState() { calls.push('remove'); },
+  }));
+  assert.deepEqual(calls, []);
+});
+
 test('archive mismatch fails closed before extraction', () => {
   assert.throws(() => verifyArchive(Buffer.from('not a release')), /ARCHIVE_CHECKSUM/);
 });

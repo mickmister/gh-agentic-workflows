@@ -3,12 +3,13 @@ import { mkdtemp, mkdir, rm, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configuration, ProofError, safeCode, waitForDatabase, writeProof, readAndDeleteProof } from './proof.ts';
-import { assertPortFree, delay, installFly, processEnvironment, startProcess } from './runtime.ts';
+import { assertPortFree, cleanupOwnedState, delay, installFly, processEnvironment, startProcess, stopOwnedAgent } from './runtime.ts';
 
 let phase = 'configuration';
 let root: string | undefined;
 let proxy: ReturnType<typeof startProcess> | undefined;
 let client: pg.Client | undefined;
+let agentScope: { executable: string; env: NodeJS.ProcessEnv } | undefined;
 let interrupted = false;
 const interrupt = () => { interrupted = true; void proxy?.stop(); };
 process.once('SIGTERM', interrupt);
@@ -27,8 +28,10 @@ try {
   await assertPortFree();
   const home = join(root, 'proxy-home');
   await mkdir(home, { mode: 0o700 });
+  if (interrupted) throw new ProofError('INTERRUPTED');
+  agentScope = { executable, env: processEnvironment(home, config.token) };
   proxy = startProcess(executable, ['mpg', 'proxy', config.cluster, '--bind-addr', '127.0.0.1', '--local-port', '16380'],
-    processEnvironment(home, config.token));
+    agentScope.env);
   phase = 'database-readiness';
   client = await waitForDatabase(() => {
     const connection = new pg.Client(config.database as pg.ClientConfig);
@@ -52,14 +55,16 @@ try {
 } finally {
   clearTimeout(deadline);
   phase = 'cleanup';
-  try {
-    try { await client?.end(); }
-    finally {
-      try { await proxy?.stop(); }
-      finally { if (root) await rm(root, { recursive: true, force: true }); }
-    }
-  } catch (error) {
-    console.error(`fly-postgres-proof phase=cleanup result=failed code=${safeCode(error)}`);
+  const cleanupError = await cleanupOwnedState({
+    closeClient: async () => { await client?.end(); },
+    stopProxy: async () => { await proxy?.stop(); },
+    stopAgent: async () => {
+      if (agentScope) await stopOwnedAgent(agentScope.executable, agentScope.env);
+    },
+    removeState: async () => { if (root) await rm(root, { recursive: true, force: true }); },
+  });
+  if (cleanupError) {
+    console.error(`fly-postgres-proof phase=cleanup result=failed code=${safeCode(cleanupError)}`);
     process.exitCode = 1;
   }
   process.removeListener('SIGTERM', interrupt);

@@ -54,10 +54,27 @@ query limits are 4/3/5/7 seconds. Readiness makes at most 12 connection + actual
 A three-minute cooperative deadline stops the proxy. Occupied ports and early
 proxy exit fail; there is no alternate route, port, sudo, or connection fallback.
 Temporary binary/archive/HOME/config state is created under owned `RUNNER_TEMP`
-(or local OS temp), removed in finally, and never uploaded. Proxy processes are
-terminated and reaped on ordinary failure, timeout and SIGINT/SIGTERM. Forced
-runner destruction cannot execute finally. No credential-bearing output/artifact
-is written. The summary contains only phase/result, not connection metadata.
+(or local OS temp), removed in finally after process cleanup, and never uploaded.
+On ordinary failure, cooperative timeout and SIGINT/SIGTERM, cleanup closes the
+DB client, terminates/reaps the proxy, then stops its background WireGuard agent
+with `flyctl agent stop` using the **same** isolated HOME/config/token environment.
+No global agent stop or discovered-PID signals are used. Linux `/proc` inspection
+matches only the unique task executable, `agent run` arguments and job environment;
+it checks for an agent after proxy reaping and waits up to five seconds for exit
+after the bounded stop command. No-agent/early-start exits skip the stop command;
+a nonzero stop result is never silently accepted. Agent output is discarded.
+
+The pinned CLI's stop command sends a kill request but does not wait for process
+exit, so observing exit is required before deleting the binary/HOME/config. An
+orphan is not our direct child and cannot be reaped with Node's child wait; exited
+zombies have released private state and are left for their OS parent to reap.
+If proxy reaping, agent inspection or shutdown fails, cleanup reports a fixed
+allowlisted code, sets a failing exit status, and **retains private state** rather
+than unlinking files beneath a possibly live helper. This retained state can
+contain credentials: the parent/operator must resolve it privately; it is not an
+artifact. An original operation failure is reported separately and not replaced
+by cleanup failure. Forced runner destruction cannot execute finally. The summary
+contains only phase/result, not connection metadata.
 
 ## Pins and local commands
 
@@ -99,6 +116,12 @@ varlock run --path /var/lib/vd/vault/gh-agentic-workflows/.env.schema --inject v
 Tests use synthetic configuration, transactional storage and process/client seams
 for routing/TLS, run identity, exact SQL verification, rollback/isolation, retries,
 redaction, checksum failure and real child-process exit/termination behavior.
+Injected cleanup seams cover scoped stop arguments/environment, no-agent startup,
+shutdown errors/timeouts, exit-before-removal ordering, retained state on failure,
+and preserving the primary failure. Cleanup source grounding is Fly v0.5.39
+[`stop.go`](https://github.com/superfly/flyctl/blob/v0.5.39/internal/command/agent/stop.go)
+and [`Client.Kill`](https://github.com/superfly/flyctl/blob/v0.5.39/agent/client.go);
+see also the [official stop documentation](https://docs.fly.io/flyctl/cmd/fly_agent_stop).
 They do not qualify Fly, database privileges or certificates. Successful live
 execution proves network + Postgres persistence across independent job clients,
 **not** a full TanStack/agent lifecycle, parallel scheduling, durability under

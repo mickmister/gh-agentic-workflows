@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readdir, readlink, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ProofError } from './proof.ts';
 
@@ -63,6 +63,71 @@ export async function runProcess(command: string, args: string[], env: NodeJS.Pr
     return result.output;
   } finally { await proc.stop(); }
 }
+// Linux-only, like the pinned installer. Observe only the unique task executable;
+// never signal discovered PIDs or inspect another worker's environment.
+export async function ownedAgentRunning(executable: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  for (const entry of await readdir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    const path = join('/proc', entry);
+    let target: string;
+    try { target = await readlink(join(path, 'exe')); }
+    catch (error) {
+      if (['ENOENT', 'ESRCH', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code || '')) continue;
+      throw new ProofError('AGENT_INSPECTION_FAILED');
+    }
+    if (target !== executable) continue;
+    try {
+      const args = (await readFile(join(path, 'cmdline'), 'utf8')).split('\0');
+      if (args[1] !== 'agent' || args[2] !== 'run') continue;
+      const environment = (await readFile(join(path, 'environ'), 'utf8')).split('\0');
+      if (!['HOME', 'FLY_CONFIG_DIR', 'XDG_CONFIG_HOME'].every(key => environment.includes(`${key}=${env[key]}`))) {
+        throw new ProofError('AGENT_SCOPE_MISMATCH');
+      }
+      return true;
+    } catch (error) {
+      if (['ENOENT', 'ESRCH'].includes((error as NodeJS.ErrnoException).code || '')) continue;
+      throw new ProofError('AGENT_INSPECTION_FAILED');
+    }
+  }
+  // Exited/zombie processes have no /proc/PID/exe and no longer hold private state.
+  return false;
+}
+export async function stopOwnedAgent(
+  executable: string, env: NodeJS.ProcessEnv,
+  seams = { running: ownedAgentRunning, run: runProcess, pause: delay },
+) {
+  // Called only after the spawning proxy has been reaped. No future helper can
+  // be launched by it. Absence here is the no-agent/early-start case, not a
+  // blanket reinterpretation of a nonzero `agent stop` exit as success.
+  if (!await seams.running(executable, env)) return;
+  try { await seams.run(executable, ['agent', 'stop'], env); }
+  catch { throw new ProofError('AGENT_STOP_FAILED'); }
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (!await seams.running(executable, env)) return;
+    await seams.pause(100);
+  }
+  throw new ProofError('AGENT_EXIT_TIMEOUT');
+}
+
+// Try independent cleanup stages even if DB close fails. Never remove state
+// unless both proxy reaping and agent shutdown have succeeded. Return the first
+// cleanup error without replacing a primary operation error at the caller.
+export async function cleanupOwnedState(steps: {
+  closeClient(): Promise<unknown>;
+  stopProxy(): Promise<unknown>;
+  stopAgent(): Promise<unknown>;
+  removeState(): Promise<unknown>;
+}): Promise<unknown> {
+  let failure: unknown;
+  try { await steps.closeClient(); } catch (error) { failure = error; }
+  try {
+    await steps.stopProxy();
+    await steps.stopAgent();
+    await steps.removeState();
+  } catch (error) { failure = error; }
+  return failure;
+}
+
 export async function assertPortFree() {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
