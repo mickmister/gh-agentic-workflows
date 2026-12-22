@@ -130,3 +130,83 @@ SIGKILL-at-every-window test, cancellation, schema upgrade, multi-writer fencing
 proof, malicious-input/authentication, or notification ACK/retention GC protocol.
 `ctx` bridging uses `any` in this bounded model; typed public refs/outcomes are not
 a claim that the entire workflow context DSL is polished or fully type-safe.
+
+## Internal macro worker and human-response boundary
+
+`src/grouped-goal/runner.ts` adds constructor-bound `MacroWorker`. Trusted host
+construction supplies the authenticated `GoalServices`, registered native runtime,
+`HumanBoundary`, finite worker budget and optional before/after fast paths.
+`drive(goal, unit)` checks retained execution admission and graph prerequisites
+before hooks, uses the admitted workflow ID/version and stable binding with native
+`startRun`, and reports native status separately from application `qualified`.
+A native finished run is **not** qualification. Existing `retainQualified` remains
+the sole verified result+wake transaction; v1 feature/goal definitions, normal
+schemas and attempted/attached transport semantics are unchanged. `reconcile()`
+uses existing retained wakes and accepted dispatch obligations, not callbacks.
+
+`src/grouped-goal/human.ts` adds application-only request/reply tables. Trusted
+services call `admit` with the admitted unit and exact native target; caller JSON
+can only contain `{request, key, answer}`. Actor, task coverage, generation,
+execution binding and authority are derived and retained server-side. Exact
+duplicates reconcile; conflicting answers/keys, foreign actors, unknown targets,
+stale admissions and resolved new requests refuse. Authenticated identity must
+come from the trusted host; this is not a browser authentication implementation.
+Payloads are JSON (approval answers are `{approved, feedback?}`), without arbitrary
+text/history caps. Identifier strings are not reused as authored answer storage.
+
+Definitions using this boundary must give each wait occurrence a unique explicit
+native `id`. A signal request may be admitted before wait publication, and its
+reply retained early; delivery waits for the exact step/name and native history
+index. Later same-name waits use different step IDs, never an old answer. Native
+approval requests must already exist: admission requires their exact generated
+`approvalId`, not an invented early approval capability. Trusted construction must
+bind matching native store/runtime; registration and definition/resource pins
+remain the deployment/catalog owner's responsibility, not caller authority.
+
+`respond` commits before `deliver`. Worker-side delivery releases application
+connections and row locks before native `deliverSignal`/`deliverApproval` or any
+resumed workflow code. Immutable replies and exact targets share native delivery
+idempotency identities; concurrent calls reconcile read-only native history. The inbox is consumed only after
+matching native resolution history, not a runtime return code. A lost ACK after
+native completion reconciles history in a fresh process without replaying model
+work. Pending accepted native deliveries remain native lease/sweep obligations.
+Consumption records matching native resolution, not semantic acceptance: native
+payload schema rejection may consume the inbox while the run errors and remains
+application-unqualified. This is not a distributed transaction or an exactly-once guarantee
+for arbitrary uncheckpointed side effects. Reusing the same explicit wait ID is
+unsupported and detected when visible in history.
+
+**Recovery placement limit:** `recoverOnWorker()` explicitly calls native
+`runtime.sweep`, then retained human delivery and application recovery. Sweep can
+execute **any registered feature inline**, and this pinned API has no run-ID
+filter. This entry is only for appropriately provisioned workers, never a
+lightweight coordinator. External dispatch placement for arbitrary heavy stale
+runs/timers remains unresolved. No host scheduler, timer engine, store-internal
+mutation or custom replay semantics are introduced to conceal that gap.
+Each failed reply is isolated so application reconciliation still runs. A small
+last-checked timestamp rotates bounded inbox pages before attempts, including
+stale/pending/uncertain obligations; it is not an execution lease or scheduler.
+Historical records remain intact, and every new attempt reconciles native history
+before considering delivery. Worker and human delivery budgets must match at construction.
+
+Run from this experiment's own frozen install boundary:
+
+```sh
+GROUPED_EVIDENCE=/absolute/task-owned/unique-run-directory pnpm run test:native:runner
+```
+
+The directory must not exist. `tests/runner/{binding,job,integration,native}.ts`
+register test-owned micro definitions with constructor-injected fixtures, using
+native PostgreSQL 15.20 and the installed TanStack PostgreSQL store. The suite
+checks a truly paused B, A→C progress while B pauses, D blocked until B+C qualify,
+fresh-process continuation with actual grouped invocation/Git/check/review
+qualification, early reply, repeated event name, exact approval, conflicts/foreign/
+stale targets, lost completion hook, process exit after native delivery before
+inbox commit, process exit after native admission before drive (recovered by native
+sweep), nonqualified/error terminal status, checkpointed pre-wait effects and native
+timer sweep. It also runs
+the preserved factory integration against the owned native cluster. Raw processes,
+answers, histories and database files stay in private task evidence, never console
+payloads or GitHub artifacts. Controlled answers are fixtures, not actual human
+approval, restored original Pi sessions, hosted graph execution or production
+activation. Independent review and hosted dispatch remain outside this increment.

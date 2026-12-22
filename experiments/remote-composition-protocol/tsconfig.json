@@ -12,6 +12,7 @@
     "src/**/*.ts",
     "tests/factory/**/*.ts",
     "tests/grouped-goal/**/*.ts",
-    "tests/lifecycle/**/*.ts"
+    "tests/lifecycle/**/*.ts",
+    "tests/runner/**/*.ts"
   ]
 }
