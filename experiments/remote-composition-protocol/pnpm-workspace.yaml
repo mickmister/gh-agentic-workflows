@@ -3,5 +3,6 @@ packages:
 allowBuilds:
   esbuild: true
 overrides:
+  '@backloghq/opslog-s3@0.4.1>@aws-sdk/client-s3': '3.922.0'
   '@tanstack/workflow-core': file:vendor/workflow-core-0.0.5-local-experimental.tgz
   '@tanstack/workflow-runtime': file:vendor/workflow-runtime-0.0.4-local-experimental.tgz
