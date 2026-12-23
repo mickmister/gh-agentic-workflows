@@ -121,14 +121,37 @@ consumer-local resolution. The separately pinned maintained helper checkout owns
 PostgreSQL start/stop and safe sealing; app `GITHUB_SHA` remains capture identity.
 
 Only the final retention step receives existing `S3_CACHE_*` storage configuration.
-It seals the two owned runner-temp roots after always-run shutdown and performs
+It seals the two owned runner-temp roots only after always-run producer cleanup
+and the separate native PostgreSQL shutdown, and performs
 one create-only PUT (`maxAttempts: 1`), then exact GET/hash/length verification.
 The key is the supplied prefix plus
 `task-16a.12.7.22.10.9.5/<run>/<attempt>/native-evidence.json.gz`.
-A durable local intent precedes the PUT. No uncertain write is replayed; the parent
+An empty prefix is valid and introduces no leading slash. Absolute and dot-segment
+prefixes are refused. The operation-directory entry, sealed bytes, exclusive intent
+and their directory entries are fsynced before PUT; any persistence failure blocks
+PUT. The original intent stays immutable; verified readback creates a separate
+flushed acknowledgement. Repeated operations refuse rather than overwrite.
+No uncertain write is replayed; the parent
 must reconcile the exact object read-only. Raw logs/process/database proof stay
 private, never Actions artifacts. Failed stop excludes raw database files and
 blocks qualification; failed tests are retained when sealing/storage are available.
+Install and qualification stages use Linux owned sessions/process groups, not
+immediate-child-only timeouts. Private per-stage facts record exit code, signal,
+timeout, interruption, launch failure, group identity and cleanup result, without
+arguments, environment or exception text. On success, failure, timeout, SIGTERM or
+SIGINT they bound TERM/KILL waits (one second each) and check /proc for remaining
+live group members. Zombies have no writer resources and do not block quiescence.
+The always-run cleanup rechecks registered groups before PostgreSQL stop; sealing
+requires a positive quiescence record and no live registered producer. Unknown
+admission/identity, failed inspection or surviving writers block sealing entirely;
+a stopped database alone never establishes complete logs. These bounds may prevent
+complete evidence, rather than claim it. Native PostgreSQL retains its own separate
+owned stop protocol. Supervision assumes the inspected child code retains its
+inherited process group/session; it is not a sandbox for malicious daemon escape.
+Hard supervisor SIGKILL, host/runner loss and Actions cancellation grace exhaustion
+cannot guarantee cleanup or retention; no complete snapshot is claimed in those
+cases. A later always step may reconcile registered owned groups but never a
+missing launch identity, and never signals unrelated groups.
 Runner cancellation, missing checkout/bootstrap/SDK dependencies, unsafe entries,
 missing storage configuration or uncertain retention can prevent capture. They
 are blockers, not successful qualification; always steps cannot survive runner loss.

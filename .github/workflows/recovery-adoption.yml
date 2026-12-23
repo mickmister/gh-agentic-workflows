@@ -30,12 +30,15 @@ jobs:
       - name: Frozen root and experiment installs (private logs)
         run: node --experimental-strip-types .github/recovery-adoption/install.ts
       - name: Builtin retention behavior tests
-        run: node --experimental-strip-types --test .github/recovery-adoption/transfer.test.ts .github/recovery-adoption/seal.test.ts
+        run: node --experimental-strip-types --test .github/recovery-adoption/transfer.test.ts .github/recovery-adoption/seal.test.ts .github/recovery-adoption/processes.test.ts
       - name: Start owned runner-native PostgreSQL
         run: node --experimental-strip-types .github/recovery-adoption/native.ts start
       - name: Qualify actual compiled packages and existing suites
         id: qualification
         run: node --experimental-strip-types .github/recovery-adoption/qualify.ts
+      - name: Quiesce owned install and qualification producers
+        if: always()
+        run: node --experimental-strip-types .github/recovery-adoption/cleanup.ts
       - name: Stop owned PostgreSQL before capture
         if: always()
         run: node --experimental-strip-types .github/recovery-adoption/native.ts stop
