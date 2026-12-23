@@ -31,9 +31,9 @@ evidence directory and `GROUPED_MINIO_BINARY` to the pinned MinIO binary, then r
 `pnpm test:native:lifecycle`. The test checks the binary hash before use.
 Use `pnpm typecheck` for the experiment's source and test types.
 
-The TanStack tarballs remain local experimental fork packages. Actions/Fly
-activation, native session restoration and production source delivery remain
-unqualified. The sections below describe the earlier protocol model.
+The experiment now pins the immutable maintained release described below.
+Actions/Fly graph activation, native session restoration and production source
+delivery remain unqualified. The sections below describe the earlier protocol model.
 
 ## Earlier executable vertical model
 
@@ -89,13 +89,53 @@ in task evidence; tests do not hide this limitation.
 
 ## Dependencies and boundaries
 
-`vendor/*.tgz` are explicitly **local experimental built fork packages**, not npm
-releases: TanStack source worktree `tanstack-delivery-recovery`, commit
-`30511ade64f4239127f5443680a0cb3420e8ee66` plus the reviewed 19-file working tree.
-Dist artifacts copied read-only; only their `workspace:*` package dependencies were
-rewritten to exact versions for isolated installation. Source fork was not modified.
-Package hashes and fork diff/status are in task evidence. No sibling dependency
-symlink; machine pnpm shared store; exact direct pins and full independent lockfile.
+Direct dependencies and all three logical-name overrides use exact assets from
+[immutable release recovery-0.0.6-recovery.3](https://github.com/mickmister-agent/workflow/releases/tag/recovery-0.0.6-recovery.3),
+source `675c9d1480771cf74104b20d1518bf9efa42d46e` in `mickmister-agent/workflow`.
+The base URL is `https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/`:
+
+| Logical package | Archive | SHA256 |
+| --- | --- | --- |
+| `@tanstack/workflow-core` | `workflow-core-0.0.5.tgz` | `e996adfb651e23caadee2f083479227acc0d53cc070349e342805365d1fdb98f` |
+| `@tanstack/workflow-runtime` | `workflow-runtime-0.0.4-recovery.3.tgz` | `f9420a459280355b2c7c59e9cf37739d83ca738df1bb4af2d32aec0983d6479d` |
+| `@tanstack/workflow-store-drizzle-postgres` | `workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz` | `25474fd29697e7a8c4db4632cf0c8c724d00b89efb4c1cf7a2b1fac953fb0ad6` |
+
+The release manifest SHA256 is
+`f254e1f8ac18575512027e86fa6686cd6863a4f7ef190e80b7354b3685af0db7`.
+`vendor/*.tgz` remain historical experimental archives from source
+`30511ade64f4239127f5443680a0cb3420e8ee66` plus the reviewed 19-file working tree;
+they are not active dependency resolutions. Existing logical names/APIs, SDK
+`3.922.0`, scoped opslog SDK override and unrelated direct pins are unchanged.
+The workspace permits exotic subdependencies specifically because pnpm otherwise
+rejects URL overrides of sibling package dependencies; frozen lock integrity and
+the qualification verifier bind their actual bytes.
+
+Manually dispatch `.github/workflows/recovery-adoption.yml` against the exact app
+commit to qualify adoption. It uses Node `22.23.5`, pnpm `12.18.0`, frozen root and
+experiment installs, full typecheck, the existing protocol test, direct native
+PostgreSQL runner integration (23 scenarios, 43 fresh workers), factory integration
+(30 checks) and four lifecycle contracts. It does not use the machine-PG15 native
+wrappers or change definitions/schemas. Qualification checks public archive bytes,
+manifest/source identity, lock integrity, installed compiled versions and nested
+consumer-local resolution. The separately pinned maintained helper checkout owns
+PostgreSQL start/stop and safe sealing; app `GITHUB_SHA` remains capture identity.
+
+Only the final retention step receives existing `S3_CACHE_*` storage configuration.
+It seals the two owned runner-temp roots after always-run shutdown and performs
+one create-only PUT (`maxAttempts: 1`), then exact GET/hash/length verification.
+The key is the supplied prefix plus
+`task-16a.12.7.22.10.9.5/<run>/<attempt>/native-evidence.json.gz`.
+A durable local intent precedes the PUT. No uncertain write is replayed; the parent
+must reconcile the exact object read-only. Raw logs/process/database proof stay
+private, never Actions artifacts. Failed stop excludes raw database files and
+blocks qualification; failed tests are retained when sealing/storage are available.
+Runner cancellation, missing checkout/bootstrap/SDK dependencies, unsafe entries,
+missing storage configuration or uncertain retention can prevent capture. They
+are blockers, not successful qualification; always steps cannot survive runner loss.
+Operation metadata/sealed bytes stay outside capture roots; no environment or
+account credentials are captured. Hosted proof and independent review are still
+required. These controlled fixtures do not qualify live inference, full hosted
+worker dispatch, human ingress, Fly activation or original Pi-session restoration.
 
 The original round did not run BacklogHQ/MinIO; its failed source builds and logs
 remain preserved. **The second round runs actual upstream Git-distributed BacklogHQ**

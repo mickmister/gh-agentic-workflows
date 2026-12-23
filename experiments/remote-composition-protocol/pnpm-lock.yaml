@@ -6,8 +6,9 @@ settings:
 
 overrides:
   '@backloghq/opslog-s3@0.4.1>@aws-sdk/client-s3': 3.922.0
-  '@tanstack/workflow-core': file:vendor/workflow-core-0.0.5-local-experimental.tgz
-  '@tanstack/workflow-runtime': file:vendor/workflow-runtime-0.0.4-local-experimental.tgz
+  '@tanstack/workflow-core': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz
+  '@tanstack/workflow-runtime': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz
+  '@tanstack/workflow-store-drizzle-postgres': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz
 
 importers:
 
@@ -29,14 +30,14 @@ importers:
         specifier: 1.9.0
         version: 1.9.0
       '@tanstack/workflow-core':
-        specifier: file:vendor/workflow-core-0.0.5-local-experimental.tgz
-        version: file:vendor/workflow-core-0.0.5-local-experimental.tgz(@opentelemetry/api@1.9.0)
+        specifier: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz
+        version: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz(@opentelemetry/api@1.9.0)
       '@tanstack/workflow-runtime':
-        specifier: file:vendor/workflow-runtime-0.0.4-local-experimental.tgz
-        version: file:vendor/workflow-runtime-0.0.4-local-experimental.tgz(@opentelemetry/api@1.9.0)
+        specifier: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz
+        version: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz(@opentelemetry/api@1.9.0)
       '@tanstack/workflow-store-drizzle-postgres':
-        specifier: file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz
-        version: file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz(@electric-sql/pglite@0.3.14)(@opentelemetry/api@1.9.0)(@types/pg@8.15.6)(pg@8.16.3)
+        specifier: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz
+        version: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz(@electric-sql/pglite@0.3.14)(@opentelemetry/api@1.9.0)(@types/pg@8.15.6)(pg@8.16.3)
       '@types/node':
         specifier: 22.19.11
         version: 22.19.11
@@ -604,23 +605,23 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
-  '@tanstack/workflow-core@file:vendor/workflow-core-0.0.5-local-experimental.tgz':
-    resolution: {integrity: sha512-Uq5hRYcEuIgMaZoFZJneEdx0PNvwcfqqTs55uHwUtlp9vZvxwPMd94FMysAWvcwjTkewRhg4gLbC/YGALc5h1A==, tarball: file:vendor/workflow-core-0.0.5-local-experimental.tgz}
+  '@tanstack/workflow-core@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz':
+    resolution: {integrity: sha512-mW45+l1K9NuLqX9Zqi4xpiwU2HxdM+iO6qcBoO6owS0WYBzwpPoTS78eRNcH5mry8tNCFVhHid8rtkG08ftJnw==, tarball: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz}
     version: 0.0.5
     engines: {node: '>=18'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
 
-  '@tanstack/workflow-runtime@file:vendor/workflow-runtime-0.0.4-local-experimental.tgz':
-    resolution: {integrity: sha512-TS6C1/YwDVJbifT7nq1kMLICWOX/VuOhpqjIMnLMuwbkXlegrdIzXVPqBcV1lBi+0lyVU6uiGQXWdu4uoel9kA==, tarball: file:vendor/workflow-runtime-0.0.4-local-experimental.tgz}
-    version: 0.0.4
+  '@tanstack/workflow-runtime@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz':
+    resolution: {integrity: sha512-is0KROTRfa1CGo0GbMEKFrLasmvGSEjaSYKK44dKl9b3Am7y0b3rbVO2j/7/GkLSkWxbk5vaaxWA8CeMo6ZoDg==, tarball: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz}
+    version: 0.0.4-recovery.3
     engines: {node: '>=18'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
 
-  '@tanstack/workflow-store-drizzle-postgres@file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz':
-    resolution: {integrity: sha512-jgVgpuphReC6kr0OYI53vHGgeXTGcZip6KEysS8XNAU86lNlY4V71HZxLP0Bfn4kCBOkQYamXt8FLtDtSXPMbg==, tarball: file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz}
-    version: 0.0.6
+  '@tanstack/workflow-store-drizzle-postgres@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz':
+    resolution: {integrity: sha512-I2soQ4tosDTFyUxTbNAyCYiV2FDhZYt2YxRzIGtUwnRZRR3BfPbEo1zu4AYbAb7uIgRouLfJY3b0rNqMho+u0Q==, tarball: https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz}
+    version: 0.0.6-recovery.3
     engines: {node: '>=18'}
 
   '@types/node@22.19.11':
@@ -2073,20 +2074,20 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@tanstack/workflow-core@file:vendor/workflow-core-0.0.5-local-experimental.tgz(@opentelemetry/api@1.9.0)':
+  '@tanstack/workflow-core@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz(@opentelemetry/api@1.9.0)':
     dependencies:
       '@opentelemetry/api': 1.9.0
       '@standard-schema/spec': 1.1.0
 
-  '@tanstack/workflow-runtime@file:vendor/workflow-runtime-0.0.4-local-experimental.tgz(@opentelemetry/api@1.9.0)':
+  '@tanstack/workflow-runtime@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz(@opentelemetry/api@1.9.0)':
     dependencies:
       '@opentelemetry/api': 1.9.0
-      '@tanstack/workflow-core': file:vendor/workflow-core-0.0.5-local-experimental.tgz(@opentelemetry/api@1.9.0)
+      '@tanstack/workflow-core': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz(@opentelemetry/api@1.9.0)
 
-  '@tanstack/workflow-store-drizzle-postgres@file:vendor/workflow-store-drizzle-postgres-0.0.6-local-experimental.tgz(@electric-sql/pglite@0.3.14)(@opentelemetry/api@1.9.0)(@types/pg@8.15.6)(pg@8.16.3)':
+  '@tanstack/workflow-store-drizzle-postgres@https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz(@electric-sql/pglite@0.3.14)(@opentelemetry/api@1.9.0)(@types/pg@8.15.6)(pg@8.16.3)':
     dependencies:
-      '@tanstack/workflow-core': file:vendor/workflow-core-0.0.5-local-experimental.tgz(@opentelemetry/api@1.9.0)
-      '@tanstack/workflow-runtime': file:vendor/workflow-runtime-0.0.4-local-experimental.tgz(@opentelemetry/api@1.9.0)
+      '@tanstack/workflow-core': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz(@opentelemetry/api@1.9.0)
+      '@tanstack/workflow-runtime': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz(@opentelemetry/api@1.9.0)
       drizzle-orm: 0.45.1(@electric-sql/pglite@0.3.14)(@opentelemetry/api@1.9.0)(@types/pg@8.15.6)(pg@8.16.3)
     transitivePeerDependencies:
       - '@aws-sdk/client-rds-data'
