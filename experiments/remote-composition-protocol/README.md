@@ -119,6 +119,9 @@ wrappers or change definitions/schemas. Qualification checks public archive byte
 manifest/source identity, lock integrity, installed compiled versions and nested
 consumer-local resolution. The separately pinned maintained helper checkout owns
 PostgreSQL start/stop and safe sealing; app `GITHUB_SHA` remains capture identity.
+Both root and experiment installs use `--frozen-lockfile --ignore-scripts`, matching
+the repository's maintained CI policy: preserve lock integrity and skip dependency
+lifecycle scripts without adding build approvals or relaxing root package policy.
 
 Only the final retention step receives existing `S3_CACHE_*` storage configuration.
 It seals the two owned runner-temp roots only after always-run producer cleanup
