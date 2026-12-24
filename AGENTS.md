@@ -1,5 +1,24 @@
 # Review requests
 
+## Padding lint
+
+The root [`.oxlintrc.json`](.oxlintrc.json) owns the TypeScript padding policy and
+exclusions. Install the pinned root tools with `pnpm install --frozen-lockfile
+--ignore-scripts`. Existing Vite+ correctness and type checks still apply.
+
+- `pnpm run lint:unstaged` checks tracked unstaged changes and untracked source files.
+- `pnpm run lint:unstaged --fix` fixes those files; review the diff before staging.
+- `pnpm run lint:range HEAD` selects files changed by one commit.
+- `pnpm run lint:range main...HEAD` selects files changed since the merge base.
+- `pnpm run lint:padding:all` checks the full maintained scope, as CI does.
+
+Range checks inspect selected files' **current worktree contents**, not historical
+or staged contents. Commands resolve their own worktree root and never stage files.
+Use the configuration for rules and exclusions; preserve vendored/generated output
+and retained `.workflow-evidence` captures or source snapshots.
+
+## Execution and reviews
+
 Spec Kit is the only supported execution engine. Use its pinned Pi integration
 and shared workspace capabilities. Do not add backend selectors, transport
 fallbacks or parallel legacy execution implementations.

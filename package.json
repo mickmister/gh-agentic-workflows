@@ -7,6 +7,10 @@
     "node": ">=22.19.0"
   },
   "scripts": {
+    "lint:padding": "node --experimental-strip-types scripts/lint-padding.mts",
+    "lint:padding:all": "pnpm run lint:padding --all",
+    "lint:unstaged": "pnpm run lint:padding",
+    "lint:range": "pnpm run lint:padding --range",
     "lint": "vp check --no-fmt --deny-warnings packages/workflow-runtime agent-workflows .github/integrations tests/conformance benchmarks/environment packages/workflow-tools",
     "check:runtime": "vp check --no-fmt --deny-warnings packages/workflow-runtime agent-workflows .github/integrations tests/conformance --type-aware --type-check",
     "check:v2": "vp check --no-fmt --deny-warnings tests/conformance/workflow-v2 --type-aware --type-check",
@@ -16,7 +20,9 @@
   },
   "devDependencies": {
     "vite-plus": "1.8.0",
+    "@stylistic/eslint-plugin": "6.1.0",
     "@types/node": "22.15.30",
+    "oxlint": "1.56.0",
     "tsx": "4.20.3",
     "typescript": "5.8.3"
   },
