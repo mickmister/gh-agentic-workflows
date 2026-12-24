@@ -46,10 +46,13 @@ export class NativeCapture {
     maximumByType: { ...this.maximumByType }, rows: this.rows, violations: this.violations, nearLimit: { ...this.nearLimit } }; }
   private retain(cursor: Cursor, path: string, data: Buffer) {
     const row = cursor.oversized!;
+
     row.bytes += data.length; row.hash.update(data);
     const retained = data.subarray(0, Math.max(0, (this.options.retainBytes ?? 8_000_000) - row.retained));
+
     for (let offset = 0; offset < retained.length; offset += 64000) {
       const part = retained.subarray(offset, offset + 64000);
+
       this.options.diagnostic!({ type: "oversized_row_part", source: relative(this.dir, path), byteOffset: cursor.start,
         index: row.parts++, offset: row.retained, encoding: "base64", data: part.toString("base64") });
       row.retained += part.length;
@@ -62,48 +65,73 @@ export class NativeCapture {
       this.retain(cursor, path, cursor.pending); cursor.pending = Buffer.alloc(0);
       await this.flush();
     }
+
     if (cursor.oversized) {
       this.retain(cursor, path, data);
       await this.flush();
+
       if (complete) this.finishOversized(cursor, path, true);
+
       return;
     }
+
     cursor.pending = Buffer.concat([cursor.pending, data]);
+
     if (!complete) return;
+
     const line = cursor.pending.toString("utf8"), bytes = cursor.pending.length;
+
     cursor.pending = Buffer.alloc(0);
+
     if (!line) return;
-    const row = JSON.parse(line); this.rows++;
+
+    const row = JSON.parse(line);
+
+    this.rows++;
+
     if (bytes > this.maximumRowBytes) {
       this.maximumRowBytes = bytes;
       this.maximumRow = { source: relative(this.dir, path), byteOffset: cursor.start, bytes, type: typeof row.type === "string" ? row.type.slice(0, 80) : undefined };
     }
+
     // Bound metric cardinality; event names are untrusted producer data.
     const type = typeof row.type === "string" && row.type.length <= 80 &&
       (Object.hasOwn(this.maximumByType, row.type) || Object.keys(this.maximumByType).length < 63) ? row.type : "other";
+
     this.maximumByType[type] = Math.max(this.maximumByType[type] ?? 0, bytes);
+
     if (bytes >= this.maximum * .75) this.nearLimit.at75Percent++;
+
     if (bytes >= this.maximum * .9) this.nearLimit.at90Percent++;
+
     if (bytes >= this.maximum * .75) this.options.diagnostic?.({ type: "capture_threshold",
       source: relative(this.dir, path), byteOffset: cursor.start, bytes, rowLimitBytes: this.maximum, eventType: type });
+
     if (row.type === "session") {
       assert(bytes <= 16000, "Bound exceeded: native session header"); this.headers.set(path, line);
     }
+
     if (row.type === "message" && row.message?.role === "assistant") {
       this.lastAssistant = row.message; this.aborted ||= row.message.stopReason === "aborted";
+
       if (row.message.stopReason === "error") this.recoveredAssistantErrors++;
     }
+
     this.emit(row, path); this.tail.push(line); this.bytes += bytes;
+
     while (this.bytes > limits.evidence || this.tail.length > limits.events) {
       this.bytes -= Buffer.byteLength(this.tail.shift()!); this.truncated = true;
     }
   }
   private finishOversized(cursor: Cursor, path: string, newline: boolean) {
     const row = cursor.oversized!;
+
     this.violations++;
+
     if (row.bytes > this.maximumRowBytes) {
       this.maximumRowBytes = row.bytes; this.maximumRow = { source: relative(this.dir, path), byteOffset: cursor.start, bytes: row.bytes };
     }
+
     this.options.diagnostic!({ type: "oversized_row", source: relative(this.dir, path), byteOffset: cursor.start,
       bytes: row.bytes, rowLimitBytes: this.maximum, retainedBytes: row.retained, parts: row.parts,
       sha256: row.hash.digest("hex"), complete: newline && row.retained === row.bytes, newline });
@@ -116,31 +144,44 @@ export class NativeCapture {
   async collect() {
     const visit = async (dir: string, depth = 0): Promise<void> => {
       assert(depth <= 8, "Bound exceeded: evidence depth");
+
       for (const entry of await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return []; throw error;
+        if (error.code === "ENOENT") return [];
+
+        throw error;
       })) {
         const path = join(dir, entry.name);
+
         if (entry.isDirectory()) { await visit(path, depth + 1); continue; }
+
         if (!entry.isFile() || !this.pattern.test(entry.name)) continue;
+
         let cursor = this.files.get(path);
+
         if (!cursor) {
           assert(this.files.size < limits.files, "Bound exceeded: evidence files");
           this.files.set(path, cursor = { offset: 0, start: 0, pending: Buffer.alloc(0) });
         }
+
         const end = (await stat(path)).size;
+
         assert(end >= cursor.offset, "Native evidence was rewritten");
         const file = await open(path, "r");
+
         try {
           while (cursor.offset < end) {
             const buffer = Buffer.alloc(Math.min(64000, end - cursor.offset));
             const { bytesRead } = await file.read(buffer, 0, buffer.length, cursor.offset);
+
             assert(bytesRead > 0, "Native evidence was rewritten");
             const data = buffer.subarray(0, bytesRead);
             let from = 0, newline: number;
+
             while ((newline = data.indexOf(10, from)) >= 0) {
               await this.append(cursor, path, data.subarray(from, newline), true);
               from = newline + 1; cursor.start = cursor.offset + from;
             }
+
             await this.append(cursor, path, data.subarray(from), false);
             cursor.offset += bytesRead;
             await this.flush(); // Backpressure: do not queue the whole native file in memory.
@@ -148,6 +189,7 @@ export class NativeCapture {
         } finally { await file.close(); }
       }
     };
+
     await visit(this.dir);
   }
   assertComplete() {

@@ -17,39 +17,60 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
   // Unix socket addresses have a small byte limit independent of filesystem
   // path limits. Native sessions may live in deeply nested private workspaces.
   const socketDir = Buffer.byteLength(socket) > 100 ? await mkdtemp(join(tmpdir(), "workflow-tools-")) : undefined;
+
   if (socketDir) socket = join(socketDir, "socket");
+
   const token = randomBytes(32).toString("hex");
   let accepting = true, active = 0;
   const drained = new Set<() => void>();
   const controllers = new Set<AbortController>();
   const server = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/tool" || req.headers.authorization !== `Bearer ${token}`) {
-      res.writeHead(403).end(); return;
+      res.writeHead(403).end();
+
+      return;
     }
-    if (!accepting) { res.writeHead(403).end(); return; }
+
+    if (!accepting) { res.writeHead(403).end();
+
+      return; }
+
     active++;
-    const cancellation = new AbortController(); controllers.add(cancellation);
+    const cancellation = new AbortController();
+
+    controllers.add(cancellation);
+
     const disconnect = () => { if (!res.writableEnded) cancellation.abort(new Error('Tool client disconnected')); };
+
     res.once('close', disconnect);
     let finish: ((error?: unknown) => Promise<void>) | undefined;
+
     try {
       let bytes = 0; const parts: Buffer[] = [];
+
       for await (const part of req) {
         bytes += part.length;
         parts.push(Buffer.from(part));
       }
+
       const call = JSON.parse(Buffer.concat(parts).toString("utf8"));
+
       assert(options.names.includes(call.name), "Tool not permitted");
       assert(typeof call.callId === "string" && call.callId.length <= 200, "Invalid tool call identity");
       finish = await options.evidence?.begin(call.name, { ...options.evidence.scope(options.session), toolCallId: call.callId });
+
       if (!accepting) throw new Error('Tool admission closed');
+
       cancellation.signal.throwIfAborted();
       const value = await tools.call(call, cancellation.signal);
-      const done = finish; finish = undefined;
+      const done = finish;
+
+      finish = undefined;
       await done?.();
       res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ value }));
     } catch (error) {
       let evidenceRetained = false;
+
       try {
         if (finish) await finish(error);
         else {
@@ -57,9 +78,12 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
             privateError: error instanceof Error ? { message: error.message.slice(0, 8000), stack: error.stack?.slice(0, 16000) } : "Non-Error tool failure" });
           await options.evidence?.flush();
         }
+
         evidenceRetained = Boolean(options.evidence);
       } catch { /* Unavailable evidence never becomes tool success. */ }
+
       const reason = error instanceof SyntaxError ? "invalid-json" : error instanceof Error && error.message === "Tool not permitted" ? "tool-not-permitted" : "execution-error";
+
       res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "Tool failed validation or execution; no success may be inferred. Reconcile an uncertain dispatch rather than retrying it.",
         reason, failure: error instanceof NativeFailure ? { category: 'native', kind: error.kind } : classify(error), evidenceRetained: evidenceRetained || error instanceof NativeFailure && Boolean(error.evidenceRef), replayAuthorized: false,
         ...(error instanceof NativeFailure && error.evidenceRef ? { evidenceRef: error.evidenceRef } : {}),
@@ -67,20 +91,27 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
     } finally {
       controllers.delete(cancellation);
       res.removeListener('close', disconnect);
+
       if (--active === 0) for (const done of drained) done();
     }
   });
+
   server.requestTimeout = 0;
   server.headersTimeout = 0;
+
   try {
     await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(socket, ok); });
     await chmod(socket, 0o600);
   } catch (error) {
     if (server.listening) await new Promise<void>(ok => server.close(() => ok()));
+
     if (socketDir) await rm(socketDir, { recursive: true, force: true });
+
     throw error;
   }
+
   let closing: Promise<void> | undefined;
+
   return { socket, token,
     cancel: (reason: unknown) => { accepting = false; for (const controller of controllers) controller.abort(reason); },
     // Force socket shutdown is NOT handler settlement. quiesce remains the settlement witness.
@@ -90,18 +121,23 @@ export async function serveTools(socket: string, tools: { call(call: ToolCall, s
     quiesce: async (signal?: AbortSignal) => {
       accepting = false;
       signal?.throwIfAborted();
+
       if (!active) return;
+
       let done!: () => void, abort!: () => void;
+
       try {
         await new Promise<void>((ok, fail) => {
           done = ok; abort = () => fail(signal!.reason);
           drained.add(done); signal?.addEventListener('abort', abort, { once: true });
+
           if (signal?.aborted) abort();
         });
       } finally { drained.delete(done); signal?.removeEventListener('abort', abort); }
     }, close: () => closing ??= (async () => {
     accepting = false;
     await new Promise<void>((ok, fail) => server.close(error => error ? fail(error) : ok()));
+
     if (socketDir) await rm(socketDir, { recursive: true, force: true });
   })() };
 }

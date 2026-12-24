@@ -12,16 +12,23 @@ test("real Nix key format signs a receipt for an actual reviewed web profile", {
 }, async () => {
   const home = await mkdtemp(join(tmpdir(), "nix-receipt-integration-"));
   const exec = promisify(execFile);
+
   const nix = async (args: string[], input?: string) => {
     const child = exec(process.env.NIX_EXECUTABLE ?? "nix", ["--extra-experimental-features", "nix-command flakes",
       ...(process.env.NIX_SINGLE_USER === "true" ? ["--option", "build-users-group", ""] : []), ...args],
     { timeout: 120000, maxBuffer: 4000000 });
-    child.child.stdin?.end(input); return (await child).stdout.trim();
+
+    child.child.stdin?.end(input);
+
+    return (await child).stdout.trim();
   };
+
   try {
     const root = join(home, "environment");
+
     await cp(new URL(".test-fixtures/nix/", import.meta.url), root, { recursive: true });
     const profile = join(home, "profile");
+
     assert.equal(await nix(["develop", `path:${root}#web`, "--no-update-lock-file", "--profile", profile, "--command", "node", "--version"]), "v22.22.2");
     const path = await nix(["path-info", profile]);
     const infos = JSON.parse(await nix(["path-info", "--json", path]));
@@ -30,6 +37,7 @@ test("real Nix key format signs a receipt for an actual reviewed web profile", {
     const publicKey = await nix(["key", "convert-secret-to-public"], secret + "\n");
     const recipe = cacheRecipe({ ...JSON.parse(await readFile(new URL("../../../config/nix-cache.json", import.meta.url), "utf8")), publicKey });
     const receipt = { schemaVersion: 1 as const, recipeId: recipeId(recipe), sourceCommit: recipe.sourceCommit, profile: path, narHash: info.narHash };
+
     assert.deepEqual(verifyReceipt(recipe, signReceipt(recipe, receipt, secret)), receipt);
   } finally { await rm(home, { recursive: true, force: true }); }
 });

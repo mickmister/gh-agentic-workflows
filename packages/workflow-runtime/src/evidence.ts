@@ -3,10 +3,12 @@ import { performance } from "node:perf_hooks";
 import { assert } from "./validation.ts";
 import { classify } from "./diagnostics.ts";
 import type { SessionIdentity } from "./session.ts";
+
 export const eventKinds = ["stage", "started", "completed", "failed", "heartbeat", "acp", "native", "pi", "command", "progress"] as const;
 type Kind = typeof eventKinds[number];
 export type Scope = { sessionId?: string; parentId?: string | null; toolCallId?: string; role?: string; sourceSha?: string; operation?: string };
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
 export const sessionSpan = (id: string) => hash(id).slice(0, 16);
 const attribute = (key: string, value: string | number | boolean) => ({ key, value: typeof value === "number" ? { doubleValue: value } : typeof value === "boolean" ? { boolValue: value } : { stringValue: value } });
 
@@ -39,10 +41,12 @@ export class Evidence<Binding, Operation extends string> {
     this.traceId = hash(JSON.stringify([binding, executionId])).slice(0, 32);
     this.write = privateWrite;
     let ticks = 0;
+
     this.timer = setInterval(() => {
       try {
         if (!this.failure && ++ticks % 10 === 0) for (const value of this.active.values()) this.event("heartbeat", value.scope, { operation: value.operation, elapsedMs: performance.now() - value.started });
       } catch (error) { this.failure ??= error; }
+
       void this.flush().catch(() => {}); // Failure is latched and rethrown at the next boundary.
     }, 1000);
     this.timer.unref();
@@ -52,25 +56,37 @@ export class Evidence<Binding, Operation extends string> {
     assert(!this.failure, "Private execution evidence unavailable");
     const event = { schemaVersion: 1, sequence: ++this.sequence, timestamp: new Date().toISOString(), kind, ...scope, ...(data === undefined ? {} : { data }) };
     const bytes = Buffer.byteLength(JSON.stringify(event));
+
     assert(bytes <= 4_000_000 && this.totalBytes + bytes <= this.budgets.bytes && this.sequence <= this.budgets.events, "Execution evidence budget exceeded");
+
     if (this.pendingBytes + bytes > 4_000_000) this.enqueue();
+
     this.pending.push(event); this.pendingBytes += bytes; this.totalBytes += bytes;
+
     if (this.pendingBytes >= 128000) this.enqueue();
   }
   private enqueue() {
     if (!this.pending.length) return;
-    const events = this.pending; this.pending = []; this.pendingBytes = 0;
+
+    const events = this.pending;
+
+    this.pending = []; this.pendingBytes = 0;
     const chunk = ++this.chunks;
+
     assert(chunk <= this.budgets.chunks, "Execution chunk budget exceeded");
     const payload = { schemaVersion: 1, binding: this.binding, ...this.projection.chunk(), executionId: this.executionId, traceId: this.traceId,
       events,
       phaseApproval: false, replayAuthorized: false };
+
     this.chain = this.chain.then(async () => {
       if (this.failure) throw this.failure;
+
       await this.write(`chunks/${String(chunk).padStart(6, "0")}.json`, payload);
     }).catch(error => { this.failure ??= error; });
   }
-  async flush() { this.enqueue(); await this.chain; if (this.failure) throw this.failure; }
+  async flush() { this.enqueue(); await this.chain;
+
+    if (this.failure) throw this.failure; }
   usage() {
     return { bytes: this.totalBytes, events: this.sequence, chunks: this.chunks, budgets: this.budgets,
       nearLimit: this.totalBytes >= this.budgets.bytes * .9 || this.sequence >= this.budgets.events * .9 || this.chunks >= this.budgets.chunks * .9 };
@@ -87,14 +103,17 @@ export class Evidence<Binding, Operation extends string> {
   }
   async begin(operation: Operation, scope: Scope = {}, id = randomBytes(8).toString("hex")) {
     const started = performance.now(), startTimeUnixNano = `${BigInt(Date.now()) * 1_000_000n}`;
+
     this.active.set(id, { operation, scope, started });
     this.event("started", { ...scope, operation }, { spanId: id });
     await this.flush(); // Durable intent before a tool/worker/session can have effects.
     let ended = false;
+
     return async (error?: unknown) => {
       assert(!ended, "Execution span already ended"); ended = true;
       this.active.delete(id);
       const durationMs = performance.now() - started;
+
       this.event(error === undefined ? "completed" : "failed", { ...scope, operation }, {
         spanId: id, durationMs, ...(error === undefined ? {} : { failure: classify(error),
           privateError: error instanceof Error ? { message: error.message.slice(0, 8000), stack: error.stack?.slice(0, 16000) } : { message: "Non-Error failure" } }),
@@ -108,9 +127,12 @@ export class Evidence<Binding, Operation extends string> {
         attributes: [attribute("qrspi.duration_ms", durationMs), attribute("qrspi.phase_approval", false),
           ...Object.entries(scope).filter((entry): entry is [string, string] => typeof entry[1] === "string").map(([key, value]) => attribute(`qrspi.${key}`, value))],
         status: { code: error === undefined ? 1 : 2 } };
+
       try {
         await this.write(`spans/${id}.json`, { resourceSpans: [{ resource: { attributes: [...this.projection.resource()] }, scopeSpans: [{ scope: { name: this.projection.service, version: "1" }, spans: [span] }] }] });
-      } catch (error) { this.failure ??= error; throw error; }
+      } catch (error) { this.failure ??= error;
+
+        throw error; }
     };
   }
   scope(session?: SessionIdentity): Scope { return session ? { sessionId: session.id, parentId: session.parentId, role: session.role, sourceSha: session.sourceSha, ...(session.toolCallId ? { toolCallId: session.toolCallId } : {}) } : {}; }

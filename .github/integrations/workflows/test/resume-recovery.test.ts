@@ -24,11 +24,15 @@ function fixture() {
       nativeStopReasons: { stop: 1 }, toolCallsByName: { workspace_operation: 1 }, workspaceCapabilities: { "artifact.read": 1 } },
   ];
   const execution: any = { evidenceAvailable: true, unresolvedOperations: [], lastStage: "setup-gate", otel: { failedSpans: 1 }, sessions: [{}, {}], operationCounts: { session: 2, workspace_operation: 1 } };
+
   return { env, binding, key, active, objects, writes, run, records, execution,
     invoke: () => reconcileFailedResume(env, store, github, binding, key, active, (async () => ({ nativeEvidenceAvailable: true, records })) as any, async () => execution) };
 }
+
 test("explicit operator reconciliation retains failed admission and exact checkpoint; it never marks failure successful", async () => {
-  const f = fixture(); assert.equal(await f.invoke(), true); assert.equal(f.writes.length, 1);
+  const f = fixture();
+
+  assert.equal(await f.invoke(), true); assert.equal(f.writes.length, 1);
   assert.equal(f.writes[0][0], `${f.key}/reconciliations/failed-resume-100.json`);
   assert.equal(f.writes[0][1].originalAdmission, f.active.admission); assert.equal(f.writes[0][1].phaseApproval, false);
   assert.deepEqual(f.writes[0][2], { create: true }); assert.equal(f.objects[f.active.admission].outcome, "admitted-uncertain");
@@ -48,5 +52,8 @@ test("resume recovery refuses tools/output, phase loading, incomplete evidence, 
     (f: ReturnType<typeof fixture>) => { f.run.conclusion = "success"; },
     (f: ReturnType<typeof fixture>) => { f.objects[`${f.key}/checkpoint.json`].sourceAuthority = true; },
   ];
-  for (const mutate of mutations) { const f = fixture(); mutate(f); await assert.rejects(f.invoke()); assert.equal(f.writes.length, 0); }
+
+  for (const mutate of mutations) { const f = fixture();
+
+    mutate(f); await assert.rejects(f.invoke()); assert.equal(f.writes.length, 0); }
 });

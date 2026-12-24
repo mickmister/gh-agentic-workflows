@@ -1,5 +1,6 @@
 import { parse, stringify } from "yaml";
 import { assert } from "../../../packages/workflow-runtime/src/validation.ts";
+
 export function validateSeed(seed: any) {
   assert(
     seed &&
@@ -25,31 +26,42 @@ export function validateSeed(seed: any) {
       /^[0-9a-v]{32}$/.test(seed.dolt_commit),
     "Invalid native workspace/checkpoint",
   );
+
   return seed;
 }
+
 export function slug(value: string) {
   assert(/^[a-z0-9][a-z0-9-]{0,79}$/.test(value), "Invalid process slug");
+
   return value;
 }
+
 export function frontmatter(text: string): Record<string, any> {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+
   assert(match, "Missing YAML frontmatter");
   const result = parse(match[1]);
+
   assert(result && typeof result === "object", "Invalid frontmatter");
+
   return result;
 }
+
 export function approve(text: string) {
   const fm = frontmatter(text);
+
   assert(
     fm.status === "draft" || fm.status === "replan-draft",
     "Artifact is not awaiting approval",
   );
+
   return text.replace(
     /^(---\r?\n)[\s\S]*?\r?\n---/,
     (_match, opening: string) =>
       `${opening}${stringify({ ...fm, status: "approved" }).trimEnd()}\n---`,
   );
 }
+
 export function validName(name: string) {
   assert(
     name.length <= 400 &&
@@ -57,8 +69,10 @@ export function validName(name: string) {
       /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.md$/.test(name),
     "Unsafe artifact path",
   );
+
   return name;
 }
+
 export function acceptEdits(
   before: Record<string, string>,
   edits: Record<string, string>,
@@ -71,12 +85,14 @@ export function acceptEdits(
     "Missing authored artifacts",
   );
   const result = { ...before };
+
   for (const [name, text] of Object.entries(edits)) {
     validName(name);
     assert(
       typeof text === "string" && text.length > 0 && text.length < 128000,
       "Invalid artifact bytes",
     );
+
     if (name.startsWith("reviews/") || name.startsWith("feedback/")) {
       assert(
         text === before[name],
@@ -84,6 +100,7 @@ export function acceptEdits(
       );
       continue;
     }
+
     if (name === "config.md") {
       assert(
         text === before[name],
@@ -91,6 +108,7 @@ export function acceptEdits(
       );
       continue;
     }
+
     if (
       before[name] &&
       /^---\r?\n/.test(before[name]) &&
@@ -100,15 +118,19 @@ export function acceptEdits(
         text === before[name],
         "Agent attempted to mutate approved artifact",
       );
+
     if (/^---\r?\n/.test(text))
       assert(
         frontmatter(text).status !== "approved" || text === before[name],
         "Agent cannot fabricate approval",
       );
+
     result[name] = text;
   }
+
   return result;
 }
+
 export function config(route: string, model: string) {
   assert(
     ["full", "quick", "full-plus-ux"].includes(route),
@@ -131,8 +153,10 @@ export function config(route: string, model: string) {
           "integrate",
           "test",
         ];
+
   return `---\n${stringify({ created: new Date().toISOString().slice(0, 10), pipeline: route === "quick" ? "quick" : "full", second_reviewer: false, route: steps, verifier_enabled: true, scope_tagger_enabled: true, visual_fidelity_required: false, ...(route === "quick" ? { question_budget: 5 } : {}), model_routing: { "extra-low": "none", low: { vendor: "hosted", model }, medium: { vendor: "hosted", model }, high: { vendor: "hosted", model }, "extra-high": { vendor: "hosted", model } }, default_tier: "medium" })}---\n`;
 }
+
 export function validateReviewTarget(
   artifacts: Record<string, string>,
   target: string,
@@ -151,7 +175,9 @@ export function validateReviewTarget(
     parallelize: "parallelization.md",
   };
   const route = frontmatter(artifacts["config.md"]).route;
+
   assert(Array.isArray(route), "QRSPI config has no route");
+
   if (target === "intake.md") {
     assert(
       !approvalOffered &&
@@ -159,20 +185,27 @@ export function validateReviewTarget(
           frontmatter(artifacts["goals.md"]).status !== "approved"),
       "Intake is discussion-only before Goals approval",
     );
+
     return;
   }
+
   if (!Object.values(outputs).includes(target)) {
     validName(target);
     assert(!approvalOffered && artifacts[target], "Discussion documents cannot offer phase approval");
+
     return;
   }
+
   const index = route.findIndex((step: string) => outputs[step] === target);
+
   assert(
     index >= 0,
     "Target has no supported QRSPI authored-artifact gate; pause on an existing artifact instead of inventing execution completion",
   );
+
   for (const step of route.slice(0, index)) {
     const name = outputs[step];
+
     assert(
       name &&
         artifacts[name] &&
@@ -180,19 +213,23 @@ export function validateReviewTarget(
       `QRSPI prerequisite not approved: ${step}`,
     );
   }
+
   assert(artifacts[target], "Missing target artifact");
+
   if (approvalOffered)
     assert(
       ["draft", "replan-draft"].includes(frontmatter(artifacts[target]).status),
       "Target is not awaiting phase content approval",
     );
 }
+
 export function validateSetupAction(text: string) {
   assert(
     typeof text === "string" && text.length < 64000,
     "Invalid setup action size",
   );
   const action = parse(text);
+
   assert(
     action?.runs?.using === "composite" && Array.isArray(action.runs.steps),
     "Setup must be a composite action",
@@ -206,8 +243,10 @@ export function validateSetupAction(text: string) {
     ),
     "Setup contains forbidden legacy execution, agent dispatch or Actions artifacts",
   );
+
   return action;
 }
+
 export function setupGate(plan: { required: boolean }, outcome: string) {
   assert(
     !plan.required || outcome === "success",

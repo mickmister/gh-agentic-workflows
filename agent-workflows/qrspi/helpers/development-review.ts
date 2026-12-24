@@ -24,6 +24,7 @@ export async function initialReviewEvidence(read: (name: string) => Promise<any>
     read(`cycles/${cycle}/candidate-publication-intent.json`), read(`cycles/${cycle}/candidate-publication.json`),
     read("primary-outcome.json"),
   ]);
+
   return Object.fromEntries([
     ["source-vector.json", source && { members: source.members }],
     [`cycles/${cycle}/verification.json`, verification],
@@ -44,50 +45,69 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
   let assignmentOffset = 0;
   const coverage = new Set<string>();
   const assigned = Object.keys(embeddedEvidence).length ? { assignment, embeddedEvidence } : assignment;
+
   return { coverage, async call(call: { args: any }) {
     assert(++calls <= (deep ? 500 : 30), "Review evidence tool budget exceeded");
     const { area, operation, args = {} } = call.args;
+
     if (area === "assignment") {
       const text = JSON.stringify(assigned), offset = args.offset ?? 0;
+
       if (args.offset === undefined && Buffer.byteLength(text) <= 128000) {
         Object.keys(embeddedEvidence).forEach(name => coverage.add(name));
+
         return assigned;
       }
+
       assert(Number.isSafeInteger(offset) && offset >= 0 && offset <= text.length, "Invalid assignment window");
+
       if (offset === 0) assignmentOffset = 0;
+
       if (offset === assignmentOffset) assignmentOffset = Math.min(offset + 16000, text.length);
+
       if (assignmentOffset === text.length) Object.keys(embeddedEvidence).forEach(name => coverage.add(name));
+
       return { text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
     }
+
     assert(area === "evidence" && operation === "read", "Review author has only assignment and read-only evidence capabilities");
     const name = args.name, offset = args.offset ?? 0;
+
     assert(typeof name === "string" && /^(?:identity|source-vector|assessment|result|primary-outcome|(?:invocation-)?finalization-failure)\.json$|^cycles\/(?:[1-9]|1[0-8])\/(?:environment|verification-outcomes|pre-publication|candidate-publication(?:-intent)?)\.json$|^cycles\/(?:[1-9]|1[0-8])\/(?:native|interrupted|results|capture|capture-failure)\/(?:implementer|reviewer-[123]|tester)\.json$|^delivery\/(?:effects\/[a-f0-9]{40}\/r[0-2]\/)?(?:branch|candidate|pull-request)\/(?:intent|receipt)\.json$/.test(name) ||
       deep && typeof name === "string" && /^(?:evidence\/(?:chunks\/\d{6}|spans\/[a-f0-9]{16})|review-author\/(?:native|draft)|errors\/[1-9]\d*-[1-9]\d*|engine)\.json$/.test(name), "Evidence reference outside assigned development execution");
     assert(Number.isSafeInteger(offset) && offset >= 0, "Invalid evidence window");
     let value = await read(name);
     let resolvedName = name;
     let failureName: string | undefined;
+
     if (deep && /^cycles\/(?:[1-9]|1[0-8])\/native\//.test(name)) {
       const interruptedName = name.replace("/native/", "/interrupted/");
       const interrupted = await read(interruptedName);
+
       if (interrupted !== undefined) { resolvedName = interruptedName; value = interrupted; }
       else {
         const key = name.replace("/native/", "/capture-failure/");
         const captureFailure = await read(key);
+
         if (captureFailure !== undefined && value !== undefined) {
           failureName = key;
           const archive = value as any;
+
           value = { ...archive, session: { ...archive.session, status: "failed" }, result: { ...archive.result, status: "failed" }, captureFailure,
             evidenceStatus: "failed", provisionalArchive: name };
         }
       }
     }
+
     if (value === undefined) return { name, available: false };
+
     assert(args.view === undefined || args.view === "summary", "Unknown evidence view");
+
     if (args.view === "summary") {
       assert(/^cycles\/(?:[1-9]|1[0-8])\/(?:native|interrupted)\//.test(name), "Summary view requires a role archive");
       const archive = value as any;
       const rows = (archive.native ?? []).map((row: any) => typeof row === "string" ? JSON.parse(row) : row);
+
       value = { summary: nativeSummary(archive), sampled: true, retainedRows: rows.length,
         source: resolvedName, resultRecorded: archive.resultRecorded, piCapture: archive.piCapture, captureFailure: archive.captureFailure,
         sample: rows.filter((row: any) => row.type === "message").slice(-4).map((row: any) => ({
@@ -96,10 +116,14 @@ export function reviewEvidenceTools(assignment: unknown, read: (name: string) =>
           contentPreview: JSON.stringify(row.message?.content ?? []).slice(0, 2000),
         })) };
     }
+
     const text = JSON.stringify(value);
+
     assert(offset <= text.length, "Evidence offset exceeds object");
     coverage.add(resolvedName);
+
     if (failureName) coverage.add(failureName);
+
     return { name: resolvedName, requestedName: name, available: true, text: text.slice(offset, offset + 16000), nextOffset: offset + 16000 < text.length ? offset + 16000 : null };
   } };
 }
@@ -132,11 +156,14 @@ export async function authorDevelopmentReview(input: {
     (deep ? "Read the retained native role sessions, relevant tool outcomes, performance/usage and available OTLP. Start each role archive with args:{name,view:\"summary\",offset:0}; these are explicitly sampled native observations. Read raw windows without view only for specific findings; do not copy every raw archive into this session. Interpret friction, failures and useful improvements in a semantic exit interview. Read maintenance reports and candidate-bound Git declaration evidence. Reconcile actual installs/workarounds against committed setup and temporary explanations. Identify missing setup guidance, unpersisted useful discoveries and overbroad environments; propose follow-up source changes without editing delivered files. Read evidence via area:evidence, operation:read, args:{name,offset:0}; follow nextOffset. Explicitly distinguish sampled, missing and truncated coverage; never invent billing, provider spans or parent links. Retain the delivered changes, verification and initial findings in the same review body and add the interview, rather than replacing the delivery review with a separate retrospective. Do not claim methodology approval or authorize new work.\n"
       : "Prepare the useful initial delivery review promptly from the task, exact candidate approvals/checks and verified delivery receipts. The assignment response embeds actual source/check/environment records under embeddedEvidence; read all assignment pages to inspect them. If embeddedEvidence is absent, read at least one available evidence record explicitly before returning the draft. Inspect further bounded evidence only as needed to explain the changes. Do not scan every session or wait for post-job telemetry. Label the semantic exit interview and deeper native/OTLP analysis as pending. Clearly explain blocked/uncertain delivery without fabricating success.\n") +
     'Author the title, purpose, reviewer question and a compact Markdown body. Cite exact repository/base/candidate/compare and delivery links from evidence. Keep raw native/tool/OTLP payloads private; publish only concise interpretation and execution references. Submit the result object with fields {"title":"...","purpose":"...","question":"...","body":"..."} through agent_result_submit. Do not copy logs or credentials into the body.';
+
   const persistResult = async (value: unknown) => {
     const draft = reviewDraft(value);
+
     assert(tools.coverage.size > 0, "Review author did not inspect any execution evidence");
     await save(`${role}/draft.json`, { ...draft, sessionId: session.id, coverage: [...tools.coverage], deep });
   };
+
   const result = await specKitTurn(home, prompt, { docs, prefix: `threads/${developmentThread(state.binding)}`, root: home, home,
     methodology: join(home, "methodology"), artifacts: {}, pins: {}, sources: new Sources(home, home, [], new GitHub(), false, request.process) }, session,
     (_id, value) => save(`${role}/native.json`, value), value => save(`${role}/session-${value.status}.json`, value), evidence,
@@ -147,12 +174,15 @@ export async function authorDevelopmentReview(input: {
       reserve: () => save(`${role}/result-pending.json`, { sessionId: session.id, status: "result_pending", completionAttempts: 1 }),
     } });
   const draft = reviewDraft(result);
+
   assert(tools.coverage.size > 0, "Review author did not inspect any execution evidence");
+
   return draft;
 }
 
 export function developmentReviewRequest(state: DevelopmentProgress, draft: ReturnType<typeof reviewDraft>, member: Pin, previous?: string) {
   const thread = developmentThread(state.binding), id = `development-${state.binding.process}-${state.executionId}${previous ? "-analysis" : ""}`;
+
   return { kind: "review-request", schema_version: 2, request_id: id, revision_id: `revision-${randomUUID()}`,
     created_at: new Date().toISOString(),
     workspace: state.binding.workspace, execution: { kind: "development", id: state.executionId, process: state.binding.process, thread_id: thread },

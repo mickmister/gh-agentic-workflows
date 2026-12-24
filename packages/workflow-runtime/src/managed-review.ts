@@ -1,4 +1,5 @@
 import type { ResultReceipt } from '../../workflow-tools/src/agent-result.ts';
+
 /** Explicit private receipt projection. Text is commentary; result is the sealed
  * authored payload. Overflow never masquerades as an empty successful review. */
 export type ManagedReviewTurn = {
@@ -11,6 +12,7 @@ type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string
 export type ManagedReview = {
   packet: JsonValue; status: 'complete' | 'partial'; turns: ManagedReviewTurn[];
 }
+
 export function managedReview(packet: JsonValue, turns: ManagedReviewTurn[]): ManagedReview {
   return { packet, status: turns.some(turn => turn.status !== 'complete') ? 'partial' : 'complete', turns };
 }

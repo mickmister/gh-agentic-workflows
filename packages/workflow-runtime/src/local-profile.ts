@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { scopedWorkflowProfile, type WorkflowProfile } from './workflow-profile.ts';
 import { sourceNetwork } from './local-network.ts';
 import { sourceGrant } from './actions-profile.ts';
+
 /** Trusted configuration file, never accepted as an MCP tool argument. */
 export const localProfile = z.strictObject({
   kind: z.literal('local-host'), hostId: z.string().uuid(), execution: scopedWorkflowProfile,
@@ -14,8 +15,10 @@ export const localProfile = z.strictObject({
     || p.execution.definition.repository !== p.execution.runtime.repository
     || p.execution.definition.path !== 'agent-workflows/development/workflow.yml')
     c.addIssue({ code: 'custom', message: 'Local host requires co-pinned development without a GitHub identity' });
+
   if (p.network.repository !== p.source.repository || p.network.branch !== p.source.branch)
     c.addIssue({ code: 'custom', message: 'Source network grant must match exact repository/branch' });
+
   if (['read', 'edit', 'check', 'publish'].some(e => !p.source.effects.includes(e as never)))
     c.addIssue({ code: 'custom', message: 'Explicit development effect grants required' });
 });

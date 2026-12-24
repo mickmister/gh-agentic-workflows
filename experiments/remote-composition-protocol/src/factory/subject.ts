@@ -10,9 +10,11 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { defaultScenario, scenarioSchema, type Scenario } from './api.js';
 import { rowSchema, callId } from './protocol.js';
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const loader = resolve(root, 'node_modules/tsx/dist/loader.mjs');
 const frameSchema = z.object({ value: z.unknown().optional(), error: z.string().optional() });
+
 export const operationSchema = z.enum(['reset', 'startParent', 'runChildA', 'runChildB', 'deliverReturns', 'retryNotification', 'snapshot', 'close']);
 export type Operation = z.infer<typeof operationSchema>;
 export interface Snapshot {
@@ -29,31 +31,42 @@ export class FactorySubject {
   private async request(path: string, args: unknown): Promise<unknown> {
     const response = await fetch(`${this.url}${path}`, { method: 'POST', body: JSON.stringify(args), signal: AbortSignal.timeout(10000) });
     const frame = frameSchema.parse(await response.json());
-    if (!response.ok) throw Error(frame.error ?? 'RPC error'); return frame.value;
+
+    if (!response.ok) throw Error(frame.error ?? 'RPC error');
+
+    return frame.value;
   }
   private async execution(id: string) {
     return this.request('/store', { method: 'loadExecution', args: [id] });
   }
   private async process(file: string, args: string[], extra: NodeJS.ProcessEnv, persistent = false) {
     const cwd = resolve(this.directory, `process-${++this.sequence}`), home = resolve(cwd, 'home');
+
     await mkdir(home, { recursive: true });
     const env = { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'UTC', HOME: home, TMPDIR: cwd, ...extra };
     const p = spawn(process.execPath, ['--import', loader, resolve(root, file), ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
+
     p.stdout!.on('data', chunk => stdout += chunk); p.stderr!.on('data', chunk => stderr += chunk);
     const complete = new Promise<void>((accept, reject) => {
       p.once('error', reject);
       p.once('exit', async (code, signal) => {
         const record = { pid: p.pid, cwd, home, envKeys: Object.keys(env), file, args, code, signal, stdout, stderr };
+
         this.logs.push(record);
+
         try { await writeFile(resolve(cwd, 'result.json'), JSON.stringify(record, null, 2)); } catch {}
+
         if (persistent || code === 0) accept(); else reject(Error(`Job failed: ${JSON.stringify(record)}`));
       });
     });
+
     if (!persistent) {
       const timeout = setTimeout(() => p.kill('SIGKILL'), 20000);
+
       try { await complete; } finally { clearTimeout(timeout); }
     } else void complete.catch(() => {});
+
     return p;
   }
   async reset(raw: unknown = defaultScenario()) {
@@ -61,60 +74,107 @@ export class FactorySubject {
     this.directory = await mkdtemp(resolve(this.evidence ?? tmpdir(), 'factory-'));
     this.sink = createServer(async (req, res) => {
       try {
-        let body = ''; for await (const chunk of req) body += chunk;
-        if (req.url === '/audit') { this.audit.push(z.record(z.string(), z.unknown()).parse(JSON.parse(body))); res.end('{}'); return; }
-        if (req.url !== '/notify') { res.statusCode = 404; res.end(); return; }
+        let body = '';
+
+        for await (const chunk of req) body += chunk;
+
+        if (req.url === '/audit') { this.audit.push(z.record(z.string(), z.unknown()).parse(JSON.parse(body))); res.end('{}');
+
+          return; }
+
+        if (req.url !== '/notify') { res.statusCode = 404; res.end();
+
+          return; }
+
         this.attempts++;
         const key = z.string().min(1).parse(req.headers['idempotency-key']);
         const old = this.effects.get(key);
+
         if (old !== undefined && old !== body) throw Error('Notification immutable key conflict');
+
         const reconciled = old !== undefined;
+
         this.effects.set(key, body);
-        if (this.scenario.loseNotificationAck && this.attempts === 1) { req.socket.destroy(); return; }
+
+        if (this.scenario.loseNotificationAck && this.attempts === 1) { req.socket.destroy();
+
+          return; }
+
         res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ key, reconciled }));
       } catch (error) { res.statusCode = 400; res.end(String(error)); }
     });
     this.sink.listen(0, '127.0.0.1'); await once(this.sink, 'listening');
-    const address = this.sink.address(); if (!address || typeof address === 'string') throw Error('Invalid sink address');
+    const address = this.sink.address();
+
+    if (!address || typeof address === 'string') throw Error('Invalid sink address');
+
     this.sinkUrl = `http://127.0.0.1:${address.port}`;
     // Reserve then release port for existing protocol store server.
-    const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
-    const reserved = reservation.address(); if (!reserved || typeof reserved === 'string') throw Error('Invalid store port');
-    const port = reserved.port; await new Promise<void>(done => reservation.close(() => done()));
+    const reservation = createServer();
+
+    reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
+    const reserved = reservation.address();
+
+    if (!reserved || typeof reserved === 'string') throw Error('Invalid store port');
+
+    const port = reserved.port;
+
+    await new Promise<void>(done => reservation.close(() => done()));
     this.url = `http://127.0.0.1:${port}`;
     let pgUrl: string | undefined;
+
     if (process.env.FACTORY_PG_URL) {
       this.pgAdmin = new pg.Pool({ connectionString: process.env.FACTORY_PG_URL });
       this.pgDatabase = `factory_${randomUUID().replaceAll('-', '')}`;
       await this.pgAdmin.query(`create database ${this.pgDatabase}`);
-      const url = new URL(process.env.FACTORY_PG_URL); url.pathname = `/${this.pgDatabase}`; pgUrl = url.toString();
+      const url = new URL(process.env.FACTORY_PG_URL);
+
+      url.pathname = `/${this.pgDatabase}`; pgUrl = url.toString();
     }
+
     this.server = await this.process('src/store-server.ts', [], { MODEL_PORT: String(port), MODEL_DB: resolve(this.directory, 'db'),
       ...(pgUrl ? { MODEL_PG_URL: pgUrl } : {}) }, true);
     let ready = false;
+
     for (let i = 0; i < 150; i++) {
       try { await this.request('/calls', {}); ready = true; break; } catch {}
+
       if (this.server.exitCode !== null) break;
+
       await new Promise(done => setTimeout(done, 100));
     }
+
     if (!ready) throw Error('Store did not become ready');
+
     return this.snapshot();
   }
   async perform(operation: Operation, scenario?: unknown): Promise<Snapshot> {
     operationSchema.parse(operation);
+
     if (operation === 'reset') return this.reset(scenario);
-    if (operation === 'close') { const state = this.directory ? await this.snapshot() : this.empty(); await this.close(); return state; }
+
+    if (operation === 'close') { const state = this.directory ? await this.snapshot() : this.empty();
+
+      await this.close();
+
+      return state; }
+
     if (!this.directory) throw Error('reset required');
+
     if (operation !== 'snapshot') {
       const [op, id, arg] = operation === 'startParent' ? ['start', 'parent', JSON.stringify({ children: { A: this.scenario.A, B: this.scenario.B } })]
         : operation === 'runChildA' ? ['child', callId('parent', 'A'), '']
         : operation === 'runChildB' ? ['child', callId('parent', 'B'), '']
         : operation === 'deliverReturns' ? ['returns', 'parent', ''] : ['notify', 'parent', ''];
+
       if (this.scenario.mutation === 'missing-tools' && operation === 'startParent') {
-        const parsed = JSON.parse(arg) as { children: { A: Scenario['A']; B: Scenario['B'] } }; parsed.children.A.implement.omitTools = true;
+        const parsed = JSON.parse(arg) as { children: { A: Scenario['A']; B: Scenario['B'] } };
+
+        parsed.children.A.implement.omitTools = true;
         await this.job(op, id, JSON.stringify(parsed));
       } else await this.job(op, id, arg);
     }
+
     return this.snapshot();
   }
   private job(op: string, id: string, arg: string) {
@@ -130,12 +190,15 @@ export class FactorySubject {
     const retained = rows.filter(row => row.outcome !== null);
     // Native runtime completion and application retention are independent observations.
     const terminalChildren: Snapshot['terminalChildren'] = [];
+
     for (const row of rows) {
       const child = parentSchema.parse(await this.execution(row.id));
+
       if (child?.run.status === 'finished' || child?.run.status === 'errored') {
         terminalChildren.push({ id: row.call_key, status: child.run.status === 'finished' ? 'ok' : 'failed' });
       }
     }
+
     terminalChildren.sort((a, b) => a.id.localeCompare(b.id));
     const snapshot: Snapshot = {
       admittedChildIds: rows.map(row => row.call_key).sort(), terminalChildIds: terminalChildren.map(child => child.id),
@@ -145,37 +208,52 @@ export class FactorySubject {
       consumedResultIds: rows.filter(row => completed.has(`call:${row.call_key}:result`)).map(row => row.call_key).sort(),
       notificationEffectCount: this.effects.size, notificationAttempts: this.attempts,
     };
+
     await writeFile(resolve(this.directory, 'snapshot.json'), JSON.stringify(snapshot, null, 2));
+
     return snapshot;
   }
   async facts() {
     const runs = z.array(z.object({ runId: z.string() }).passthrough()).parse(await this.request('/store', { method: 'listRuns', args: [{ limit: 100 }] }));
     const histories: Record<string, unknown> = {};
+
     for (const run of runs) histories[run.runId] = await this.request('/store', { method: 'readEvents', args: [{ runId: run.runId }] });
+
     return { audit: this.audit, logs: this.logs, histories, effects: [...this.effects.entries()], snapshot: await this.snapshot() };
   }
   async close() {
     if (this.directory && this.server?.exitCode === null) {
       try { await writeFile(resolve(this.directory, 'facts.json'), JSON.stringify(await this.facts(), null, 2)); } catch {}
     }
+
     if (this.server && this.server.exitCode === null) {
-      const exited = once(this.server, 'exit'); this.server.kill('SIGTERM');
+      const exited = once(this.server, 'exit');
+
+      this.server.kill('SIGTERM');
       const timer = setTimeout(() => this.server?.kill('SIGKILL'), 5000);
+
       await exited; clearTimeout(timer);
     }
+
     this.server = undefined;
+
     if (this.pgAdmin) {
       if (this.pgDatabase) await this.pgAdmin.query(`drop database if exists ${this.pgDatabase} with (force)`);
+
       await this.pgAdmin.end(); this.pgAdmin = undefined; this.pgDatabase = undefined;
     }
+
     if (this.sink) await new Promise<void>(done => { this.sink!.close(() => done()); this.sink!.closeAllConnections(); });
+
     this.sink = undefined;
+
     // Native histories/audit/process records are the retained evidence. The owned
     // disposable PGlite files are not needed after the server has fully exited.
     if (this.directory) {
       if (!this.evidence) await rm(this.directory, { recursive: true, force: true });
       else await rm(resolve(this.directory, 'db'), { recursive: true, force: true });
     }
+
     this.directory = '';
   }
 }

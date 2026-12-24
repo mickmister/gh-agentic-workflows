@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { disableServicePackages } from '../src/mcp.ts';
 import { auditDynamicImports } from '../closure-audit.ts';
+
 test('precise dynamic closure rejects unknown site and changed reviewed upstream bytes', () => {
   const services = { install(_input: unknown) { throw Error('Unreachable original installer'); } };
+
   disableServicePackages(services);
   assert.throws(() => services.install({ package: 'attacker-package', required: true }), /Dynamic service packages disabled/);
   assert.throws(() => Object.defineProperty(services, 'install', { value() {} }), TypeError);

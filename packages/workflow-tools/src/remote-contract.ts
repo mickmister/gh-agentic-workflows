@@ -1,11 +1,14 @@
 // Browser-safe remote execution contract. No local-host/profile dependency.
 import { z } from 'zod';
 import { stableJson, remoteDigest } from './remote-json.ts';
+
 export { stableJson, remoteDigest } from './remote-json.ts';
 import { remoteScopeFields, validRemoteScope, remoteExecutionId } from './remote-layout.ts';
+
 export { remoteExecutionId, remoteRecordPrefix, remoteRecordKey, remoteScopeIdentity, sameRemoteScope } from './remote-layout.ts';
 export { sourceSubmission, submissionIdentity, bundleReview, type SourceSubmission } from './source-submission.ts';
 import { intent, name, pin, repository, commit, path, resolved, receipt } from './contracts.ts';
+
 export const remoteTools = ['workflow_list', 'workflow_describe', 'workflow_validate', 'workflow_run', 'workflow_status', 'workflow_evidence', 'workflow_read', 'workflow_write', 'workflow_publish'] as const;
 export const threadContext = z.strictObject({
   // Logical identity survives storage import; no storage locator or document snapshot.
@@ -31,10 +34,15 @@ export const remoteSpecification = z.strictObject({
   thread: threadContext.optional(), execution: remoteExecutionSettings.optional(),
 }).superRefine((value, context) => {
   if (stableJson(value.intent) !== stableJson(value.resolved.intent)) context.addIssue({ code: 'custom', message: 'Resolved intent mismatch' });
+
   if (stableJson(value.runtime) !== stableJson(value.resolved.runtime) || stableJson(value.definition) !== stableJson(value.resolved.definition)) context.addIssue({ code: 'custom', message: 'Resolved pins mismatch' });
+
   if (new Set(value.resources.map(item => item.path)).size !== value.resources.length) context.addIssue({ code: 'custom', message: 'Duplicate/ambiguous resource path' });
+
   if (value.execution?.adapter === 'native-read' && value.resolved.sources.length !== 0) context.addIssue({ code: 'custom', message: 'Read-only native graph cannot carry source effects' });
+
   if (value.execution?.adapter === 'git-development' && value.resolved.sources.length === 0) context.addIssue({ code: 'custom', message: 'Git development requires source members' });
+
   if (value.execution && (new Set(value.execution.sources.map(item => item.member)).size !== value.execution.sources.length || value.execution.sources.length !== value.resolved.sources.length
     || value.execution.sources.some(item => !value.resolved.sources.some(source => source.repo === item.member && source.repository === item.repository)))) context.addIssue({ code: 'custom', message: 'Native execution source settings mismatch' });
 });
@@ -46,10 +54,14 @@ export type RemoteSpecification = z.infer<typeof remoteSpecification>;
 export type RemoteRecord = z.infer<typeof remoteRecord>;
 export type RemoteVersioned = { value: RemoteRecord; version: string };
 export type RemoteThread = z.infer<typeof threadContext>;
+
 export async function validateRemoteRecord(raw: unknown): Promise<RemoteRecord> {
   const value = remoteRecord.parse(raw), spec = value.specification;
+
   if (spec.workspaceBinding && (value.installationId !== undefined || spec.workspaceBinding.workspaceRef !== value.workspaceRef || spec.workspaceBinding.engagement !== value.engagement)) throw Error('Admitted workspace identity mismatch');
+
   if (value.id !== await remoteExecutionId({ ...value, workspace: spec.intent.workspace }, spec.intent.key) || value.specDigest !== await remoteDigest(spec)
     || value.receipt.id !== value.id || value.receipt.workspace !== spec.intent.workspace || stableJson(value.receipt.resolved) !== stableJson(spec.resolved)) throw Error('Remote record integrity mismatch');
+
   return value;
 }

@@ -19,6 +19,7 @@ export function runSourceGit(directory: string, args: string[], signal: AbortSig
   signal.throwIfAborted();
   const argv = ['--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + devNull,
     '-c', 'protocol.allow=never', '-C', directory, ...args];
+
   return new Promise((resolve, reject) => {
     const child = spawn('git', argv, { detached: process.platform !== 'win32',
       env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LC_ALL: 'C',
@@ -26,17 +27,24 @@ export function runSourceGit(directory: string, args: string[], signal: AbortSig
         GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let failed = false, failure: unknown, killTimer: ReturnType<typeof setTimeout> | undefined;
     const chunks: Buffer[][] = [[], []], sizes = [0, 0];
+
     const kill = (kind: NodeJS.Signals) => {
       try { if (child.pid) process.platform === 'win32' ? child.kill(kind) : process.kill(-child.pid, kind); } catch { /* already exited */ }
     };
+
     const stop = (reason: unknown) => {
       if (!failed) { failed = true; failure = reason; }
+
       kill('SIGTERM');
+
       if (!killTimer) { killTimer = setTimeout(() => kill('SIGKILL'), 250); killTimer.unref(); }
     };
+
     const abort = () => stop(signal.reason);
+
     for (const [index, stream] of [child.stdout, child.stderr].entries()) stream.on('data', (chunk: Buffer) => {
       sizes[index] += chunk.length;
+
       if (sizes[index] > 1_000_000) stop(new Error('Git output exceeded 1000000 byte bound'));
       else chunks[index].push(chunk);
     });
@@ -45,12 +53,15 @@ export function runSourceGit(directory: string, args: string[], signal: AbortSig
       // close establishes direct-child closure only. Kill any remaining group
       // members before settling; orphan reaping is asynchronous and OS-owned.
       if (failed) kill('SIGKILL');
+
       clearTimeout(killTimer); signal.removeEventListener('abort', abort);
+
       if (failed) reject(failure);
       else if (code !== 0) reject(new SourceGitError('Git command failed', argv, code, termination, Buffer.concat(chunks[1]).toString('utf8')));
       else resolve(Buffer.concat(chunks[0]).toString('utf8').trim());
     });
     signal.addEventListener('abort', abort, { once: true });
+
     if (signal.aborted) abort();
   });
 }

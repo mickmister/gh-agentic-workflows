@@ -9,20 +9,28 @@ test("production native prompt deadlines cannot silently restore Spec Kit's five
   const names = ["development", "development-review", "goals-intake", "setup", "goals", "questions", "research", "handoff", "workspace", "worker"];
   const definitions = [...names.map(name => `../../../agent-workflows/qrspi/${name}.yml`), "../../../agent-workflows/review.yml", "../../../agent-workflows/bundle-review.yml"];
   const prompts: any[] = [];
+
   const visit = (node: any) => {
     if (!node || typeof node !== "object") return;
+
     if (node.type === "prompt" || node.type === "shell" && node.run?.endsWith("run-pi")) prompts.push(node);
+
     Object.values(node).forEach(visit);
   };
+
   for (const definition of definitions) {
     const start = prompts.length;
+
     visit(parse(await readFile(new URL(definition, import.meta.url), "utf8")));
     assert(prompts.length > start, definition);
   }
+
   assert(prompts.every(step => step.timeout === executionBudgetSeconds));
   const actions = parse(await readFile(new URL("../../../.github/workflows/development-process.yml", import.meta.url), "utf8"));
+
   for (const job of Object.values(actions.jobs) as any[]) assert.equal(job["timeout-minutes"] * 60, executionBudgetSeconds);
   const setup = parse(await readFile(new URL("../../../.github/workflows/workspace-setup.yml", import.meta.url), "utf8"));
+
   assert.equal(setup.jobs.setup["timeout-minutes"] * 60, executionBudgetSeconds);
   assert.equal(setup.jobs.setup.steps.find((step: any) => step.id === "author").env.WORKFLOW_MODEL_METADATA, "${{ vars.WORKFLOW_MODEL_METADATA }}");
   assert.equal(executionTimeoutMs(), executionBudgetSeconds * 1000);
@@ -32,6 +40,7 @@ test("production native prompt deadlines cannot silently restore Spec Kit's five
 
 test("model-specific operator metadata is validated and never claimed as provider discovery", () => {
   const configuration = JSON.stringify({ first: { contextWindow: 64000, maxTokens: 8192, reasoning: true }, second: { contextWindow: 32000, maxTokens: 4096, reasoning: false } });
+
   assert.deepEqual(modelPolicy("first", configuration), { source: "operator-configured", definition: { id: "first", name: "first", input: ["text"], contextWindow: 64000, maxTokens: 8192, reasoning: true } });
   assert.equal(modelPolicy("second", configuration).definition.maxTokens, 4096);
   assert.equal(modelPolicy("not-configured", configuration).source, "compatibility-default-unverified");

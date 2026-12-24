@@ -14,10 +14,12 @@ test("retired checkpoints cannot silently migrate to the only supported executio
 test("supported toolchain pins match the lock and entry has one execution path", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
   const lock = parse(readFileSync("pnpm-lock.yaml", "utf8").split(/^---$/m).at(-1)!);
+
   for (const name of ["@earendil-works/pi-coding-agent", "@mickmister/nugs"]) {
     assert.match(pkg.dependencies[name], /^\d+\.\d+\.\d+$/);
     assert.equal(lock.importers['.'].dependencies[name].version.split('(')[0], pkg.dependencies[name]);
   }
+
   for (const path of ["main.ts", "dispatch.ts", "pi-tools.ts", "execution-backend.ts", "../qrspi-runtime/package.json",
     "../workflows/qrspi-goals.yml"])
     assert.equal(existsSync(path), false, path);

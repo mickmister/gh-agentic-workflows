@@ -14,18 +14,23 @@ import { ExecutionEvidence } from "./execution-evidence.ts";
 import { saveTerminalEvidence } from "../../../packages/workflow-runtime/src/terminal-evidence.ts";
 
 const env = process.env, home = env.WORKFLOW_HOME!;
+
 assert(home && /^processes\/[a-f0-9]{64}\/setup\/[a-f0-9-]{36}$/.test(env.SETUP_LAUNCH ?? ""), "Invalid setup launch");
 const store = new PrivateStore(), github = new GitHub(), key = env.SETUP_LAUNCH!;
 const request = await store.read(`${key}/request.json`);
+
 assert(request && request.value.schemaVersion === 1 && request.value.engineSha === env.GITHUB_SHA && request.value.launch === env.SETUP_LAUNCH_ID &&
   request.value.engineRepository === env.GITHUB_REPOSITORY, "Setup launch/engine mismatch");
 const launch = request.value;
 const evidence = new ExecutionEvidence(launch.binding, `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`,
   (suffix, value) => store.put(`${key}/execution/${env.GITHUB_RUN_ID}/${env.SETUP_COMMAND}/${suffix}`, value, { create: true }));
+
 try {
   if (env.SETUP_COMMAND === "author") {
     assert(await store.admit(`${key}/author-admission.json`, { run: env.GITHUB_RUN_ID, outcome: "admitted-uncertain" }), "Setup author already admitted; reconcile instead of replay");
-    const docsRoot = join(home, "documents"); mkdirSync(docsRoot, { recursive: true });
+    const docsRoot = join(home, "documents");
+
+    mkdirSync(docsRoot, { recursive: true });
     const docs = new Documents(docsRoot, launch.binding.workspace);
     const workspace = await checkoutWorkspace(home, docs, github, launch.binding.workspace, launch.members, launch.manifest);
     const sources = new Sources(workspace.root, home, workspace.members, github, false, `setup-${launch.launch}`);
@@ -37,22 +42,29 @@ try {
         worker: { id: "recipe", role: "setup-author", task: task.id, access: "read", prompt: launch.prompt } }, parent,
       (id, value) => saveTerminalEvidence(store, `${key}/private/${id}.json`, value, "session"),
       value => store.put(`${key}/sessions/${value.id}.json`, value), evidence);
+
     assert(typeof result.reason === "string", "Setup specialist must explain recipe");
     validateSetupAction(result.action);
     assert(!/uses:\s*["']?\.\//.test(result.action), "Setup has undeclared local dependencies");
     const path = `.agentic/setups/${launch.launch}`;
-    const dir = join(sources.directory(task), path); mkdirSync(dir, { recursive: true });
+    const dir = join(sources.directory(task), path);
+
+    mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "action.yml"), result.action);
     const publisher = new Sources(workspace.root, home, workspace.members, github, true, sources.process, sources.tasks);
+
     await publisher.call({ operation: "commit", task: task.id, paths: [`${path}/action.yml`], message: "chore(agentic): add project setup candidate" });
     const selection = { member: launch.member, commit: publisher.get(task.id).commit, path };
-    const slot = resolve(".agentic/active-setup"); mkdirSync(slot, { recursive: true }); writeFileSync(join(slot, "action.yml"), result.action);
+    const slot = resolve(".agentic/active-setup");
+
+    mkdirSync(slot, { recursive: true }); writeFileSync(join(slot, "action.yml"), result.action);
     appendFileSync(env.GITHUB_ENV!, `WORKSPACE_ROOT=${workspace.root}\n`);
     localState(home, { selection, reason: result.reason });
     await store.put(`${key}/candidate.json`, { selection, reason: result.reason, run: env.GITHUB_RUN_ID }, { create: true });
   } else {
     assert(env.SETUP_COMMAND === "finish", "Unknown setup command");
     const candidate = localState(home);
+
     await store.put(`${key}/result.json`, { ...candidate, outcome: env.SETUP_OUTCOME, validated: env.SETUP_OUTCOME === "success", run: env.GITHUB_RUN_ID }, { create: true });
     assert(env.SETUP_OUTCOME === "success", "Setup validation failed");
     await store.put(`${key}/author-admission.json`, { run: env.GITHUB_RUN_ID, outcome: "settled" });

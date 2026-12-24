@@ -6,6 +6,7 @@ const path = Type.Union([Type.Literal("plan.md"), Type.Literal("slug.ts"), Type.
 const empty = Type.Object({}, { additionalProperties: false });
 const source = <T extends string, A extends ReturnType<typeof Type.Object>>(operation: T, args: A) =>
   Type.Object({ area: Type.Literal("source"), operation: Type.Literal(operation), args }, { additionalProperties: false });
+
 // Historical fixture protocol: content/write and commit, not production text/write
 // or git-commit. Role and state-dependent authority is still checked by SmokeTools.
 export const smokeWorkspaceSchema = Type.Union([

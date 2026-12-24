@@ -13,17 +13,23 @@ function fixture() {
   const values = new Map<string, any>([[active.admission, admission], [`${key}/private/error-123-1-open.json`,
     { message: "Command failed: nugs beads sync --root /bound/workspace\nno workspace attachment for this directory" }]]);
   const store = { read: async (k: string) => values.has(k) ? { value: values.get(k), etag: "etag" } : undefined,
-    put: async (k: string, v: any, condition?: any) => { assert(condition?.create && !values.has(k)); values.set(k, v); return { value: v, etag: "etag" }; } };
+    put: async (k: string, v: any, condition?: any) => { assert(condition?.create && !values.has(k)); values.set(k, v);
+
+      return { value: v, etag: "etag" }; } };
   const run = { status: "completed", conclusion: "failure", run_attempt: 1, path: ".github/workflows/qrspi-process.yml" };
-  const github = { token: async (_repo: string, access?: string) => { assert.equal(access, "inspect"); return "token"; }, api: async () => run };
+  const github = { token: async (_repo: string, access?: string) => { assert.equal(access, "inspect");
+
+      return "token"; }, api: async () => run };
   const evidence: any = { evidenceAvailable: true, lastStage: "native-workspace-restore", counts: { stage: 7 }, sessions: [],
     nativeRows: 0, otel: { spans: 0 }, operationCounts: {} };
   const call = () => reconcileInitialization(env, store, github, binding, key, active, (async () => evidence) as any);
+
   return { binding, key, env, active, values, run, evidence, admission, call };
 }
 
 test("explicit verified initialization recovery retains original admission and records one operator receipt", async () => {
   const f = fixture();
+
   assert.equal(await f.call(), true);
   assert.equal(f.values.get(f.active.admission), f.admission);
   assert.equal(f.values.get(`${f.key}/reconciliations/123.json`).operator, "github:42");
@@ -43,7 +49,9 @@ test("recovery refuses uncertain evidence, prior process state, active runs, and
     (f: ReturnType<typeof fixture>) => { f.evidence.otel.spans = 1; },
     (f: ReturnType<typeof fixture>) => { f.values.delete(`${f.key}/private/error-123-1-open.json`); },
   ]) {
-    const f = fixture(); alter(f);
+    const f = fixture();
+
+    alter(f);
     await assert.rejects(f.call());
     assert(!f.values.has(`${f.key}/reconciliations/123.json`));
   }

@@ -3,6 +3,7 @@ import { createMcpServer } from 'devframe/adapters/mcp';
 import { disableServicePackages, workflowMcpProjection } from './mcp.ts';
 import type { ContextFactory } from './definitions.ts';
 import { remoteTools } from './remote-contract.ts';
+
 export async function connectRemoteStdio(contextFor: ContextFactory) {
   const projected = workflowMcpProjection(contextFor, remoteTools);
   const handle = await createMcpServer({ id: 'remote-workflows', version: '0.0.0', name: 'Remote workflows',
@@ -13,6 +14,7 @@ export async function connectRemoteStdio(contextFor: ContextFactory) {
       projected.setup(ctx);
     } }, { transport: 'stdio', exposeSharedState: false,
     invokeTool: call => projected.invokeTool(call) });
+
   return { async stop() {
     projected.shutdown.abort(Error('Remote stdio closing'));
     await handle.stop();

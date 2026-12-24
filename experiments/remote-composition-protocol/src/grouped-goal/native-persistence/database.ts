@@ -10,19 +10,26 @@ export interface NativeNamespace {
   tenants: ReadonlyArray<string> | ((tenantId: string) => boolean);
   pollMs?: number;
 }
+
 export function identifier(value: string): string {
   if (!/^[a-z_][a-z0-9_]{0,62}$/.test(value)) throw new TypeError('Unsafe PostgreSQL identifier');
+
   return `"${value}"`;
 }
+
 export function json(value: unknown): string {
   // Match native JSON-copy behavior, including top-level undefined rejection.
   const text = JSON.stringify(value);
+
   JSON.parse(text as string);
+
   return text;
 }
+
 export function milliseconds(value: number, zero = false): void {
   if (!Number.isFinite(value) || (zero ? value < 0 : value <= 0)) throw new RangeError('Invalid duration');
 }
+
 export class NativeDatabase {
   readonly pool: Pool;
   readonly schema: string;
@@ -39,9 +46,12 @@ export class NativeDatabase {
     this.authorize = options.authorizeLogId;
     const tenants = options.tenants;
     const allowed = typeof tenants === 'function' ? tenants : new Set(tenants);
+
     this.authorizeTenant = typeof allowed === 'function' ? allowed : id => allowed.has(id);
     this.pollMs = options.pollMs ?? 25;
+
     if (!Number.isFinite(this.pollMs) || this.pollMs < 5) throw new RangeError('Invalid polling interval');
+
     this.pool = new Pool(options.pool);
   }
   table(name: string): string { return `${this.schema}.${identifier(name)}`; }
@@ -56,31 +66,39 @@ export class NativeDatabase {
   }
   tenant(id = ''): string {
     this.open();
+
     if (!this.authorizeTenant(id)) throw new Error('Tenant outside admitted namespace');
+
     return id;
   }
   track(dispose: () => void): () => void {
     this.open(); this.disposers.add(dispose);
+
     return () => { dispose(); this.disposers.delete(dispose); };
   }
   /** Admit synchronously before any connection wait; close drains this one lifecycle. */
   async operation<T>(run: () => Promise<T>): Promise<T> {
     this.open();
     this.activeOperations++;
+
     try { return await run(); }
     finally { if (--this.activeOperations === 0) this.drained?.(); }
   }
   async transaction<T>(run: (client: PoolClient) => Promise<T>, readOnly = false): Promise<T> {
     return this.operation(async () => {
     let client: PoolClient | undefined;
+
     try {
       client = await this.pool.connect();
       await client.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       const value = await run(client);
+
       await client.query('COMMIT');
+
       return value;
     } catch (error) {
       try { await client?.query('ROLLBACK'); } catch { /* retain original failure */ }
+
       throw error;
     } finally {
       client?.release();
@@ -121,9 +139,11 @@ export class NativeDatabase {
       this.disposers.clear();
       this.closePromise = (async () => {
         if (this.activeOperations) await new Promise<void>(resolve => { this.drained = resolve; });
+
         await this.pool.end();
       })();
     }
+
     return this.closePromise;
   }
 }

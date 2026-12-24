@@ -9,9 +9,12 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assert } from "../../../packages/workflow-runtime/src/validation.ts";
 import { GitHub } from "./github.ts";
+
 const operation = process.argv[2];
+
 if (operation === "storage-target") {
   const url = new URL(process.env.NUGS_STORAGE_URL!);
+
   assert(
     url.protocol === "https:" &&
       url.hostname === "github.com" &&
@@ -23,6 +26,7 @@ if (operation === "storage-target") {
     .replace(/\.git$/, "")
     .split("/")
     .filter(Boolean);
+
   assert(
     parts.length === 2 && parts.every((p) => /^[\w.-]+$/.test(p)),
     "Invalid storage repository",
@@ -39,6 +43,7 @@ if (operation === "storage-target") {
       .split("\n")
       .map((line) => line.split(/=(.*)/s).slice(0, 2)),
   );
+
   if (
     process.argv[3] === "get" &&
     query.protocol === url.protocol.slice(0, -1) &&
@@ -46,6 +51,7 @@ if (operation === "storage-target") {
     query.path === url.pathname.slice(1)
   ) {
     let token: string;
+
     if (process.env.AGENT_APP_ID || process.env.AGENT_APP_PRIVATE_KEY) {
       // Git invokes this helper at use, including from synchronous nugs callers.
       // Do not reuse the token captured before a long-running agent workflow, or
@@ -53,22 +59,26 @@ if (operation === "storage-target") {
       assert(url.protocol === "https:" && url.hostname === "github.com" && !url.port && !url.username && !url.password && !url.search && !url.hash,
         "Expected credential-free GitHub storage URL");
       const repository = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
+
       token = await new GitHub().token(repository, "storage", AbortSignal.timeout(60000));
     } else {
       assert(process.env.NUGS_STORAGE_TOKEN, "Missing storage App token");
       token = process.env.NUGS_STORAGE_TOKEN;
     }
+
     process.stdout.write(
       `username=x-access-token\npassword=${token}\n\n`,
     );
   }
 } else if (operation === "init") {
   const home = resolve(process.env.RUNNER_TEMP!, "qrspi-host");
+
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const helper = `!${process.execPath} --experimental-strip-types ${fileURLToPath(import.meta.url)} credential`;
   // Published nugs removes all GIT_* overrides before invoking Git. HOME is
   // preserved, so credentials must also live at Git's conventional private path.
   const gitconfig = join(home, ".gitconfig");
+
   writeFileSync(
     gitconfig,
     `[credential]\n\tuseHttpPath = true\n\thelper = ${helper}\n[user]\n\tname = QRSPI Hosted\n\temail = qrspi@users.noreply.github.com\n`,
@@ -84,6 +94,7 @@ if (operation === "storage-target") {
   );
   // Source readiness before optional preparation; no app build or native Beads restore is needed for document work.
   const source = join(home, "source");
+
   execFileSync(
     "git",
     ["clone", "--no-hardlinks", "--quiet", process.cwd(), source],

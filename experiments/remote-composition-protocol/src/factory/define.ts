@@ -2,6 +2,7 @@ import { createWorkflow, type StepContext, type StepOptions } from '@tanstack/wo
 import { z } from 'zod';
 import type { AgentHost, Durable } from './api.js';
 import { admit, join, type Call, type Ref } from './protocol.js';
+
 export type Phase<I, O> = (ctx: Durable, occurrence: string, input: I, host: AgentHost) => Promise<O>;
 /** User-facing composition scope. TanStack checkpoint/signal details stay inside the factory. */
 export interface FactoryScope<I> {
@@ -14,6 +15,7 @@ export interface FactoryScope<I> {
   wait<T>(name: string, schema: z.ZodType<T>): Promise<T>;
   effect<T>(key: string, run: (step: StepContext) => T | Promise<T>, options?: StepOptions): Promise<T>;
 }
+
 /** Typed schema validation is explicit even if underlying builder behavior changes. */
 export function defineFactory<I, O>(definition: {
   id: string; version: string; input: z.ZodType<I>; output: z.ZodType<O>;
@@ -30,6 +32,7 @@ export function defineFactory<I, O>(definition: {
       wait: (name, schema) => ctx.waitForEvent(name, { schema }),
       effect: (key, run, options) => ctx.step(key, run, options),
     };
+
     return definition.output.parse(await definition.compose(scope));
   });
 }

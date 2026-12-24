@@ -11,19 +11,24 @@ import { readLaunchConfig } from './launch-config.ts';
 import { assert } from './validation.ts';
 import { configureInferenceRetry, InferenceRetryGate, retryPolicy } from "./inference-retry.ts";
 import { readRetryState, writeRetryState } from "./inference-retry-state.ts";
+
 // Native Spec Kit per-step --model takes precedence over the legacy default.
 const args = process.argv.slice(2), modelIndex = args.indexOf("--model");
 const model = modelIndex >= 0 ? args[modelIndex + 1] : process.env.WORKFLOW_MODEL;
 const policy = modelPolicy(model!), definition = policy.definition;
 const retryFile = await configureInferenceRetry(process.env.PI_CODING_AGENT_DIR!);
+
 await writeFile(join(process.env.PI_CODING_AGENT_DIR!, "model-policy.json"), JSON.stringify(policy), { mode: 0o600 });
 const modelFile = join(process.env.PI_CODING_AGENT_DIR!, "models.json");
 const config = JSON.parse(await readFile(modelFile, "utf8"));
+
 if (!config.providers.hosted.models.some((entry: any) => entry.id === model)) {
   config.providers.hosted.models.push(definition);
   await writeFile(modelFile, JSON.stringify(config), { mode: 0o600 });
 }
+
 const env: NodeJS.ProcessEnv = {};
+
 env.WORKFLOW_INFERENCE_RETRY_POLICY_FILE = retryFile;
 // Scope is host-derived and private; never retain credentials or endpoint text.
 env.WORKFLOW_INFERENCE_RETRY_SCOPE = createHash("sha256").update(JSON.stringify([
@@ -33,11 +38,14 @@ env.WORKFLOW_INFERENCE_RETRY_SCOPE = createHash("sha256").update(JSON.stringify(
 // Validate in the owning launcher too: an extension-load error must never let a
 // corrupt restored budget fall back to unguarded inference.
 const restoredRetry = await readRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE);
+
 if (restoredRetry !== undefined) {
   const gate = new InferenceRetryGate(retryPolicy(), async () => {});
+
   gate.restore(restoredRetry);
   await writeRetryState(process.env.PI_CODING_AGENT_DIR!, env.WORKFLOW_INFERENCE_RETRY_SCOPE, gate.snapshot());
 }
+
 for (const key of [
   "PATH",
   "HOME",
@@ -55,8 +63,11 @@ for (const key of [
   if (process.env[key]) env[key] = process.env[key];
 const nativePolicy = process.env.WORKFLOW_NATIVE_POLICY;
 const native = nativePolicy ? JSON.parse(await readFile(nativePolicy,'utf8')) : null;
+
 if(nativePolicy) env.WORKFLOW_NATIVE_POLICY=nativePolicy;
+
 const launch = process.env.WORKFLOW_LAUNCH_CONFIG ? await readLaunchConfig(process.env.WORKFLOW_LAUNCH_CONFIG) : null;
+
 assert(!(native && launch), 'Native policy cannot be combined with a launch extension');
 assert(!args.some(arg => ['--extension', '-e', '--tools', '--skill', '--provider'].includes(arg) || /^(--extension|--tools|--skill|--provider)=/.test(arg)), 'Launcher arguments cannot widen trusted capabilities');
 assert(!launch || env.WORKFLOW_TOOL_SOCKET && env.WORKFLOW_TOOL_TOKEN, 'Launch extension requires an authenticated tool channel');
@@ -90,6 +101,7 @@ const child = spawn(
 // Keep the wrapper alive until the native child is stopped; otherwise a bounded
 // completion timeout could orphan inference after killing only this wrapper.
 let killTimer: ReturnType<typeof setTimeout> | undefined;
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => {
   child.kill(signal); killTimer ??= setTimeout(() => child.kill("SIGKILL"), 3000);
 });

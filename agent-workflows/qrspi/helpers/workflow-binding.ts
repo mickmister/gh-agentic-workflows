@@ -1,4 +1,5 @@
 import { assert } from "../../../packages/workflow-runtime/src/validation.ts";
+
 export type Pin = {
   resource: string;
   version_kind: "git-blob";
@@ -35,18 +36,23 @@ export type Checkpoint = {
   awaiting: Awaited;
   setup?: unknown;
 };
+
 export function admissionIdentity(receipt?: Receipt) {
   if (!receipt) return { start: true };
+
   const match =
     /^(review-requests\/[A-Za-z0-9][A-Za-z0-9_-]{0,159})\/responses\/[A-Za-z0-9][A-Za-z0-9_-]{0,159}\.json$/.exec(
       receipt.resource,
     );
+
   assert(match, "Invalid response receipt path");
+
   // One admission for the awaited request, not for each retry envelope, snapshot,
   // reviewer or response ID. An uncertain response can never be bypassed by a
   // second submission for the same gate.
   return { request: match[1] };
 }
+
 export function checkScope(
   cp: Checkpoint,
   binding: Binding,
@@ -60,6 +66,7 @@ export function checkScope(
     "Checkpoint binding mismatch",
   );
   const a = cp.awaiting;
+
   assert(
     receipt.resource ===
       `review-requests/${a.requestId}/responses/${response.id}.json`,
@@ -78,6 +85,7 @@ export function checkScope(
     "Wrong workspace/thread/Bead",
   );
   const p = request.process;
+
   assert(
     p?.kind === "qrspi" &&
       p.id === binding.process &&
@@ -109,17 +117,22 @@ export function checkScope(
     "App feature feedback cannot continue content execution",
   );
   const form = response.forms.find((f: any) => samePin(f.dsl, a.form));
+
   if (response.forms.length === 0) {
     assert(response.comments.length || response.progress.length, "Empty submitted feedback");
+
     return { approval: false, response };
   }
+
   assert(
     form && response.forms.length === 1 && ["discussion", "approved-next-steps"].includes(form.intent),
     "Wrong content decision form or intent",
   );
   const decision = form.answers.decision;
+
   // Notes/progress submitted without a decision are discussion, not lost feedback.
   if (decision === undefined) return { approval: false, response };
+
   assert(
     decision &&
       typeof decision === "object" &&
@@ -128,9 +141,12 @@ export function checkScope(
     "Ambiguous decision",
   );
   const approval = decision.approve === true || decision["approve-unverified"] === true;
+
   assert(!approval || (a.approvalOffered && decision[a.approvalChoice ?? "approve"] === true), "Approval was not offered");
+
   return { approval, response }; // Keep ALL choices/notes; never reduce feedback to a top-level intent.
 }
+
 export function samePin(a: any, b: Pin) {
   return (
     a?.resource === b.resource &&

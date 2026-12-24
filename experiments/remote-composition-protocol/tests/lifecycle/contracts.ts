@@ -13,11 +13,13 @@ const graph = { revision: 'one', source, tasks: [{ ref: task, requires: [], outc
 const proposal = { graphRevision: 'one', source, catalogRevision: catalog.revision, rationale: text, units: [{ id: 'A', tasks: [task], workflow: pin, requires: [], rationale: text, input: { source, outcome: text, contextRefs: [] }, resultContract: 'exact-source-check-independent-review/v1' as const }], blocked: [] };
 const view = { goal: 'd'.repeat(64), revision: 0, start, graph, plan: null, units: [] };
 const accepted = validatePlan(view, proposal, catalog);
+
 assert.equal(start.outcome, text);
 assert.equal(accepted.rationale, text);
 assert.equal(accepted.units[0].input.outcome, text);
 assert.equal(accepted.units[0].rationale, text);
 const checks = ['17,000-character authored outcomes and rationales pass all normal schemas'];
+
 for (const [name, raw, context, kind] of [
   ['missing coverage reports a correctable submission error', { ...proposal, units: [] }, catalog, 'submission-error'],
   ['stale graph reports a revision conflict', { ...proposal, graphRevision: 'old' }, catalog, 'revision-conflict'],
@@ -28,8 +30,10 @@ for (const [name, raw, context, kind] of [
     assert.equal(error.diagnostics[0].kind, kind);
     assert(error.diagnostics[0].path.startsWith('$'));
     assert(error.diagnostics[0].action.length > 0);
+
     return true;
   });
   checks.push(name);
 }
+
 console.log(JSON.stringify({ count: checks.length, checks }));

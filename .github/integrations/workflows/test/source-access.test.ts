@@ -7,10 +7,13 @@ test("access diagnostics probe every manifest member after a denied installation
   const result = await inspectSourceAccess(["owner/first", "org/denied", "owner/last"], {
     token: async (repository, access) => {
       calls.push(repository); assert.equal(access, "read");
+
       if (repository === "org/denied") throw Object.assign(new Error("SECRET private provider body"), { $metadata: { httpStatusCode: 404 } });
+
       return "SECRET token";
     },
   });
+
   assert.deepEqual(calls, ["owner/first", "org/denied", "owner/last"]);
   assert.equal(result.results[1].access, "unavailable");
   assert.deepEqual(result.results[1].failure, { category: "http", httpStatus: 404 });

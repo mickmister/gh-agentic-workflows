@@ -17,10 +17,13 @@ const env = {
   INFERENCE_API_KEY: "inference-value", NUGS_STORAGE_URL: "https://user:password@storage.invalid/root",
 };
 const response = (value: unknown) => ({ Body: (async function* () { yield Buffer.from(JSON.stringify(value)); })() });
+
 test("binding digest and exact start/checkpoint/target error names match main", () => {
   const { binding, keys } = target(env);
+
   assert.deepEqual(binding, { workspace: env.REVIEW_WORKSPACE, workspace_ref: "ws-" + "a".repeat(32), process: env.QRSPI_PROCESS, bead: env.BEAD_ID });
   const root = `processes/${digest(binding)}`;
+
   assert.deepEqual(keys, {
     admission: `${root}/admissions/${digest(admissionIdentity())}.json`, checkpoint: `${root}/checkpoint.json`,
     open: `${root}/private/error-44011559637-1-open.json`, work: `${root}/private/error-44011559637-1-work.json`,
@@ -34,7 +37,10 @@ test("reject mismatched seed/workspace, invalid process/bead and unsafe target I
     ...["", "0", "01", "../1", "1\n", "9".repeat(7)].map((TARGET_RUN_ATTEMPT) => ({ TARGET_RUN_ATTEMPT })),
   ]) {
     let calls = 0;
-    await assert.rejects(inspect({ ...env, ...patch }, async () => { calls++; return response({}); }));
+
+    await assert.rejects(inspect({ ...env, ...patch }, async () => { calls++;
+
+      return response({}); }));
     assert.equal(calls, 0);
   }
 });
@@ -44,19 +50,27 @@ test("only four GETs, even with absent, uncertain or unreadable admission; no re
     const output = await inspect(env, async (command) => {
       assert(command instanceof GetObjectCommand);
       commands.push(command);
+
       if (commands.length === 1) {
         if (admission === undefined) throw { name: "NoSuchKey", $metadata: { httpStatusCode: 404 } };
+
         if (admission === "failure") throw new Error("RAW-SECRET https://user:password@private.invalid");
+
         return response({ binding: target(env).binding, outcome: admission });
       }
+
       throw { name: "NoSuchKey", $metadata: { httpStatusCode: 404 } };
     });
+
     assert.equal(commands.length, 4);
     assert.deepEqual(commands.map((c) => c.input), Object.values(target(env).keys).map((key) => ({ Bucket: env.S3_CACHE_BUCKET, Key: `evidence/qrspi-hosted/${key}` })));
     const result = JSON.parse(output);
+
     assert.equal(result.admittedWork, false);
     assert.equal(result.results.admission.existence, admission === undefined ? "absent" : admission === "failure" ? "unknown" : "present");
+
     if (admission && admission !== "failure") assert.equal(result.results.admission.outcome, admission === "made-up" ? "unknown" : admission);
+
     assert(!output.includes("RAW-SECRET"));
   }
 });
@@ -65,11 +79,14 @@ test("checkpoint reports only validated pin refs, not artifacts/setup/native pay
   const output = await inspect(env, async (command) => response(command.input.Key!.endsWith("checkpoint.json") ? {
     binding: target(env).binding, artifacts: { secret: "DO-NOT-PRINT" }, setup: "DO-NOT-PRINT", awaiting: { request: pin, config: pin, artifact: pin, form: pin },
   } : { binding: target(env).binding, outcome: "admitted-uncertain" }));
+
   assert(!output.includes("DO-NOT-PRINT"));
   const cp = JSON.parse(output).results.checkpoint;
+
   assert.equal(cp.existence, "present");
   assert.deepEqual(cp.pins.request, { resource: pin.resource, version: pin.version, snapshot: pin.snapshot });
   const mismatch = JSON.parse(await inspect(env, async () => response({ binding: { wrong: true } })));
+
   assert.equal(mismatch.results.checkpoint.binding, "mismatch-or-invalid");
 });
 test("configured values, URL forms, headers, tokens and JWTs are scrubbed BEFORE bounds", () => {
@@ -81,13 +98,17 @@ test("configured values, URL forms, headers, tokens and JWTs are scrubbed BEFORE
     "Bearer unconfigured-bearer", "Authorization: unconfigured-auth", "Cookie: unconfigured-cookie", "x-api-key=unconfigured-key",
     "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "github_pat_abcdefghijklmnopqrstuvwxyz0123456789", jwt,
   ];
+
   for (const input of inputs) {
     const output = sanitize(`failure ${input} end`, env);
+
     assert(!output.includes(input), `${input} survived`);
     assert(!/unconfigured|username|signed_signature/.test(output), output);
   }
+
   assert(!sanitize("\n::warning::oops\u001b[31m", env).includes("::"));
   const longSecret = "x".repeat(1200) + "secret-suffix";
+
   assert(!sanitize(longSecret, { INFERENCE_API_KEY: longSecret }).slice(0, DESCRIPTION_LIMIT).includes("xxx"));
   assert.equal(sanitize("x".repeat(64_001), env), "Oversized diagnostic description omitted");
   assert(!sanitize("Command failed\nRAW-NATIVE-TRANSCRIPT", env).includes("RAW-NATIVE"));
@@ -96,15 +117,20 @@ test("private execFile error payload is omitted entirely", async () => {
   const diagnosticEnv = { ...env, CF_ACCESS_CLIENT_SECRET: "multiline-secret\nsecret-continuation" };
   const message = `Command failed: nugs open --remote ${env.NUGS_STORAGE_URL}\r\n\r\nStorage refused connection ::error::oops ${env.S3_CACHE_SECRET_ACCESS_KEY} https://user:pass@elsewhere.example/path multiline-secret\nsecret-continuation\nAuthorization: hidden-credential\nRAW-NATIVE-TRANSCRIPT\n::warning::TRANSCRIPT-COMMAND`;
   const output = await inspect(diagnosticEnv, async () => response({ message }));
+
   assert(output.length <= OUTPUT_LIMIT);
+
   for (const kind of ["open", "work"]) {
     const description = JSON.parse(output).results[kind].description;
+
     assert.equal(description, "Private diagnostic retained; raw payload omitted");
     assert(description.length <= DESCRIPTION_LIMIT);
     assert(!/[\r\n]/.test(description));
   }
+
   assert(!/Command failed|Storage refused|configured-secret|user:pass|elsewhere|multiline-secret|secret-continuation|hidden-credential|RAW-NATIVE|TRANSCRIPT-COMMAND|::/.test(output));
   const bounded = sanitize(`Command failed: nugs ${"x".repeat(2000)}\nFailure reason ${"y".repeat(2000)}\nOMIT-ME`, env);
+
   assert.match(bounded, /\[stderr\] Failure reason/);
   assert(bounded.length <= DESCRIPTION_LIMIT);
   assert(!bounded.includes("OMIT-ME"));
@@ -113,24 +139,32 @@ test("private execFile error payload is omitted entirely", async () => {
 });
 test("retained message is bounded; no raw-error fallback on SDK/body/JSON failures", async () => {
   const output = await inspect({ ...env, S3_CACHE_PATH_STYLE: "true" }, async () => response({ message: "a".repeat(10000) + env.S3_CACHE_SECRET_ACCESS_KEY }));
+
   assert(Buffer.byteLength(output) <= OUTPUT_LIMIT);
   for (const kind of ["open", "work"]) assert(JSON.parse(output).results[kind].description.length <= DESCRIPTION_LIMIT);
+
   for (const failure of [403, 500, 429, 0]) {
     const text = await inspect(env, async () => { throw { message: "RAW-ERROR", name: "RAW-ERROR", $metadata: { httpStatusCode: failure } }; });
+
     assert(!text.includes("RAW-ERROR"));
     assert.equal(JSON.parse(text).results.open.existence, "unknown");
   }
+
   const broken = await inspect(env, async () => ({ Body: (async function* () { yield Buffer.from("RAW-ERROR not json"); })() }));
+
   assert(!broken.includes("RAW-ERROR"));
   assert.equal(JSON.parse(broken).results.open.existence, "present");
   const noMessage = await inspect(env, async () => response({ prompt: "RAW-PROMPT", native: "RAW-NATIVE", message: { secret: "RAW-PAYLOAD" } }));
+
   assert(!/RAW-/.test(noMessage));
 });
 test("manual workflow uses pinned official tools, frozen lock, trusted seed and no process capabilities", () => {
   const raw = readFileSync(new URL("../../../.github/workflows/qrspi-inspect.yml", import.meta.url), "utf8");
   const workflow = parse(raw);
+
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
   const steps = workflow.jobs.inspect.steps;
+
   assert.equal(steps[0].uses, "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683");
   assert.equal(steps[1].uses, "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020");
   assert.equal(steps[1].with["node-version"], "22.23.4");
@@ -139,9 +173,11 @@ test("manual workflow uses pinned official tools, frozen lock, trusted seed and 
   assert.equal(steps[4].env.NUGS_WORKSPACE_SEED, "${{ vars.NUGS_WORKSPACE_SEED }}");
   assert(!/create-github-app-token|AGENT_APP_PRIVATE_KEY|upload-artifact|main\.ts|bootstrap\.ts|workflow_call/.test(raw));
   const source = readFileSync(new URL("../../../agent-workflows/qrspi/helpers/inspect.ts", import.meta.url), "utf8");
+
   assert(!/PutObjectCommand|DeleteObjectCommand|\.admit\(|\.put\(|console\.(?:log|error)\(error/.test(source));
   assert.match(source, /maxAttempts: 1/);
   const cli = spawnSync(process.execPath, ["--import", "tsx", new URL("../../../agent-workflows/qrspi/helpers/inspect.ts", import.meta.url).pathname], { env: { ...process.env, NUGS_WORKSPACE_SEED: "RAW-INVALID-SEED", REVIEW_WORKSPACE: "bad" }, encoding: "utf8" });
+
   assert.equal(cli.status, 1);
   assert(!cli.stderr.includes("RAW-INVALID-SEED"));
   assert(!cli.stderr.includes("SyntaxError"));

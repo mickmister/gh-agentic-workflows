@@ -20,17 +20,22 @@ test("read-only inspection accounts for interrupted native sessions and redacts 
   ]);
   const reads: string[] = [];
   const store = { prefix: "fixture/", bucket: "fixture", read: async (name: string) => {
-    assert(name.startsWith(`${key}/`)); reads.push(name); const value = saved.get(name.slice(key.length + 1)); return value ? { value } : undefined;
+    assert(name.startsWith(`${key}/`)); reads.push(name); const value = saved.get(name.slice(key.length + 1));
+
+      return value ? { value } : undefined;
   }, client: { send: async (command: any) => {
     assert.equal(command.constructor.name, "ListObjectsV2Command");
     assert.equal(command.input.Prefix, `fixture/${key}/evidence/`);
+
     return { Contents: [{ Key: `fixture/${key}/evidence/chunks/000001.json` }] };
   } } };
   let observed: readonly any[] = [];
   const result = await inspectDevelopment(store as any, key, binding, events => { observed = events; });
+
   assert.equal(observed.length, 2);
   assert.match(observed[1].data.privateError.message, /private-provider-and-shell-output/);
   const agent = result.agents[0] as any;
+
   assert.equal(agent.evidence, "interrupted-archive");
   assert.equal(agent.assistantMessages, 1);
   assert.equal(agent.assistantOutcomes[0].errorKind, "rate-limit");
@@ -40,8 +45,10 @@ test("read-only inspection accounts for interrupted native sessions and redacts 
   assert.equal(JSON.stringify(result).includes(secret), false);
   assert.equal(developmentFailure(secret), "unknown");
   const chunk = saved.get("evidence/chunks/000001.json") as any;
+
   chunk.events[1].sequence = 3;
   let invalidObserved = false;
+
   await assert.rejects(inspectDevelopment(store as any, key, binding, () => { invalidObserved = true; }), /sequence missing/);
   assert.equal(invalidObserved, false, "Invalid evidence must not reach the proof observer");
 });

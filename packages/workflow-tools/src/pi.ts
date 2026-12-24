@@ -10,11 +10,14 @@ export function createPiTools(contextFor: ContextFactory, allowed: readonly Tool
     executionMode: 'sequential' as const,
     async execute(callId: string, raw: unknown, signal?: AbortSignal) {
       const combined = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
+
       try {
         const result = await invoke(await contextFor(callId, combined), definition.name, raw);
+
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], structuredContent: result, details: {}, isError: false };
       } catch (error) { return { ...failure(error), details: {} }; }
     },
   }));
+
   return { tools, dispose: () => lifetime.abort() };
 }

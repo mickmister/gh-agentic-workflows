@@ -18,6 +18,7 @@ export const policies = z.strictObject({
   workflowPublication: z.enum(['explicit', 'pull-request', 'automatic']).default('explicit'),
 });
 export type Policies = z.infer<typeof policies>;
+
 export function resolvePolicies(installation: Partial<Policies>, deployment: Partial<Policies> = {}): Policies {
   return policies.parse({ ...installation, ...deployment });
 }
@@ -60,5 +61,6 @@ export async function sourceVectorDigest(workspace: string, vector: z.infer<type
   const members = sourceVector.parse(vector).sort((a, b) => a.repo < b.repo ? -1 : a.repo > b.repo ? 1 : 0);
   const stable = members.map(member => [member.repo, member.repository, member.base ?? null, member.commit]);
   const bytes = new TextEncoder().encode(JSON.stringify([name.parse(workspace), stable]));
+
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
 }

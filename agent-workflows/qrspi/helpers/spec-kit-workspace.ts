@@ -15,6 +15,7 @@ export async function specKitWorkspaceTurn(home: string, prompt: string, d: Omit
   assert(!d.sources.writable && !d.worker && !d.preparation, "Canonical phase entry is source-disabled parent work");
   const controller = new AbortController(), signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   const active = new Set<Promise<unknown>>();
+
   try {
     return await specKitTurn(home, prompt, { ...d, signal, dispatch: async (work, ownerSignal) => {
       assert(work.promptFiles?.length, "Native worker needs canonical prompt file references");
@@ -23,9 +24,12 @@ export async function specKitWorkspaceTurn(home: string, prompt: string, d: Omit
       const workerSignal = ownerSignal ? AbortSignal.any([signal, ownerSignal]) : signal;
       const pending = specKitTurn(workerHome, work.prompt, { ...d, worker: work, signal: workerSignal, setup: undefined, approve: undefined }, session,
         archive, record, evidence, { signal: workerSignal, timeoutMs: options.workerTimeoutMs, definition: "worker" });
+
       active.add(pending);
+
       try {
         const result = await pending;
+
         return { sessionId: session.id, parentSessionId: parent.id, report: result.report, nativeVerified: true, phaseApproval: false };
       } catch (error) { throw Object.assign(new Error("Canonical worker failed; inspect retained native evidence", { cause: error }), { sessionId: session.id }); }
       finally { active.delete(pending); await rm(workerHome, { recursive: true, force: true }); }

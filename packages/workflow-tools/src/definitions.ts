@@ -3,27 +3,35 @@ import { z } from 'zod';
 import { name, pin, path, commit, repository, jsonObject, intent, descriptor, resolved, receipt, handle } from './contracts.ts';
 import { agentResultInput, agentResultDescription, ResultValidationError } from './agent-result.ts';
 import { agentInvocationInput, agentInvocationOutput } from './agent-invocation-contract.ts';
+
 export class CapabilityError extends Error {}
 export type Invocation = { actor: string; nativeWorkflow?: { execution: string }; callId: string; signal: AbortSignal;
   authorize(tool: string, input: Record<string, unknown>): Promise<void>;
   services: Record<string, (input: Record<string, unknown>, context: Invocation) => Promise<unknown>>;
 };
 const define = createDefineWrapperWithContext<Invocation>();
+
 function capability<N extends string>(id: N, description: string, input: z.ZodObject, output: z.ZodObject, effect: 'read' | 'action') {
   return define({ name: id, type: effect === 'read' ? 'query' : 'action', args: [input] as const, returns: output,
     agent: { title: id.replaceAll('_', ' '), description, safety: effect },
     setup(context) { return { async handler(raw: Record<string, unknown>) {
       context.signal.throwIfAborted();
       const value = input.parse(raw);
+
       if (!context.actor || !context.callId) throw new CapabilityError('Unbound invocation');
+
       if (id === 'agent_invoke' && (!context.nativeWorkflow || context.nativeWorkflow.execution !== value.execution_ref)) throw new CapabilityError('Native workflow host context required');
+
       await context.authorize(id, value); context.signal.throwIfAborted();
       const service = context.services[id];
+
       if (!service) throw new CapabilityError('Capability is not configured');
+
       return output.parse(await service(value, context));
     } }; },
   });
 }
+
 const selected = z.strictObject({ workspace: name, workflow: name });
 const draft = z.strictObject({ workspace: name, repo: name, branch: z.string().min(1).max(200), commit, files: z.array(path), diff: z.string() });
 // Flat protocol, mutually exclusive draft/intent fields.
@@ -37,6 +45,7 @@ const validationOutput = z.strictObject({ valid: z.literal(true), resolved: reso
 }).refine(value => value.resolved !== undefined ? value.draft === undefined && value.definition === undefined : value.draft !== undefined);
 const registration = z.strictObject({ descriptor: descriptor.omit({ definition: true }), definition: path, resources: z.array(path),
   execution: z.strictObject({ adapter: z.literal('native-read'), capabilities: z.array(z.literal('agent-invoke')).max(1) }) });
+
 export const definitions = [
   capability('agent_invoke', 'Internal native-workflow-only single agent turn. Stable identities and session references do not grant tool authority. Not available to ordinary workers.', agentInvocationInput, agentInvocationOutput, 'action'),
   capability('agent_result_submit', agentResultDescription, z.fromJSONSchema({ ...agentResultInput, required: [...agentResultInput.required] }) as z.ZodObject,
@@ -65,12 +74,21 @@ export const definitions = [
 ] as const;
 export type ToolName = typeof definitions[number]['name'];
 export type ContextFactory = (callId: string, signal: AbortSignal) => Promise<Invocation>;
-export function definitionFor(name: string) { const definition = definitions.find(value => value.name === name); if (!definition) throw new CapabilityError('Unknown capability'); return definition; }
+
+export function definitionFor(name: string) { const definition = definitions.find(value => value.name === name);
+
+  if (!definition) throw new CapabilityError('Unknown capability');
+
+  return definition; }
+
 export async function invoke(context: Invocation, tool: string, raw: unknown): Promise<z.infer<typeof jsonObject>> {
   const definition = definitionFor(tool), collector = new RpcFunctionsCollectorBase<Record<string, (input: unknown) => Promise<unknown>>, Invocation>(context);
+
   collector.register(definition); const handler = await collector.getHandler(definition.name);
+
   return jsonObject.parse(await handler(raw));
 }
+
 export function failure(error: unknown) {
   return { content: [{ type: 'text' as const, text: error instanceof CapabilityError || error instanceof ResultValidationError ? error.message
     : error instanceof Error && error.name === 'AbortError' ? 'Invocation cancelled; inspect retained effects before any retry'

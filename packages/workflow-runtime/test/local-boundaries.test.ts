@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readPrivateFile, readPrivateChunks, canonicalDirectory, validateLocalRoots } from '../src/local-files.ts';
 import { sourceNetworkEnvironment } from '../src/local-network.ts';
+
 test('actual private evidence paths deny symlink, hardlink, traversal and overlapping roots', async () => {
   const root = await mkdtemp(join(tmpdir(), 'local-boundary-')), signal = AbortSignal.timeout(5000);
+
   try {
     await writeFile(join(root, 'result.json'), 'private');
     assert.equal((await readPrivateFile(root, 'result.json', signal, 100)).toString(), 'private');
@@ -22,19 +24,26 @@ test('actual private evidence paths deny symlink, hardlink, traversal and overla
 });
 test('unlimited transcript reads still reject cancellation and change during read', async () => {
   const root = await mkdtemp(join(tmpdir(), 'transcript-change-'));
+
   try {
-    const file = join(root, 'session.jsonl'); await writeFile(file, Buffer.alloc(200000));
+    const file = join(root, 'session.jsonl');
+
+    await writeFile(file, Buffer.alloc(200000));
     const chunks = readPrivateChunks(root, 'session.jsonl', new AbortController().signal, Infinity);
+
     assert.equal((await chunks.next()).done, false);
     await writeFile(file, 'changed');
     await assert.rejects(async () => { for await (const _ of chunks) {} }, /changed/);
-    const canceled = new AbortController(); canceled.abort(Error('canceled'));
+    const canceled = new AbortController();
+
+    canceled.abort(Error('canceled'));
     await assert.rejects(readPrivateFile(root, 'session.jsonl', canceled.signal, Infinity), /canceled/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 test('explicit source network authority contains no ambient storage/inference/check environment', () => {
   const source = { repository: 'test/source', branch: 'allowed' }, grant = { ...source, tokenVariable: 'SOURCE_TOKEN' };
   const value = sourceNetworkEnvironment(grant, source, { SOURCE_TOKEN: 'private-fixture', AWS_SECRET_ACCESS_KEY: 'never', OPENAI_API_KEY: 'never', PATH: 'ambient' });
+
   assert.deepEqual(Object.keys(value).sort(), ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_VALUE_1']);
   assert.equal(value.GIT_CONFIG_KEY_0, 'http.https://github.com/test/source.git.extraHeader');
   assert.throws(() => sourceNetworkEnvironment(grant, { ...source, branch: 'foreign' }, { SOURCE_TOKEN: 'token' }), /grant/);

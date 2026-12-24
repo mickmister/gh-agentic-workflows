@@ -6,14 +6,17 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Documents, publish, protocol } from "./documents.ts";
 import { config } from "./methodology.ts";
+
 test(
   "published nugs really pins/restores authored config/artifacts and production CLI publishes immutable review",
   { skip: !process.env.GITHUB_ULTIMATE_ROOT },
   async () => {
     const previous = { ...process.env };
     const temp = mkdtempSync(join(tmpdir(), "qrspi-nugs-test-"));
+
     try {
       const bin = resolve("node_modules/.bin");
+
       Object.assign(process.env, {
         HOME: join(temp, "home"),
         XDG_CONFIG_HOME: join(temp, "config"),
@@ -24,9 +27,11 @@ test(
         REVIEW_APP_URL: "https://example.invalid",
       });
       const remote = join(temp, "storage.git");
+
       process.env.NUGS_STORAGE_URL = remote;
       execFileSync("git", ["init", "--bare", "--quiet", remote]);
       const root = join(temp, "workspace");
+
       mkdirSync(root);
       const docs = new Documents(root, "test");
       const context = {
@@ -34,6 +39,7 @@ test(
         workspace_ref: "ws-" + "1".repeat(32),
         engagement: "test",
       };
+
       docs.ready({
         ...context,
         schema_version: 1,
@@ -46,12 +52,14 @@ test(
         prefix + "goals.md",
         "---\nstatus: draft\n---\n# Goals\n",
       );
+
       assert.equal(await docs.pin(configPin), config("full", "test"));
       const revised = await docs.save(
         prefix + "goals.md",
         "---\nstatus: draft\n---\n# Revised goals\n",
         artifact,
       );
+
       assert.equal(
         await docs.pin(artifact),
         "---\nstatus: draft\n---\n# Goals\n",
@@ -105,21 +113,26 @@ test(
         ],
       };
       const p = await protocol(process.env.GITHUB_ULTIMATE_ROOT!);
+
       p.parseReviewRequest(JSON.stringify(request));
       const publication = await publish(
         process.env.GITHUB_ULTIMATE_ROOT!,
         docs,
         request,
       );
+
       assert.ok(
         publication.link.includes("version=" + publication.pin.version),
       );
       const read = p.parseReviewRequest(await docs.pin(publication.pin));
+
       assert.equal(read.process.config.version, configPin.version);
       // A fresh unattached local directory can read the SAME historical pins.
       const freshRoot = join(temp, "fresh");
+
       mkdirSync(freshRoot);
       const fresh = new Documents(freshRoot, "test");
+
       fresh.ready(context);
       assert.equal(
         await fresh.pin(artifact),
@@ -137,12 +150,14 @@ test(
       const enriched = await docs.save(body.resource, "# Delivered fixture\n\nSemantic interview with explicit evidence gaps.\n", body);
       const amended = { ...development, revision_id: "revision-two", members: [{ ...development.members[0], target: enriched }] };
       const complete = await publish(process.env.GITHUB_ULTIMATE_ROOT!, docs, amended, initial.pin);
+
       assert.notEqual(complete.pin.version, initial.pin.version);
       assert.equal(p.parseReviewRequest(await docs.pin(initial.pin)).members[0].target.version, body.version, "initial review remains immutable");
       await docs.save("review-requests/test-development/responses/response.json", JSON.stringify({ schema_version: 1, transport: "workspace-resources", id: "response", kind: "review-response",
         request: { id: development.request_id, version: complete.pin.version, snapshot: complete.pin.snapshot }, reviewer: "github:1", forms: [], comments: [], progress: [], intent: "feedback" }));
       await assert.rejects(() => publish(process.env.GITHUB_ULTIMATE_ROOT!, docs, { ...amended, revision_id: "revision-three" }, complete.pin), /Publication command failed/);
       const followup = await publish(process.env.GITHUB_ULTIMATE_ROOT!, docs, { ...amended, request_id: "test-development-analysis", revision_id: "revision-followup", previous_request: development.request_id });
+
       assert.equal(p.parseReviewRequest(await docs.pin(followup.pin)).previous_request, development.request_id);
     } finally {
       for (const key of Object.keys(process.env))

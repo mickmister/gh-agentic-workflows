@@ -11,22 +11,28 @@ export async function retainDevelopmentOutcome(state: DevelopmentProgress, deliv
   assert(state.status === "accepted" || state.status === "exhausted", "Primary outcome requires a finished workflow verdict");
   const value = { schemaVersion: 1, binding: state.binding, executionId: state.executionId, state: structuredClone(state),
     delivery: structuredClone(delivery), resultContract: structuredClone(resultContract) };
+
   await save("primary-outcome.json", value);
   const actual = await readDevelopmentOutcome(state.binding, state.executionId, read);
+
   assert(actual && digest(actual) === digest(value), "Primary outcome readback failed; reporting must not start");
+
   return value;
 }
 
 /** Legacy executions may have only result.json. Never adopt a foreign receipt. */
 export async function readDevelopmentOutcome(binding: DevelopmentBinding, executionId: string, read: (key: string) => Promise<any>) {
   const value = await read("primary-outcome.json");
+
   if (value === undefined) return;
+
   assert(value?.schemaVersion === 1 && value.binding && digest(value.binding) === digest(binding) && value.executionId === executionId &&
     value.state?.binding && digest(value.state.binding) === digest(binding) && value.state.executionId === executionId &&
     ["accepted", "exhausted"].includes(value.state.status) && value.delivery && value.resultContract?.executionId === executionId &&
     value.resultContract.delivery && value.resultContract.status === value.state.status && value.resultContract.candidate === value.state.candidate &&
     digest(value.resultContract.delivery) === digest(value.delivery),
     "Primary outcome identity or content mismatch");
+
   return value as { schemaVersion: 1; binding: DevelopmentBinding; executionId: string; state: DevelopmentProgress; delivery: DevelopmentDelivery; resultContract: any };
 }
 
@@ -35,12 +41,19 @@ export async function readDevelopmentOutcome(binding: DevelopmentBinding, execut
 export async function finalizeDevelopmentInvocation<T>(operation: () => Promise<T>, close: () => Promise<unknown>, failed: (error: unknown, stage: "operation" | "evidence-close") => Promise<unknown>) {
   let result: T | undefined, failure: unknown, hasFailure = false;
   let stage: "operation" | "evidence-close" = "operation";
+
   try { result = await operation(); } catch (error) { failure = error; hasFailure = true; }
-  try { await close(); } catch (error) { if (!hasFailure) { failure = error; stage = "evidence-close"; } hasFailure = true; }
+
+  try { await close(); } catch (error) { if (!hasFailure) { failure = error; stage = "evidence-close"; }
+
+    hasFailure = true; }
+
   if (hasFailure) {
     try { await failed(failure, stage); } catch { /* A diagnostic outage does not replace the original error. */ }
+
     throw failure;
   }
+
   return result as T;
 }
 
@@ -70,8 +83,10 @@ export async function retainDevelopmentInvocationFailure(binding: DevelopmentBin
       currentStep: primary ? stage === "evidence-close" ? "evidence-finalization-failed" : "reporting-finalization-failed" : "invocation-finalization-failed",
       nextStep: primary ? "inspect-finalization-effects-no-task-replay" : "inspect-retained-effects-no-blind-replay", updatedAt: new Date().toISOString() }] as [string, unknown]] : []),
   ];
+
   for (const [key, value] of records) {
     try { await save(key, value); } catch { /* Still attempt the other diagnostic receipt. */ }
   }
+
   return failure;
 }

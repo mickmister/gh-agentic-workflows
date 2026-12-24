@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { validateReviewTarget, acceptEdits, approve, config, frontmatter, setupGate,  } from "../../../agent-workflows/qrspi/helpers/methodology.ts";
 import { admissionIdentity, checkScope, type Checkpoint, type Pin } from "../../../agent-workflows/qrspi/helpers/workflow-binding.ts";
 import { protocol } from "../../../agent-workflows/qrspi/helpers/documents.ts";
+
 const pin = (resource: string, letter = "a"): Pin => ({
   resource,
   version_kind: "git-blob",
@@ -15,6 +16,7 @@ const binding = {
   process: "new-process",
   bead: "task-3vt.50.51",
 };
+
 function fixture() {
   const requestId = "test-request";
   const cp: Checkpoint = {
@@ -133,11 +135,14 @@ function fixture() {
     snapshot: "d".repeat(40),
     reviewer: response.reviewer,
   };
+
   return { cp, request, response, receipt, form };
 }
+
 test("fresh canonical config has actual full/quick routes and required five-tier model routing, no historical approvals", () => {
   for (const mode of ["full", "quick", "full-plus-ux"]) {
     const fm = frontmatter(config(mode, "model"));
+
     assert.equal(fm.route[0], "goals");
     assert.equal(Object.keys(fm.model_routing).length, 5);
     assert.equal(fm.route.includes("replan"), false);
@@ -155,6 +160,7 @@ test("start, revise and exact approval alter artifacts, never a scheduler status
     "goals.md": started["goals.md"] + "Clarified problem\n",
   });
   const reviseResponse = structuredClone(response);
+
   reviseResponse.forms[0].answers.decision = { approve: false } as any;
   Object.assign(reviseResponse.forms[0].answers.decision, { revise: true });
   assert.equal(
@@ -166,9 +172,11 @@ test("start, revise and exact approval alter artifacts, never a scheduler status
   const admitted = checkScope(cp, binding, request, response, receipt, [
     "github:123",
   ]);
+
   assert.equal(admitted.approval, true);
   assert.equal(admitted.response.forms[0].answers.notes, "Keep every note");
   const approved = { ...revised, "goals.md": approve(revised["goals.md"]) };
+
   assert.equal(frontmatter(approved["goals.md"]).status, "approved");
   assert.equal(
     frontmatter(
@@ -245,9 +253,11 @@ const mutations: Record<string, (f: ReturnType<typeof fixture>) => void> = {
     f.response.kind = "review-draft";
   },
 };
+
 for (const [name, mutate] of Object.entries(mutations))
   test(`reject ${name}`, () => {
     const f = fixture();
+
     mutate(f);
     assert.throws(() =>
       checkScope(f.cp, binding, f.request, f.response, f.receipt, [
@@ -259,9 +269,11 @@ test("comment/progress-only submitted content is discussion; exact unverified ch
   const f = fixture();
   const commentsOnly: any = { ...f.response, forms: [], comments: [{ kind: "content-comment", text: "Correction", quote: "quoted" }], progress: ["artifact"] };
   const discussion = checkScope(f.cp, binding, f.request, commentsOnly, f.receipt, ["github:123"]);
+
   assert.equal(discussion.approval, false);
   assert.deepEqual(discussion.response, commentsOnly);
   const notesOnly: any = structuredClone(f.response);
+
   delete notesOnly.forms[0].answers.decision;
   assert.equal(checkScope(f.cp, binding, f.request, notesOnly, f.receipt, ["github:123"]).approval, false);
   f.cp.awaiting.approvalChoice = "approve-unverified";
@@ -271,9 +283,11 @@ test("comment/progress-only submitted content is discussion; exact unverified ch
 });
 test("submission code permission is preserved without inventing phase approval", () => {
   const f = fixture();
+
   f.response.forms[0].intent = "approved-next-steps";
   delete (f.response.forms[0].answers as any).decision;
   const result = checkScope(f.cp, binding, f.request, f.response, f.receipt, ["github:123"]);
+
   assert.equal(result.approval, false);
   assert.equal(result.response.forms[0].intent, "approved-next-steps");
 });
@@ -282,6 +296,7 @@ test("intake can ask a grounded first question without fabricating locked Goals 
     "config.md": config("full", "test"),
     "intake.md": "# Intake\nActual caller intent; one open question.\n",
   };
+
   validateReviewTarget(artifacts, "intake.md", false);
   assert.throws(
     () => validateReviewTarget(artifacts, "intake.md", true),
@@ -294,6 +309,7 @@ test("QRSPI artifact predecessor guards refuse phase skipping and invented execu
     ...cp.artifacts,
     "questions.md": "---\nstatus: draft\n---\nQuestions\n",
   };
+
   assert.throws(
     () => validateReviewTarget(artifacts, "questions.md", true),
     /prerequisite/,
@@ -310,6 +326,7 @@ test("QRSPI artifact predecessor guards refuse phase skipping and invented execu
 });
 test("alternate snapshots, reviewers and response IDs cannot bypass an uncertain awaited-request admission", () => {
   const { receipt } = fixture();
+
   assert.deepEqual(
     admissionIdentity(receipt),
     admissionIdentity({
@@ -339,6 +356,7 @@ test(
     const p = await protocol(process.env.GITHUB_ULTIMATE_ROOT!);
     const request = p.parseReviewRequest(JSON.stringify(f.request));
     const response = p.parseReviewArtifact(JSON.stringify(f.response));
+
     p.parseRecord(JSON.stringify(f.form));
     await p.validateReviewArtifact(request, response, async () =>
       JSON.stringify(f.form),
