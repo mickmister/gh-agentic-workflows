@@ -13,6 +13,9 @@
     "tests/factory/**/*.ts",
     "tests/grouped-goal/**/*.ts",
     "tests/lifecycle/**/*.ts",
-    "tests/runner/**/*.ts"
+    "tests/runner/**/*.ts",
+    "tests/native-persistence/**/*.ts",
+    "tests/application-authority/**/*.ts",
+    "tests/native-host/**/*.ts"
   ]
 }

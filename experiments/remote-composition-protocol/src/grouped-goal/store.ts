@@ -115,6 +115,26 @@ export class GoalStore {
       || !view.plan?.units.some(u => equal(u, unit))) throw Error('stale execution authority lineage');
     return admission;
   }
+  /** Trusted revision integration: only an actually accepted later pass may advance the
+   * same immutable unit. Application boundary must fence old executors in this transaction.
+   * Effect uncertainty remains retained separately and is never cleared by this method. */
+  async advanceExecution(goal:string,actor:string,unit:Unit,db:pg.PoolClient):Promise<ExecutionScope> {
+    const g=(await db.query('select * from gg_goals where id=$1 and actor=$2 for update',[goal,actor])).rows[0];
+    if(!g) throw Error('foreign goal');
+    const old=await this.execution(goal,actor,unit,db);
+    if(g.revision<=old.generation) throw Error('accepted repair revision required');
+    const accepted=(await db.query('select accepted from gg_passes where goal=$1 and expected=$2 and accepted is not null',[goal,g.revision-1])).rows;
+    if(!accepted.some(p=>equal(p.accepted,g.plan)) || !g.plan.units.some((u:Unit)=>equal(u,unit))) throw Error('repair lineage mismatch');
+    const scope:ExecutionScope={...old,generation:g.revision,authority:digest({plan:g.plan,graph:g.graph,unit})};
+    await db.query('create table if not exists gg_execution_history(binding text not null,generation integer not null,scope jsonb not null,primary key(binding,generation))');
+    for(const s of [old,scope]) {
+      await db.query('insert into gg_execution_history values($1,$2,$3) on conflict do nothing',[s.binding,s.generation,s]);
+      const retained=(await db.query('select scope from gg_execution_history where binding=$1 and generation=$2',[s.binding,s.generation])).rows[0];
+      if(!equal(retained.scope,s)) throw Error('repair history conflict');
+    }
+    await db.query('update gg_executions set scope=$2 where binding=$1',[old.binding,scope]);
+    return scope;
+  }
   async attached(binding: string) { await this.pool.query("update gg_units set state='attached' where binding=$1 and state='attempted'", [binding]); }
   /** Called only after the result authority has verified retained invocation and source/check/review facts. */
   async retainQualified(actor: string, goal: string, raw: QualifiedResult, authority: ResultAuthority) {
@@ -136,14 +156,14 @@ export class GoalStore {
     });
   }
   /** Same production AdmissionAuthority records, persisted via native PG CAS. */
-  records(): ConditionalRecords {
+  records(db: pg.Pool | pg.PoolClient = this.pool): ConditionalRecords {
     return {
-      read: async id => { const row = (await this.pool.query('select * from gg_authority where id=$1', [id])).rows[0]; return row ? { version: String(row.version), value: decodeRecord(JSON.stringify(row.value)) } : null; },
+      read: async id => { const row = (await db.query('select * from gg_authority where id=$1', [id])).rows[0]; return row ? { version: String(row.version), value: decodeRecord(JSON.stringify(row.value)) } : null; },
       replace: async (id, version, value) => {
         const valid = decodeRecord(encodeRecord(value));
         const result = version === null
-          ? await this.pool.query('insert into gg_authority values($1,1,$2) on conflict do nothing returning *', [id, valid])
-          : await this.pool.query('update gg_authority set version=version+1,value=$3 where id=$1 and version=$2 returning *', [id, Number(version), valid]);
+          ? await db.query('insert into gg_authority values($1,1,$2) on conflict do nothing returning *', [id, valid])
+          : await db.query('update gg_authority set version=version+1,value=$3 where id=$1 and version=$2 returning *', [id, Number(version), valid]);
         const row = result.rows[0]; return row ? { version: String(row.version), value: decodeRecord(JSON.stringify(row.value)) } : null;
       },
     };

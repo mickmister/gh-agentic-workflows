@@ -6,6 +6,8 @@
   "scripts": {
     "test": "tsx src/integration.ts",
     "typecheck": "tsc --noEmit",
+    "test:native:persistence": "tsx tests/native-persistence/native.ts",
+    "test:native:host": "tsx tests/native-host/native.ts",
     "test:native": "tsx src/native-integration.ts",
     "test:factories": "tsx tests/factory/integration.ts",
     "test:native:factories": "tsx tests/factory/native.ts",
@@ -20,6 +22,10 @@
     "@backloghq/opslog-s3": "0.4.1",
     "@electric-sql/pglite": "0.3.14",
     "@opentelemetry/api": "1.9.0",
+    "@tanstack/ai": "1.16.0",
+    "@tanstack/ai-harness": "0.10.0",
+    "@tanstack/ai-openai": "1.5.0",
+    "@tanstack/ai-persistence": "1.2.0",
     "@tanstack/workflow-core": "https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz",
     "@tanstack/workflow-runtime": "https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz",
     "@tanstack/workflow-store-drizzle-postgres": "https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz",
@@ -30,6 +36,7 @@
     "pg": "8.16.3",
     "tsx": "4.21.0",
     "typescript": "5.9.3",
+    "vitest": "4.1.12",
     "yaml": "2.8.1",
     "zod": "4.3.6"
   }
