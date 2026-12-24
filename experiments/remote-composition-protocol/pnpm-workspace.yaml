@@ -1,0 +1,15 @@
+packages:
+  - '.'
+# Exact immutable first-party URL overrides also apply to nested consumers.
+blockExoticSubdeps: false
+allowBuilds:
+  esbuild: true
+# Explicit user-selected release inspected against its published manifest/integrity.
+minimumReleaseAgeExclude:
+  - '@tanstack/ai@1.16.0'
+  - '@tanstack/ai-harness@0.10.0'
+overrides:
+  '@backloghq/opslog-s3@0.4.1>@aws-sdk/client-s3': '3.922.0'
+  '@tanstack/workflow-core': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-core-0.0.5.tgz
+  '@tanstack/workflow-runtime': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-runtime-0.0.4-recovery.3.tgz
+  '@tanstack/workflow-store-drizzle-postgres': https://github.com/mickmister-agent/workflow/releases/download/recovery-0.0.6-recovery.3/workflow-store-drizzle-postgres-0.0.6-recovery.3.tgz

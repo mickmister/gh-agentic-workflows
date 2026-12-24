@@ -1,0 +1,35 @@
+schema_version: '1.0'
+workflow:
+  id: proof-flow
+  name: Local package continuity proof
+  version: 0.0.1
+inputs:
+  proceed: {type: string, default: ''}
+steps:
+  - id: arbitrary-plan
+    type: workflow
+    workflow: proof-turn
+    input:
+      invocation: plan
+      session: ''
+      prompt: planner.md
+  - id: boundary
+    type: gate
+    verdict_input: proceed
+    message: Local restore boundary only; no external approval.
+    options: [approve, reject]
+    on_reject: abort
+  - id: other-label
+    type: workflow
+    workflow: proof-turn
+    input:
+      invocation: continuation
+      session: '{{ steps.arbitrary-plan.output.session }}'
+      prompt: continuing.md
+  - id: unrelated-label
+    type: workflow
+    workflow: proof-turn
+    input:
+      invocation: independent
+      session: ''
+      prompt: independent.md

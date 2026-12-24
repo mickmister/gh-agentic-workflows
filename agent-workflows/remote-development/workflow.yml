@@ -1,0 +1,163 @@
+schema_version: '1.0'
+workflow:
+  id: development
+  name: Candidate-bound implement check review integrate deliver
+  version: 0.1.0
+inputs:
+  execution: {type: string, required: true}
+  model: {type: string, required: true}
+steps:
+  - id: corrections
+    type: do-while
+    # Pinned engine requires a positive integer; no unlimited sentinel exists.
+    # Largest exact interoperable integer is unreachable within the enclosing run.
+    max_iterations: 9007199254740991
+    condition: '{{ steps.assess.output.data.retry }}'
+    steps:
+      - id: begin
+        type: shell
+        # Upstream supported host envelope; enclosing execution cancellation wins.
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" begin
+      - id: implement
+        type: workflow
+        workflow: agent-invocation
+        input:
+          execution_ref: '{{ inputs.execution }}'
+          invocation_key: implement
+          logical_generation: '{{ steps.begin.output.data.generation }}'
+          harness: pi
+          model: '{{ inputs.model }}'
+          prompt_ref: agent-workflows/remote-development/roles/implement.md
+          session_ref: '{{ steps.begin.output.data.session }}'
+          tool_policy_ref: agent-workflows/remote-development/policies/implementer.json
+          payload: '{{ steps.begin.output.data.payload }}'
+      - id: implemented
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        env:
+          SESSION: '{{ steps.implement.output.session-ref }}'
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" implemented
+      - id: freeze
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" freeze
+      - id: check
+        type: shell
+        # Upstream timer/transport envelope, not a command quota; parent cancels first.
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
+      - id: review-input
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" review-input
+      - id: review
+        type: workflow
+        workflow: agent-invocation
+        input:
+          execution_ref: '{{ inputs.execution }}'
+          invocation_key: review
+          logical_generation: '{{ steps.review-input.output.data.generation }}'
+          harness: pi
+          model: '{{ inputs.model }}'
+          prompt_ref: agent-workflows/remote-development/roles/review.md
+          session_ref: '{{ steps.review-input.output.data.session }}'
+          result_schema_ref: agent-workflows/remote-development/schemas/review.json
+          tool_policy_ref: agent-workflows/remote-development/policies/reviewer.json
+          payload: '{{ steps.review-input.output.data.payload }}'
+      - id: assess
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        env:
+          SESSION: '{{ steps.review.output.session-ref }}'
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" assess
+  - id: destination
+    type: do-while
+    max_iterations: 9007199254740991
+    condition: '{{ steps.deliver.output.data.retry }}'
+    steps:
+      - id: integrate
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integrate
+      - id: integration-input
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-input
+      - id: resolve-integration
+        type: workflow
+        workflow: agent-invocation
+        input:
+          execution_ref: '{{ inputs.execution }}'
+          invocation_key: implement
+          logical_generation: '{{ steps.integration-input.output.data.generation }}'
+          harness: pi
+          model: '{{ inputs.model }}'
+          prompt_ref: agent-workflows/remote-development/roles/implement.md
+          session_ref: '{{ steps.integration-input.output.data.session }}'
+          tool_policy_ref: agent-workflows/remote-development/policies/implementer.json
+          payload: '{{ steps.integration-input.output.data.payload }}'
+      - id: integration-completed
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        env:
+          SESSION: '{{ steps.resolve-integration.output.session-ref }}'
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" integration-completed
+      - id: destination-check
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" check
+      - id: destination-review-input
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" review-input
+      - id: destination-review
+        type: workflow
+        workflow: agent-invocation
+        input:
+          execution_ref: '{{ inputs.execution }}'
+          invocation_key: review
+          logical_generation: 'destination-{{ steps.destination-review-input.output.data.generation }}'
+          harness: pi
+          model: '{{ inputs.model }}'
+          prompt_ref: agent-workflows/remote-development/roles/review.md
+          session_ref: '{{ steps.destination-review-input.output.data.session }}'
+          result_schema_ref: agent-workflows/remote-development/schemas/review.json
+          tool_policy_ref: agent-workflows/remote-development/policies/reviewer.json
+          payload: '{{ steps.destination-review-input.output.data.payload }}'
+      - id: destination-assess
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        env:
+          SESSION: '{{ steps.destination-review.output.session-ref }}'
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" assess
+      - id: deliver
+        type: shell
+        timeout: 2147480
+        strict: true
+        output_format: json
+        run: node --experimental-strip-types "$DEVELOPMENT_HELPER" deliver

@@ -1,0 +1,23 @@
+schema_version: '1.0'
+workflow:
+  id: proof-turn
+  name: Local bounded turn
+  version: 0.0.1
+inputs:
+  invocation: {type: string, required: true}
+  session: {type: string, default: ''}
+  prompt: {type: string, required: true}
+outputs:
+  session: {value: '{{ steps.invoke.output.data.session }}'}
+  text: {value: '{{ steps.invoke.output.data.text }}'}
+steps:
+  - id: invoke
+    type: shell
+    strict: true
+    timeout: 90
+    output_format: json
+    env:
+      PROOF_INVOCATION: '{{ inputs.invocation }}'
+      PROOF_SESSION: '{{ inputs.session }}'
+      PROOF_PROMPT: '{{ inputs.prompt }}'
+    run: 'node --experimental-strip-types "$SPECKIT_WORKFLOW_DIR/scripts/invoke.ts"'

@@ -1,0 +1,17 @@
+schema_version: '1.0'
+workflow:
+  id: another-author-defined-graph
+  name: Two independent checks with the same adapter
+  version: 0.1.0
+x-portable:
+  inputs: [message]
+  files: [fixtures/portable/check.test.mjs]
+steps:
+  - id: first-author-defined-check
+    type: capability
+    adapter: node-test
+    file: fixtures/portable/check.test.mjs
+  - id: second-author-defined-check
+    type: capability
+    adapter: node-test
+    file: fixtures/portable/check.test.mjs
