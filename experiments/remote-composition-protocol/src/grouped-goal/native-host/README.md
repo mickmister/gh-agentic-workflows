@@ -42,7 +42,11 @@ Run from the experiment directory with existing dependencies:
 pnpm run typecheck
 NATIVE_EVIDENCE=/absolute/new/owned-evidence pnpm run test:native:host
 NATIVE_EVIDENCE=/absolute/new/owned-store-evidence pnpm run test:native:persistence
+NATIVE_EVIDENCE=/absolute/new/owned-authority-evidence pnpm run test:native:authority
 ```
+
+See [authority qualification guidance](../../../tests/application-authority/README.md)
+for outside-directory invocation, fixed suite selection, evidence and cleanup checks.
 
 The isolated runner requires local PostgreSQL binaries (`NATIVE_PG_BIN` can select
 them). It retains and stops its owned database. Its free-space default is six

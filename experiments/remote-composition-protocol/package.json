@@ -2,11 +2,13 @@
   "name": "remote-composition-protocol",
   "version": "0.0.0",
   "private": true,
+  "packageManager": "pnpm@12.18.0",
   "type": "module",
   "scripts": {
     "test": "tsx src/integration.ts",
     "typecheck": "tsc --noEmit",
     "test:native:persistence": "tsx tests/native-persistence/native.ts",
+    "test:native:authority": "tsx tests/application-authority/native.ts",
     "test:native:host": "tsx tests/native-host/native.ts",
     "test:native": "tsx src/native-integration.ts",
     "test:factories": "tsx tests/factory/integration.ts",
