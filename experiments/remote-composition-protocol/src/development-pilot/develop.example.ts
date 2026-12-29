@@ -6,10 +6,11 @@ import { defineSandbox, withSandbox } from '@tanstack/ai-sandbox';
 import { dockerSandbox } from '@tanstack/ai-sandbox-docker';
 import { createWorkflow } from '@tanstack/workflow-core';
 import { z } from 'zod';
-import { assertCandidate, assertSameRanges, rangesSchema, resolveWorkspace, workspaceSource } from './workspace-ranges.js';
+import { assertCandidate, assertSameChanges, taskChangesSchema, resolveWorkspace, workspaceSource } from './workspace-ranges.js';
 
-type Ranges = z.infer<typeof rangesSchema>;
-const candidate = z.strictObject({ ranges: rangesSchema });
+type TaskChanges = z.infer<typeof taskChangesSchema>;
+type Repositories = Awaited<ReturnType<typeof resolveWorkspace>>;
+const candidate = taskChangesSchema;
 const report = candidate.extend({ passed: z.boolean(), summary: z.string().min(1) });
 const verdict = candidate.extend({ approved: z.boolean(), findings: z.array(z.string().min(1)) });
 const feedback = z.strictObject({ suggestions: z.array(z.string()) });
@@ -26,9 +27,9 @@ const implementerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.1-sol', { permissionMode: 'acceptEdits' }),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Implement the goal across the supplied repositories. Return every range, including unchanged members. Preserve bases and branches. Update only changed heads.'],
+  systemPrompts: ['Implement the goal across the supplied repositories. Submit only repositories changed for this task: each repo, explicit task base, and ordered full commit SHAs. Prefer one commit per edited repo; a readable series is allowed. Never include unrelated branch commits. On repair, resubmit the complete task-specific change set, not just the repair delta.'],
   tools: [
-    toolDefinition({ name: 'submit_implementation', description: 'Identify all candidate commit ranges.', inputSchema: candidate })
+    toolDefinition({ name: 'submit_implementation', description: 'Identify exactly this task and its changed repositories and ordered commits.', inputSchema: candidate })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_implementation', candidate.parse(args))),
     toolDefinition({ name: 'submit_environment_feedback', description: 'Suggest environment improvements.', inputSchema: feedback })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_environment_feedback', feedback.parse(args))),
@@ -40,7 +41,7 @@ const testerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.1-sol'),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Test the exact workspace together without changing it. Report all ranges, coverage and reproducible failures.'],
+  systemPrompts: ['Test the exact workspace together without changing it. Report the exact taskId and changes, coverage and reproducible failures.'],
   tools: [
     toolDefinition({ name: 'submit_tests', description: 'Report independent test results.', inputSchema: report })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_tests', report.parse(args))),
@@ -54,7 +55,7 @@ const reviewerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.3-astra'),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Review each base..head and cross-repository interactions without editing. Return all ranges. Approve only when no findings remain.'],
+  systemPrompts: ['Review exactly the ordered task commit series and cross-repository interactions without editing. Return the exact taskId and changes. Approve only when no findings remain.'],
   tools: [
     toolDefinition({ name: 'submit_review', description: 'Return a verdict and actionable findings.', inputSchema: verdict })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_review', verdict.parse(args))),
@@ -64,38 +65,36 @@ const reviewerHarness = defineHarness({
 });
 
 export const development = createWorkflow({
-  id: 'develop', version: 'v2', input: z.strictObject({ goal: z.string().min(1), source: workspaceSource }),
+  id: 'develop', version: 'v3', input: z.strictObject({ taskId: z.string().trim().min(1).max(200), goal: z.string().min(1), source: workspaceSource }),
 }).handler(async ctx => {
-  const { goal, source } = ctx.input;
-  // Resolve mutable branches once. Only the implementer can advance the candidate heads.
-  const start = await ctx.step('pin-workspace', () => resolveWorkspace(source));
+  const { taskId, goal, source } = ctx.input;
+  // Discover membership only: branch history does not define task-specific commits.
+  const start = await ctx.step('discover-workspace', () => resolveWorkspace(source));
   const implementer = await host.open(implementerHarness, { threadId: `${ctx.runId}:implementer` });
   const tester = await host.open(testerHarness, { threadId: `${ctx.runId}:tester` });
   const reviewer = await host.open(reviewerHarness, { threadId: `${ctx.runId}:reviewer` });
   const team = { implementer, tester, reviewer };
   const participants = new Set<keyof typeof team>();
-  let current = start;
-  let message = `${goal}\nStarting workspace: ${JSON.stringify(start)}`;
+  let message = `${goal}\nTask: ${taskId}\nWorkspace membership: ${JSON.stringify(start)}\nSubmit only changed repos as {taskId, changes:[{repo,base,commits:[ordered full SHAs]}]}. Prefer one commit per edited repo. Head is the last listed commit.`;
   let outcome: Outcome = { status: 'blocked', reason: 'Repair limit reached' };
 
   try {
-    await ctx.step('checkout', step => prepareWorkspace(implementer.threadId, start, step.signal));
+    await ctx.step('checkout', step => prepareTaskWorkspace(implementer.threadId, taskId, start, step.signal));
 
     for (const round of [1, 2]) {
-      const ranges = await ctx.step(`implement-${round}`, async step => {
+      const changes = await ctx.step(`implement-${round}`, async step => {
         participants.add('implementer');
         const turn = implementer.send(`${message}\nUse submit_implementation.`, { inputId: step.id });
         const proposed = candidate.parse(await submitted(turn, 'submit_implementation', step.signal));
 
-        assertCandidate(start, proposed.ranges);
+        assertCandidate(start, taskId, proposed);
 
-        return proposed.ranges;
+        return proposed;
       });
-      const checks = await ctx.step(`checks-${round}`, step => checkWorkspace(current, ranges, step.signal));
+      const checks = await ctx.step(`checks-${round}`, async step => report.parse(await checkTaskChanges(changes, step.signal)));
 
-      assertSameRanges(ranges, checks.ranges);
-      current = ranges;
-      const scope = JSON.stringify(ranges);
+      assertSameChanges(changes, { taskId: checks.taskId, changes: checks.changes });
+      const scope = JSON.stringify(changes);
 
       if (!checks.passed) {
         message = `Fix the checks for ${scope}: ${checks.summary}`;
@@ -103,14 +102,14 @@ export const development = createWorkflow({
       }
 
       const tests = await ctx.step(`test-${round}`, async step => {
-        await prepareWorkspace(tester.threadId, ranges, step.signal);
+        await materializeTaskChanges(tester.threadId, changes, step.signal);
         participants.add('tester');
         const turn = tester.send(`Test ${scope} against: ${goal}\nUse submit_tests.`, { inputId: step.id });
 
         return report.parse(await submitted(turn, 'submit_tests', step.signal));
       });
 
-      assertSameRanges(ranges, tests.ranges);
+      assertSameChanges(changes, { taskId: tests.taskId, changes: tests.changes });
 
       if (!tests.passed) {
         message = `Repair ${scope}: ${tests.summary}`;
@@ -118,18 +117,18 @@ export const development = createWorkflow({
       }
 
       const decision = await ctx.step(`review-${round}`, async step => {
-        await prepareWorkspace(reviewer.threadId, ranges, step.signal);
+        await materializeTaskChanges(reviewer.threadId, changes, step.signal);
         participants.add('reviewer');
         const turn = reviewer.send(`Review ${scope} against: ${goal}\nTests: ${tests.summary}\nUse submit_review.`, { inputId: step.id });
 
         return verdict.parse(await submitted(turn, 'submit_review', step.signal));
       });
 
-      assertSameRanges(ranges, decision.ranges);
+      assertSameChanges(changes, { taskId: decision.taskId, changes: decision.changes });
 
       if (decision.approved && !decision.findings.length) {
-        await ctx.step(`verify-${round}`, step => verifyCleanCandidates(ranges, step.signal));
-        outcome = { status: 'approved', ranges };
+        await ctx.step(`verify-${round}`, step => verifyCleanCandidates(changes, step.signal));
+        outcome = { status: 'approved', ...changes };
         break;
       }
 
@@ -237,10 +236,16 @@ async function submitted(turn: Operation<ChatTurnResult>, tool: string, signal: 
 
 // Compile-only worker bindings. Provision credentials at runtime, enforce workspace access
 // and interview read-only policy outside the model, then close the host and destroy containers.
-type Outcome = { status: 'approved'; ranges: Ranges } | { status: 'blocked'; reason: string };
+type Outcome = ({ status: 'approved' } & TaskChanges) | { status: 'blocked'; reason: string };
 declare const host: HarnessHost;
-// Check actual Git objects and ancestry, not only submitted strings. Materialize each exact
-// head in its own checkout, including commits that have not been published to a branch.
-declare function checkWorkspace(previous: Ranges, ranges: Ranges, signal: AbortSignal): Promise<z.infer<typeof report>>;
-declare function prepareWorkspace(threadId: string, ranges: Ranges, signal: AbortSignal): Promise<void>;
-declare function verifyCleanCandidates(ranges: Ranges, signal: AbortSignal): Promise<void>;
+// Worker creates isolated TASK checkouts, not a branch-derived range. It records task bases,
+// verifies each exact parent chain (base -> commits[0] -> ...), and rejects unrelated commits,
+// extra/missing task commits, dirty state and unlisted changed repos. Bases must match the
+// recorded task start across repairs; every submission covers the complete task, not a delta. One commit per edited repo
+// is preferred; a readable ordered series is valid. Head is implicit: commits.at(-1).
+// Check/transfer/verification must enforce completeness against actual isolated task state,
+// not merely trust submitted strings or enumerate all branch/workspace history.
+declare function prepareTaskWorkspace(threadId: string, taskId: string, repositories: Repositories, signal: AbortSignal): Promise<void>;
+declare function checkTaskChanges(changes: TaskChanges, signal: AbortSignal): Promise<z.infer<typeof report>>;
+declare function materializeTaskChanges(threadId: string, changes: TaskChanges, signal: AbortSignal): Promise<void>;
+declare function verifyCleanCandidates(changes: TaskChanges, signal: AbortSignal): Promise<void>;
