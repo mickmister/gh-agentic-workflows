@@ -6,9 +6,10 @@ import { defineSandbox, withSandbox } from '@tanstack/ai-sandbox';
 import { dockerSandbox } from '@tanstack/ai-sandbox-docker';
 import { createWorkflow } from '@tanstack/workflow-core';
 import { z } from 'zod';
+import { assertCandidate, assertSameRanges, rangesSchema, resolveWorkspace, workspaceSource } from './workspace-ranges.js';
 
-const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
-const candidate = z.strictObject({ commit: commitId });
+type Ranges = z.infer<typeof rangesSchema>;
+const candidate = z.strictObject({ ranges: rangesSchema });
 const report = candidate.extend({ passed: z.boolean(), summary: z.string().min(1) });
 const verdict = candidate.extend({ approved: z.boolean(), findings: z.array(z.string().min(1)) });
 const feedback = z.strictObject({ suggestions: z.array(z.string()) });
@@ -25,9 +26,9 @@ const implementerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.1-sol', { permissionMode: 'acceptEdits' }),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Implement the goal. Repair reported defects. Commit only the requested changes.'],
+  systemPrompts: ['Implement the goal across the supplied repositories. Return every range, including unchanged members. Preserve bases and branches. Update only changed heads.'],
   tools: [
-    toolDefinition({ name: 'submit_implementation', description: 'Identify the candidate commit.', inputSchema: candidate })
+    toolDefinition({ name: 'submit_implementation', description: 'Identify all candidate commit ranges.', inputSchema: candidate })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_implementation', candidate.parse(args))),
     toolDefinition({ name: 'submit_environment_feedback', description: 'Suggest environment improvements.', inputSchema: feedback })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_environment_feedback', feedback.parse(args))),
@@ -39,7 +40,7 @@ const testerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.1-sol'),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Test the exact commit against the goal without changing it. Report coverage and reproducible failures.'],
+  systemPrompts: ['Test the exact workspace together without changing it. Report all ranges, coverage and reproducible failures.'],
   tools: [
     toolDefinition({ name: 'submit_tests', description: 'Report independent test results.', inputSchema: report })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_tests', report.parse(args))),
@@ -53,7 +54,7 @@ const reviewerHarness = defineHarness({
   adapter: opencodeText('openai/gpt-6.3-astra'),
   middleware: [withSandbox(sandbox)],
   plugins: () => [continuity],
-  systemPrompts: ['Inspect the exact commit and test evidence without editing. Approve only when no findings remain.'],
+  systemPrompts: ['Review each base..head and cross-repository interactions without editing. Return all ranges. Approve only when no findings remain.'],
   tools: [
     toolDefinition({ name: 'submit_review', description: 'Return a verdict and actionable findings.', inputSchema: verdict })
       .server<HarnessRunContext>((args, ctx) => accept(ctx.context, 'submit_review', verdict.parse(args))),
@@ -63,66 +64,76 @@ const reviewerHarness = defineHarness({
 });
 
 export const development = createWorkflow({
-  id: 'develop', version: 'v1', input: z.strictObject({ goal: z.string().min(1) }),
+  id: 'develop', version: 'v2', input: z.strictObject({ goal: z.string().min(1), source: workspaceSource }),
 }).handler(async ctx => {
-  const { goal } = ctx.input;
+  const { goal, source } = ctx.input;
+  // Resolve mutable branches once. Only the implementer can advance the candidate heads.
+  const start = await ctx.step('pin-workspace', () => resolveWorkspace(source));
   const implementer = await host.open(implementerHarness, { threadId: `${ctx.runId}:implementer` });
   const tester = await host.open(testerHarness, { threadId: `${ctx.runId}:tester` });
   const reviewer = await host.open(reviewerHarness, { threadId: `${ctx.runId}:reviewer` });
   const team = { implementer, tester, reviewer };
   const participants = new Set<keyof typeof team>();
-  let message = goal;
+  let current = start;
+  let message = `${goal}\nStarting workspace: ${JSON.stringify(start)}`;
   let outcome: Outcome = { status: 'blocked', reason: 'Repair limit reached' };
 
   try {
+    await ctx.step('checkout', step => prepareWorkspace(implementer.threadId, start, step.signal));
+
     for (const round of [1, 2]) {
-      participants.add('implementer');
-      const { commit } = await ctx.step(`implement-${round}`, async step => {
+      const ranges = await ctx.step(`implement-${round}`, async step => {
+        participants.add('implementer');
         const turn = implementer.send(`${message}\nUse submit_implementation.`, { inputId: step.id });
+        const proposed = candidate.parse(await submitted(turn, 'submit_implementation', step.signal));
 
-        return candidate.parse(await submitted(turn, 'submit_implementation', step.signal));
+        assertCandidate(start, proposed.ranges);
+
+        return proposed.ranges;
       });
-      const checks = await ctx.step(`checks-${round}`, step => checkCommit(commit, step.signal));
+      const checks = await ctx.step(`checks-${round}`, step => checkWorkspace(current, ranges, step.signal));
 
-      if (checks.commit !== commit) throw Error('Checks target another commit');
+      assertSameRanges(ranges, checks.ranges);
+      current = ranges;
+      const scope = JSON.stringify(ranges);
 
       if (!checks.passed) {
-        message = `Fix the checks for ${commit}: ${checks.summary}`;
+        message = `Fix the checks for ${scope}: ${checks.summary}`;
         continue;
       }
 
       const tests = await ctx.step(`test-${round}`, async step => {
-        await prepareCandidate(tester.threadId, commit, step.signal);
+        await prepareWorkspace(tester.threadId, ranges, step.signal);
         participants.add('tester');
-        const turn = tester.send(`Test ${commit} against: ${goal}\nUse submit_tests.`, { inputId: step.id });
+        const turn = tester.send(`Test ${scope} against: ${goal}\nUse submit_tests.`, { inputId: step.id });
 
         return report.parse(await submitted(turn, 'submit_tests', step.signal));
       });
 
-      if (tests.commit !== commit) throw Error('Test report targets another commit');
+      assertSameRanges(ranges, tests.ranges);
 
       if (!tests.passed) {
-        message = `Repair ${commit}: ${tests.summary}`;
+        message = `Repair ${scope}: ${tests.summary}`;
         continue;
       }
 
       const decision = await ctx.step(`review-${round}`, async step => {
-        await prepareCandidate(reviewer.threadId, commit, step.signal);
+        await prepareWorkspace(reviewer.threadId, ranges, step.signal);
         participants.add('reviewer');
-        const turn = reviewer.send(`Review ${commit} against: ${goal}\nTests: ${tests.summary}\nUse submit_review.`, { inputId: step.id });
+        const turn = reviewer.send(`Review ${scope} against: ${goal}\nTests: ${tests.summary}\nUse submit_review.`, { inputId: step.id });
 
         return verdict.parse(await submitted(turn, 'submit_review', step.signal));
       });
 
-      if (decision.commit !== commit) throw Error('Review targets another commit');
+      assertSameRanges(ranges, decision.ranges);
 
       if (decision.approved && !decision.findings.length) {
-        await ctx.step(`verify-${round}`, step => verifyCleanCandidates(commit, step.signal));
-        outcome = { status: 'approved', commit };
+        await ctx.step(`verify-${round}`, step => verifyCleanCandidates(ranges, step.signal));
+        outcome = { status: 'approved', ranges };
         break;
       }
 
-      message = `Repair ${commit}: ${decision.findings.join('\n') || 'Review declined'}`;
+      message = `Repair ${scope}: ${decision.findings.join('\n') || 'Review declined'}`;
     }
   } catch (error) {
     outcome = { status: 'blocked', reason: error instanceof Error ? error.message : 'Development failed' };
@@ -226,8 +237,10 @@ async function submitted(turn: Operation<ChatTurnResult>, tool: string, signal: 
 
 // Compile-only worker bindings. Provision credentials at runtime, enforce workspace access
 // and interview read-only policy outside the model, then close the host and destroy containers.
-type Outcome = { status: 'approved'; commit: string } | { status: 'blocked'; reason: string };
+type Outcome = { status: 'approved'; ranges: Ranges } | { status: 'blocked'; reason: string };
 declare const host: HarnessHost;
-declare function checkCommit(commit: string, signal: AbortSignal): Promise<z.infer<typeof report>>;
-declare function prepareCandidate(threadId: string, commit: string, signal: AbortSignal): Promise<void>;
-declare function verifyCleanCandidates(commit: string, signal: AbortSignal): Promise<void>;
+// Check actual Git objects and ancestry, not only submitted strings. Materialize each exact
+// head in its own checkout, including commits that have not been published to a branch.
+declare function checkWorkspace(previous: Ranges, ranges: Ranges, signal: AbortSignal): Promise<z.infer<typeof report>>;
+declare function prepareWorkspace(threadId: string, ranges: Ranges, signal: AbortSignal): Promise<void>;
+declare function verifyCleanCandidates(ranges: Ranges, signal: AbortSignal): Promise<void>;
