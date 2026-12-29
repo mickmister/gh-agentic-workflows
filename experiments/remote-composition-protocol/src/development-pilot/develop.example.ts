@@ -11,7 +11,7 @@ const verdict = candidate.extend({ approved: z.boolean(), findings: z.array(z.st
 const feedback = z.strictObject({ suggestions: z.array(z.string()) });
 
 // Keep the tool list stable. Only the requested submission counts for this step.
-const implementer = defineHarness({
+const implementerHarness = defineHarness({
   name: 'implementer',
   systemPrompts: ['Implement the goal. Repair reported defects. Commit only the requested changes.'],
   tools: [
@@ -21,11 +21,11 @@ const implementer = defineHarness({
   agents: [defineAgent({
     name: 'opencode', description: 'Edit the working tree',
     inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_implementation', 'submit_environment_feedback']) }),
-    run: async (ctx): Promise<unknown> => runOpenCode(implementer, ctx.input, ctx.abortSignal),
+    run: async (ctx): Promise<unknown> => runOpenCode(implementerHarness, ctx.input, ctx.abortSignal),
   })],
 });
 
-const tester = defineHarness({
+const testerHarness = defineHarness({
   name: 'tester',
   systemPrompts: ['Test the exact commit against the goal without changing it. Report coverage and reproducible failures.'],
   tools: [
@@ -35,11 +35,11 @@ const tester = defineHarness({
   agents: [defineAgent({
     name: 'opencode', description: 'Test the candidate',
     inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_tests', 'submit_environment_feedback']) }),
-    run: async (ctx): Promise<unknown> => runOpenCode(tester, ctx.input, ctx.abortSignal),
+    run: async (ctx): Promise<unknown> => runOpenCode(testerHarness, ctx.input, ctx.abortSignal),
   })],
 });
 
-const reviewer = defineHarness({
+const reviewerHarness = defineHarness({
   name: 'reviewer',
   systemPrompts: ['Inspect the exact commit and test evidence without editing. Approve only when no findings remain.'],
   tools: [
@@ -49,7 +49,7 @@ const reviewer = defineHarness({
   agents: [defineAgent({
     name: 'opencode', description: 'Review the candidate',
     inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_review', 'submit_environment_feedback']) }),
-    run: async (ctx): Promise<unknown> => runOpenCode(reviewer, ctx.input, ctx.abortSignal),
+    run: async (ctx): Promise<unknown> => runOpenCode(reviewerHarness, ctx.input, ctx.abortSignal),
   })],
 });
 
@@ -57,10 +57,10 @@ export const development = createWorkflow({
   id: 'develop', version: 'v1', input: z.strictObject({ goal: z.string().min(1) }),
 }).handler(async ctx => {
   const { goal } = ctx.input;
-  const dev = await host.open(implementer, { threadId: `${ctx.runId}:implementer` });
-  const qa = await host.open(tester, { threadId: `${ctx.runId}:tester` });
-  const review = await host.open(reviewer, { threadId: `${ctx.runId}:reviewer` });
-  const team = { implementer: dev, tester: qa, reviewer: review };
+  const implementer = await host.open(implementerHarness, { threadId: `${ctx.runId}:implementer` });
+  const tester = await host.open(testerHarness, { threadId: `${ctx.runId}:tester` });
+  const reviewer = await host.open(reviewerHarness, { threadId: `${ctx.runId}:reviewer` });
+  const team = { implementer, tester, reviewer };
   const participants = new Set<keyof typeof team>();
   let message = goal;
   let outcome: Outcome = { status: 'blocked', reason: 'Repair limit reached' };
@@ -69,7 +69,7 @@ export const development = createWorkflow({
     for (const round of [1, 2]) {
       participants.add('implementer');
       const { commit } = await ctx.step(`implement-${round}`, async step => {
-        const submission = await dev.agents.opencode.run({ stepId: step.id, message, submit: 'submit_implementation' });
+        const submission = await implementer.agents.opencode.run({ stepId: step.id, message, submit: 'submit_implementation' });
 
         return candidate.parse(submission);
       });
@@ -84,7 +84,7 @@ export const development = createWorkflow({
 
       participants.add('tester');
       const tests = await ctx.step(`test-${round}`, async step => {
-        const submission = await qa.agents.opencode.run({
+        const submission = await tester.agents.opencode.run({
           stepId: step.id, submit: 'submit_tests', message: `Test ${commit} against: ${goal}`,
         });
 
@@ -100,7 +100,7 @@ export const development = createWorkflow({
 
       participants.add('reviewer');
       const decision = await ctx.step(`review-${round}`, async step => {
-        const submission = await review.agents.opencode.run({
+        const submission = await reviewer.agents.opencode.run({
           stepId: step.id, submit: 'submit_review',
           message: `Review ${commit} against: ${goal}\nIndependent tests: ${tests.summary}`,
         });
@@ -155,7 +155,7 @@ export const development = createWorkflow({
 type Outcome = { status: 'approved'; commit: string } | { status: 'blocked'; reason: string };
 declare const host: HarnessHost;
 declare function runOpenCode(
-  harness: typeof implementer | typeof tester | typeof reviewer,
+  harness: typeof implementerHarness | typeof testerHarness | typeof reviewerHarness,
   input: { stepId: string; message: string; submit: string },
   signal?: AbortSignal,
 ): Promise<unknown>;
