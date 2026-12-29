@@ -1,152 +1,163 @@
-// Compile-only authoring example. No host, model, or workflow starts on import.
+// Compile-only, single-job example. The worker bindings are at the bottom.
 import { defineAgent, toolDefinition } from '@tanstack/ai';
 import { defineHarness, type HarnessHost } from '@tanstack/ai-harness';
 import { createWorkflow } from '@tanstack/workflow-core';
 import { z } from 'zod';
-import { profile, type DevelopmentRole } from './roles.js';
 
-const candidate = toolDefinition({
-  name: 'submit_implementation', description: 'Identify the exact candidate for checks.',
-  inputSchema: z.strictObject({ commit: z.string().min(1) }),
+const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const candidate = z.strictObject({ commit: commitId });
+const report = candidate.extend({ passed: z.boolean(), summary: z.string().min(1) });
+const verdict = candidate.extend({ approved: z.boolean(), findings: z.array(z.string().min(1)) });
+const feedback = z.strictObject({ suggestions: z.array(z.string()) });
+
+// Keep the tool list stable. Only the requested submission counts for this step.
+const implementer = defineHarness({
+  name: 'implementer',
+  systemPrompts: ['Implement the goal. Repair reported defects. Commit only the requested changes.'],
+  tools: [
+    toolDefinition({ name: 'submit_implementation', description: 'Identify the candidate commit.', inputSchema: candidate }),
+    toolDefinition({ name: 'submit_environment_feedback', description: 'Suggest environment improvements.', inputSchema: feedback }),
+  ],
+  agents: [defineAgent({
+    name: 'opencode', description: 'Edit the working tree',
+    inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_implementation', 'submit_environment_feedback']) }),
+    run: async (ctx): Promise<unknown> => runOpenCode(implementer, ctx.input, ctx.abortSignal),
+  })],
 });
-const review = toolDefinition({
-  name: 'submit_review', description: 'Review the specified commit.',
-  inputSchema: z.strictObject({ commit: z.string(), approved: z.boolean(), findings: z.array(z.string()) }),
+
+const tester = defineHarness({
+  name: 'tester',
+  systemPrompts: ['Test the exact commit against the goal without changing it. Report coverage and reproducible failures.'],
+  tools: [
+    toolDefinition({ name: 'submit_tests', description: 'Report independent test results.', inputSchema: report }),
+    toolDefinition({ name: 'submit_environment_feedback', description: 'Suggest environment improvements.', inputSchema: feedback }),
+  ],
+  agents: [defineAgent({
+    name: 'opencode', description: 'Test the candidate',
+    inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_tests', 'submit_environment_feedback']) }),
+    run: async (ctx): Promise<unknown> => runOpenCode(tester, ctx.input, ctx.abortSignal),
+  })],
 });
-const testReport = toolDefinition({
-  name: 'submit_tests', description: 'Report test coverage and failures for this commit.',
-  inputSchema: z.strictObject({ commit: z.string(), passed: z.boolean(), summary: z.string().min(1) }),
+
+const reviewer = defineHarness({
+  name: 'reviewer',
+  systemPrompts: ['Inspect the exact commit and test evidence without editing. Approve only when no findings remain.'],
+  tools: [
+    toolDefinition({ name: 'submit_review', description: 'Return a verdict and actionable findings.', inputSchema: verdict }),
+    toolDefinition({ name: 'submit_environment_feedback', description: 'Suggest environment improvements.', inputSchema: feedback }),
+  ],
+  agents: [defineAgent({
+    name: 'opencode', description: 'Review the candidate',
+    inputSchema: z.object({ stepId: z.string(), message: z.string(), submit: z.enum(['submit_review', 'submit_environment_feedback']) }),
+    run: async (ctx): Promise<unknown> => runOpenCode(reviewer, ctx.input, ctx.abortSignal),
+  })],
 });
-const feedback = toolDefinition({
-  name: 'submit_environment_feedback', description: 'Report environment improvements.',
-  inputSchema: z.strictObject({ suggestions: z.array(z.string()) }),
-});
-const request = z.strictObject({ goal: z.string().min(1) });
-const outcome = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('approved'), commit: z.string() }),
-  z.object({ status: z.literal('blocked'), reason: z.string() }),
-]);
-const turn = z.object({ stepId: z.string(), message: z.string(), submit: z.enum([candidate.name, review.name, testReport.name, feedback.name]) });
 
-// Deployment boundary, not a TanStack API. The CLI plugin keeps a stable tool set per role.
-// It must return only accepted tool arguments for this thread/run, never final chat text.
-const tools = { implementer: candidate, tester: testReport, reviewer: review };
+export const development = createWorkflow({
+  id: 'develop', version: 'v1', input: z.strictObject({ goal: z.string().min(1) }),
+}).handler(async ctx => {
+  const { goal } = ctx.input;
+  const dev = await host.open(implementer, { threadId: `${ctx.runId}:implementer` });
+  const qa = await host.open(tester, { threadId: `${ctx.runId}:tester` });
+  const review = await host.open(reviewer, { threadId: `${ctx.runId}:reviewer` });
+  const team = { implementer: dev, tester: qa, reviewer: review };
+  const participants = new Set<keyof typeof team>();
+  let message = goal;
+  let outcome: Outcome = { status: 'blocked', reason: 'Repair limit reached' };
 
-interface Services {
-  host: HarnessHost;
-  plugins: NonNullable<Parameters<typeof defineHarness>[0]['plugins']>;
-  cli: (role: DevelopmentRole, threadId: string, agent: ReturnType<typeof profile>,
-    submissions: readonly (typeof tools[DevelopmentRole] | typeof feedback)[]) => {
-    run(input: z.infer<typeof turn>, signal?: AbortSignal): Promise<unknown>;
-  };
-  checks(commit: string, signal: AbortSignal): Promise<{ passed: boolean; summary: string }>;
-}
+  try {
+    for (const round of [1, 2]) {
+      participants.add('implementer');
+      const { commit } = await ctx.step(`implement-${round}`, async step => {
+        const submission = await dev.agents.opencode.run({ stepId: step.id, message, submit: 'submit_implementation' });
 
-// Bind one instance per single-job run. The caller owns host cleanup.
-export async function develop(services: Services, runId: string) {
-  const thread = (role: DevelopmentRole) => `${runId}:${role}`;
+        return candidate.parse(submission);
+      });
+      const checks = await ctx.step(`checks-${round}`, step => checkCommit(commit, step.signal));
 
-  function codingAgent<R extends DevelopmentRole>(role: R) {
-    const primary = tools[role];
-    const cli = services.cli(role, thread(role), profile(role), [primary, feedback]);
-    const inputSchema = turn.extend({ submit: z.enum([primary.name, feedback.name]) });
+      if (checks.commit !== commit) throw Error('Checks target another commit');
 
-    return defineAgent({
-      name: role, description: `Continue the ${role} conversation`, inputSchema,
-      run: ctx => cli.run({ ...ctx.input, message: `${ctx.input.message}\nUse ${ctx.input.submit} to submit your result.` }, ctx.abortSignal),
-    });
-  }
-
-  // One definition, three independent root conversations. Only the workflow gets handles.
-  const harness = defineHarness({
-    name: 'development', plugins: services.plugins,
-    agents: [codingAgent('implementer'), codingAgent('tester'), codingAgent('reviewer')],
-  });
-  const open = (role: DevelopmentRole) => services.host.open(harness, { threadId: thread(role) });
-  const { implementer } = (await open('implementer')).agents;
-  const { tester } = (await open('tester')).agents;
-  const { reviewer } = (await open('reviewer')).agents;
-
-  return createWorkflow({ id: 'develop', version: 'v1', input: request }).handler(async ctx => {
-    if (ctx.runId !== runId) throw Error('Wrong session binding');
-
-    const { goal } = ctx.input;
-    let message = goal;
-    let result: z.infer<typeof outcome> = { status: 'blocked', reason: 'Repair limit reached' };
-    let tested = false;
-    let reviewed = false;
-
-    try {
-      for (const round of [1, 2]) {
-        const { commit } = await ctx.step(`implement-${round}`, async step => {
-          const submitted = await implementer.run({ stepId: step.id, message, submit: candidate.name });
-
-          return candidate.inputSchema.parse(submitted);
-        });
-        const checks = await ctx.step(`checks-${round}`, step => services.checks(commit, step.signal));
-
-        if (!checks.passed) {
-          message = `Fix the checks for ${commit}: ${checks.summary}`;
-          continue;
-        }
-
-        tested = true;
-        const report = await ctx.step(`test-${round}`, async step => {
-          const submitted = await tester.run({ stepId: step.id, message: `Test ${commit} against: ${goal}`, submit: testReport.name });
-          const value = testReport.inputSchema.parse(submitted);
-
-          if (value.commit !== commit) throw Error('Test report targets another commit');
-
-          return value;
-        });
-
-        if (!report.passed) {
-          message = `Repair ${commit}: ${report.summary}`;
-          continue;
-        }
-
-        reviewed = true;
-        const verdict = await ctx.step(`review-${round}`, async step => {
-          const submitted = await reviewer.run({ stepId: step.id, message: `Review ${commit} against: ${goal}`, submit: review.name });
-          const value = review.inputSchema.parse(submitted);
-
-          if (value.commit !== commit) throw Error('Review targets another commit');
-
-          return value;
-        });
-
-        if (verdict.approved && !verdict.findings.length) {
-          result = { status: 'approved', commit };
-          break;
-        }
-
-        message = `Repair ${commit}: ${verdict.findings.join('\n')}`;
+      if (!checks.passed) {
+        message = `Fix the checks for ${commit}: ${checks.summary}`;
+        continue;
       }
-    } catch (error) {
-      result = { status: 'blocked', reason: error instanceof Error ? error.message : 'Development failed' };
-    }
 
-    const main = await ctx.step('record-outcome', () => outcome.parse(result));
-    const interviews = [];
+      participants.add('tester');
+      const tests = await ctx.step(`test-${round}`, async step => {
+        const submission = await qa.agents.opencode.run({
+          stepId: step.id, submit: 'submit_tests', message: `Test ${commit} against: ${goal}`,
+        });
 
-    for (const [role, agent] of Object.entries({ implementer, ...(tested ? { tester } : {}), ...(reviewed ? { reviewer } : {}) })) {
-      const interview = await ctx.step(`interview-${role}`, async step => {
-        try {
-          const submitted = await agent.run({
-            stepId: step.id,
-            message: 'Work is complete. What tools or instructions would improve your environment?',
-            submit: feedback.name,
-          });
-
-          return feedback.inputSchema.parse(submitted);
-        } catch {
-          return { unavailable: true };
-        }
+        return report.parse(submission);
       });
 
-      interviews.push({ role, interview });
-    }
+      if (tests.commit !== commit) throw Error('Test report targets another commit');
 
-    return { main, interviews };
-  });
-}
+      if (!tests.passed) {
+        message = `Repair ${commit}: ${tests.summary}`;
+        continue;
+      }
+
+      participants.add('reviewer');
+      const decision = await ctx.step(`review-${round}`, async step => {
+        const submission = await review.agents.opencode.run({
+          stepId: step.id, submit: 'submit_review',
+          message: `Review ${commit} against: ${goal}\nIndependent tests: ${tests.summary}`,
+        });
+
+        return verdict.parse(submission);
+      });
+
+      if (decision.commit !== commit) throw Error('Review targets another commit');
+
+      if (decision.approved && !decision.findings.length) {
+        const current = await ctx.step(`verify-${round}`, step => currentCleanCommit(step.signal));
+
+        if (current !== commit) throw Error('Candidate changed after review');
+
+        outcome = { status: 'approved', commit };
+        break;
+      }
+
+      message = `Repair ${commit}: ${decision.findings.join('\n') || 'Review declined'}`;
+    }
+  } catch (error) {
+    outcome = { status: 'blocked', reason: error instanceof Error ? error.message : 'Development failed' };
+  }
+
+  // Record the result before sending a separate follow-up to each original conversation.
+  const main = await ctx.step('record-outcome', () => outcome);
+  const interviews = [];
+
+  for (const role of participants) {
+    const response = await ctx.step(`interview-${role}`, async step => {
+      try {
+        const submission = await team[role].agents.opencode.run({
+          stepId: step.id, submit: 'submit_environment_feedback',
+          message: 'Work is complete. What tools or instructions would improve your environment?',
+        });
+
+        return feedback.parse(submission);
+      } catch {
+        return { unavailable: true };
+      }
+    });
+
+    interviews.push({ role, response });
+  }
+
+  return { main, interviews };
+});
+
+// The single-job worker owns host cleanup and one CLI conversation per run and role.
+// Its bridge forwards prompts/tools, names the expected tool in each message, enforces
+// read-only interviews and returns only tool arguments accepted for this run, role and step.
+type Outcome = { status: 'approved'; commit: string } | { status: 'blocked'; reason: string };
+declare const host: HarnessHost;
+declare function runOpenCode(
+  harness: typeof implementer | typeof tester | typeof reviewer,
+  input: { stepId: string; message: string; submit: string },
+  signal?: AbortSignal,
+): Promise<unknown>;
+declare function checkCommit(commit: string, signal: AbortSignal): Promise<z.infer<typeof report>>;
+declare function currentCleanCommit(signal: AbortSignal): Promise<string>;
