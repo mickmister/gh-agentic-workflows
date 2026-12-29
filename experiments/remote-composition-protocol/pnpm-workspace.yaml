@@ -1,5 +1,6 @@
 packages:
   - '.'
+autoInstallPeers: false
 # Exact immutable first-party URL overrides also apply to nested consumers.
 blockExoticSubdeps: false
 allowBuilds:
