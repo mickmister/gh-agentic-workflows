@@ -7,6 +7,7 @@ export { createLocalRunner, localHome, type LocalRunner, type PendingReview } fr
 export { normalizeAnswers, formSchema, type Answers, type ReviewForm } from './forms.js';
 export { answerReview, collectReview, terminal, type FormPrompts } from './terminal.js';
 export { workflowCatalog } from './catalog.js';
+export { projectProgress, projectRuns, type RunProgress, type ObservedOperation } from './projection.js';
 
 export async function main(args = process.argv.slice(2)) {
   const runner = createLocalRunner();

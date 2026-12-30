@@ -105,9 +105,17 @@ automatic lock stealing, authenticated multi-user service, OS sandbox, live stor
 subscription, draft persistence, or arbitrary workflow discovery.
 Same-user hostile filesystem mutation is outside this local trust boundary.
 Status and inbox currently return at most 1,000 runs; no pagination UI is offered.
-The TTY interaction is tested through injected prompts, not a real terminal/PTY.
+The Clack interaction is tested through injected prompts. Watch layout/navigation
+are tested as pure functions; real terminal/PTY capture remains a manual check.
 
 ## Auto-refresh progress monitor
+
+These local terminal captures use controlled data. The recordings show selected
+frames from a real tmux session with shorter pauses between actions.
+
+- [Browse two runs and watch a review finish](browse.gif)
+- [Switch views and scroll on a narrow terminal](compact.gif)
+- [Review pending](waiting.png) and [after a separate process submits the answer](finished.png)
 
 From the package directory, in another terminal using the same `ALOHAK_HOME`:
 
@@ -120,10 +128,26 @@ npm run local -- watch '<run-id>' --once
 The monitor reads only private `progress/<sha256-run-id>.json` snapshots. It never
 opens PGlite, takes `owner.lock`, starts work, delivers an answer, or recovers a
 run. It works while a launcher owns the database. Refresh is once per second;
-The terminal redraws changed rows as a screen, with open runs first. It shows
-as many rows as fit. Non-TTY output is appended. `--once`
-prints one frame; Ctrl-C/SIGTERM stops refresh and removes the timer/listeners.
-Terminal control characters in snapshot text are replaced, including run IDs.
+The interactive TTY uses an alternate screen with an open-first run list and
+hierarchical, scrollable details. Selection stays on the same run ID across
+refresh/reordering. At narrow widths it switches between list and detail views;
+a single run ID starts in details. Arrow keys or j/k move through runs or scroll
+details; Enter/right opens details, left/Backspace/Escape returns to the list.
+q or Ctrl-C exits. Resize redraws cached data without starting another read.
+The TTY has a compact step tree with branch glyphs, source-location children,
+observed-state counts, selected-row highlighting and explicit pane focus. Short
+run IDs appear first in the list. Details wrap to the usable pane width and
+scroll bounds count wrapped rows; clipping/wrapping preserves graphemes and
+accounts for two-cell flags and keycaps. The exit key leads the narrow footer.
+Only changed rows are overwritten and their tails cleared; refresh does not
+clear the whole screen. Restrained status colors and selection highlighting are
+disabled when `NO_COLOR` is present.
+Non-TTY output is appended, without terminal control sequences. `--once` prints
+one complete plain-text frame even in a TTY. Refresh reads are awaited serially;
+there is no overlapping read timer. Errors and SIGINT/SIGTERM/SIGHUP/SIGQUIT
+restore raw mode, cursor and the previous screen and remove owned listeners.
+Uncatchable SIGKILL cannot be cleaned up. Terminal control characters and bidi
+controls in snapshot text are replaced, including run IDs.
 Run IDs are hashed for filenames, never interpolated into paths.
 
 Launch captures a syntax-only manifest from the original `workflows.ts` using
@@ -142,8 +166,14 @@ The launcher captures best-effort snapshots after successful native store event
 appends, state saves, claims, waits, delivery and terminal transitions, plus an
 explicit final capture after run/answer/recovery. These hooks reflect the
 installed native store's durable methods, not simulated operation completion.
-Done/current/waiting/failed are projected from native events and waits. No input,
-answer, result, error text, form or event payload is serialized into snapshots.
+Done/current/waiting/failed are projected from native events and waits.
+Optional evidence adds only native operation start/end timestamps, native
+attempt-array lengths, and a human-gate flag/question count from validated
+standard-form metadata (or a native approval request). No input, answer, result,
+error text, raw form or event payload is serialized into snapshots. The release
+gate links users back to the separate Clack pending review inbox only when
+validated form metadata supports it; native approvals without form evidence
+point to their owning approval interface instead. Watch cannot answer either. Agent activity is explicitly unknown: current fixtures provide none.
 Static source IDs/locations and native operation IDs are included; do not put
 secrets in IDs. Snapshot directory/files require 0700/0600 ownership checks;
 writes use private temporary files and atomic rename. Persistence failures do
@@ -157,6 +187,25 @@ monitor shows timestamps: a crashed launcher can leave stale progress, and a
 snapshot is never authoritative state. Closed runs show observed outcomes only.
 Recovery's final scan is limited to the native list's first 1,000 runs (writes
 for runs actually processed are also captured by the hooks).
+
+`projection.ts` exports pure `projectProgress(snapshot, now)` and
+`projectRuns(snapshots, now)` JSON-serializable models, also exported by
+`index.ts`, for reuse by Canvas/CLI/MCP consumers without terminal rendering.
+`progress-view.ts` owns display and navigation; `watch.ts` owns terminal I/O.
+The projection distinguishes observed operations from possible source sites and
+unknowns. It never computes an operation total. Duplicate IDs, loops, branches,
+try/catch and dynamic IDs are not matched to native IDs. Unambiguous helper
+locations retain their scope. Terminal runs omit current/waiting/possible work.
+
+Updated time and snapshot age are separate from observed operation elapsed time.
+Active runs without a wait and with age over 10 seconds (or invalid/future
+timestamps) are marked `STALE ACTIVE`: recent evidence is absent and liveness
+is unknown, not failed. A legitimate long operation may not write new evidence.
+Paused/waiting runs and terminal outcomes show age without a stale-active warning;
+silence during a long human wait is normal. Elapsed time ends at a native end event, or at the
+snapshot timestamp for an unfinished operation; it does not continue ticking
+past evidence. Native attempts are shown only where the event carries an
+attempt array. Older schema-1 snapshots without optional evidence remain valid.
 
 ## Validation
 

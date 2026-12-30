@@ -65,6 +65,8 @@ test('native snapshot lifecycle is private, payload-free, preserved on answer an
   assert.deepEqual(paused.done, ['prepare-review']);
   assert.deepEqual(paused.waiting, ['release-review-v1']);
   assert.ok(paused.manifest);
+  assert.equal(paused.evidence?.find(item => item.id === 'release-review-v1')?.humanGate, true);
+  assert.equal(paused.evidence?.find(item => item.id === 'release-review-v1')?.questionCount, 2);
   const names = await readdir(join(home, 'progress'));
 
   assert.equal(names.length, 1);
@@ -99,6 +101,8 @@ test('native snapshot lifecycle is private, payload-free, preserved on answer an
   assert.ok(!raw.includes('PRIVATE_ANSWER_SENTINEL'));
   assert.ok(!raw.includes('PRIVATE_INPUT_SENTINEL'));
   assert.ok(!raw.includes('output'));
+  assert.ok(!raw.includes('Which release checks'));
+  assert.ok(!raw.includes('Release summary'));
 });
 
 test('refresh exits cleanly on Ctrl-C without acquiring a store lock or leaving a timer', async () => {
