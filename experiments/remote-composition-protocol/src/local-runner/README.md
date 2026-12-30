@@ -110,6 +110,13 @@ are tested as pure functions; real terminal/PTY capture remains a manual check.
 
 ## Auto-refresh progress monitor
 
+These local terminal captures use controlled data. The recordings show selected
+frames from a real tmux session with shorter pauses between actions.
+
+- [Browse two runs and watch a review finish](browse.gif)
+- [Switch views and scroll on a narrow terminal](compact.gif)
+- [Review pending](waiting.png) and [after a separate process submits the answer](finished.png)
+
 From the package directory, in another terminal using the same `ALOHAK_HOME`:
 
 ```sh
