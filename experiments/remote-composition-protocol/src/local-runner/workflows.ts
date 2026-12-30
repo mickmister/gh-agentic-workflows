@@ -33,10 +33,7 @@ const release = createWorkflow({ id: 'local-release', version: 'v1' }).handler(a
   return { release: input.release, ready: Object.values(checks).every(Boolean), answers };
 });
 
-export const workflowCatalog = Object.freeze([
-  { id: 'local-budget', title: 'Budget calculator', description: 'Sum line items and compare against a spending ceiling; no external effects.' },
-  { id: 'local-release', title: 'Release checklist review', description: 'Persist a human checklist wait, then calculate readiness; never deploys.' },
-]);
+export { workflowCatalog } from './catalog.js';
 export const workflows = {
   'local-budget': { version: 'v1', load: async () => budget },
   'local-release': { version: 'v1', load: async () => release },

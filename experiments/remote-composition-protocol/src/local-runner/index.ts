@@ -1,11 +1,12 @@
 import { pathToFileURL } from 'node:url';
 import { createLocalRunner } from './runner.js';
 import { terminal } from './terminal.js';
+import { watchProgress } from './progress.js';
 
 export { createLocalRunner, localHome, type LocalRunner, type PendingReview } from './runner.js';
 export { normalizeAnswers, formSchema, type Answers, type ReviewForm } from './forms.js';
 export { answerReview, collectReview, terminal, type FormPrompts } from './terminal.js';
-export { workflowCatalog } from './workflows.js';
+export { workflowCatalog } from './catalog.js';
 
 export async function main(args = process.argv.slice(2)) {
   const runner = createLocalRunner();
@@ -16,6 +17,16 @@ export async function main(args = process.argv.slice(2)) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Interactive mode needs a TTY; use run/status/inbox/answer/recover commands instead');
 
     await terminal(runner);
+
+    return;
+  }
+
+  if (command === 'watch') {
+    const ids = rest.filter(arg => arg !== '--once');
+
+    if (ids.length > 1 || ids.some(arg => arg.startsWith('--')) || rest.filter(arg => arg === '--once').length > 1) throw Error('Usage: watch [runId] [--once]');
+
+    await watchProgress(runner.home, ids[0], rest.includes('--once'));
 
     return;
   }
@@ -34,7 +45,7 @@ export async function main(args = process.argv.slice(2)) {
     if (rest.length !== 2) throw Error('answer requires a review ticket JSON and answer JSON');
 
     result = await runner.answer(JSON.parse(rest[0]), JSON.parse(rest[1]));
-  } else throw Error('Commands: run <workflow> <json> | status [runId] | inbox | answer <ticket-json> <answers-json> | recover');
+  } else throw Error('Commands: run <workflow> <json> | status [runId] | inbox | answer <ticket-json> <answers-json> | recover | watch [runId] [--once]');
 
   console.log(JSON.stringify(result ?? null, null, 2));
 }

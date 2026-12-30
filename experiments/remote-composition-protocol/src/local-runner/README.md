@@ -101,11 +101,62 @@ fail with a busy message; they do not wait or share one PGlite database instance
 Abrupt termination may leave `owner.lock`. Inspect its PID/time and independently
 verify no owner remains before manually removing **only that lock file**, then
 invoke `recover` (and wait for native lease expiry if needed). There is no
-automatic lock stealing, authenticated multi-user service, OS sandbox, live
-notification, auto-refresh, draft persistence, or arbitrary workflow discovery.
+automatic lock stealing, authenticated multi-user service, OS sandbox, live store
+subscription, draft persistence, or arbitrary workflow discovery.
 Same-user hostile filesystem mutation is outside this local trust boundary.
 Status and inbox currently return at most 1,000 runs; no pagination UI is offered.
 The TTY interaction is tested through injected prompts, not a real terminal/PTY.
+
+## Auto-refresh progress monitor
+
+From the package directory, in another terminal using the same `ALOHAK_HOME`:
+
+```sh
+npm run local -- watch
+npm run local -- watch '<run-id>'
+npm run local -- watch '<run-id>' --once
+```
+
+The monitor reads only private `progress/<sha256-run-id>.json` snapshots. It never
+opens PGlite, takes `owner.lock`, starts work, delivers an answer, or recovers a
+run. It works while a launcher owns the database. Refresh is once per second;
+The terminal redraws changed rows as a screen, with open runs first. It shows
+as many rows as fit. Non-TTY output is appended. `--once`
+prints one frame; Ctrl-C/SIGTERM stops refresh and removes the timer/listeners.
+Terminal control characters in snapshot text are replaced, including run IDs.
+Run IDs are hashed for filenames, never interpolated into paths.
+
+Launch captures a syntax-only manifest from the original `workflows.ts` using
+the installed TypeScript compiler API, not the workflow catalog or module
+execution. It records `createWorkflow` IDs/versions, handler source locations,
+source hashes, and `ctx.step`, `waitForEvent`, `approve`, `sleep`, `sleepUntil`
+sites. Simple named local imports/helpers taking the context as a parameter are
+followed within this directory. Callback bodies and unrelated `.step` calls are
+ignored. Loops, conditionals, try/catch, dynamic/implicit operation IDs, unknown
+helpers and unsupported context methods are marked as uncertain. This is not a
+control-flow/type analysis: aliases/destructuring, namespace/default imports,
+re-exports, callbacks, middleware and external helpers are not expanded. Never
+interpret the source list as an exact remaining count or execution guarantee.
+
+The launcher captures best-effort snapshots after successful native store event
+appends, state saves, claims, waits, delivery and terminal transitions, plus an
+explicit final capture after run/answer/recovery. These hooks reflect the
+installed native store's durable methods, not simulated operation completion.
+Done/current/waiting/failed are projected from native events and waits. No input,
+answer, result, error text, form or event payload is serialized into snapshots.
+Static source IDs/locations and native operation IDs are included; do not put
+secrets in IDs. Snapshot directory/files require 0700/0600 ownership checks;
+writes use private temporary files and atomic rename. Persistence failures do
+not fail a workflow. This adds local I/O per native write, not a production
+telemetry service.
+
+A run's manifest is saved at launch and preserved through answer/recovery, never
+recomputed from changed source. Older runs or missing/corrupt manifests remain
+explicitly unknown. Missing/unsafe/corrupt snapshot files are skipped. The
+monitor shows timestamps: a crashed launcher can leave stale progress, and a
+snapshot is never authoritative state. Closed runs show observed outcomes only.
+Recovery's final scan is limited to the native list's first 1,000 runs (writes
+for runs actually processed are also captured by the hooks).
 
 ## Validation
 

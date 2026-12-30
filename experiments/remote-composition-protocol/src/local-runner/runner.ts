@@ -7,7 +7,8 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { createDrizzlePostgresWorkflowStore } from '@tanstack/workflow-store-drizzle-postgres';
 import { defineWorkflowRuntime, type WorkflowExecution } from '@tanstack/workflow-runtime';
 import { formSchema, normalizeAnswers, type ReviewForm } from './forms.js';
-import { parseInput, workflows, type WorkflowId } from './workflows.js';
+import type { WorkflowId } from './workflows.js';
+import { beginProgress, captureProgress, progressStore } from './progress.js';
 
 export interface PendingReview {
   runId: string; workflowId: string; workflowVersion: string; stepId: string; name: string;
@@ -54,9 +55,10 @@ async function withStore<T>(home: string, action: (store: ReturnType<typeof crea
 
     // PGlite manages internal modes; the enclosing checked 0700 home is the privacy boundary.
     db = new PGlite(data);
-    const store = createDrizzlePostgresWorkflowStore({ db: drizzle(db) });
+    const store = progressStore(home, createDrizzlePostgresWorkflowStore({ db: drizzle(db) }));
 
     await store.ensureSchema();
+    const { workflows } = await import('./workflows.js');
     const runtime = defineWorkflowRuntime({ store, workflows, telemetry: false });
 
     return await action(store, runtime);
@@ -91,11 +93,18 @@ export function createLocalRunner(options: { home?: string } = {}) {
   return {
     home,
     run: (workflowId: WorkflowId, input: unknown, runId: string = randomUUID()) => withStore(home, async (store, runtime) => {
+      const { workflows, parseInput } = await import('./workflows.js');
+
       if (!Object.hasOwn(workflows, workflowId)) throw Error('Unknown local workflow');
 
       if (await store.loadRun(runId)) throw Error('Run ID already exists');
 
-      return runtime.startRun({ workflowId, runId, input: parseInput(workflowId, input) });
+      const parsed = parseInput(workflowId, input);
+
+      await beginProgress(home, runId, workflowId);
+
+      try { return await runtime.startRun({ workflowId, runId, input: parsed }); }
+      finally { await captureProgress(home, store, runId); }
     }),
     status: (runId?: string) => withStore(home, async store => runId ? store.loadRun(runId) : store.listRuns({ limit: 1000 })),
     inbox: () => withStore(home, async store => {
@@ -118,14 +127,21 @@ export function createLocalRunner(options: { home?: string } = {}) {
 
       const payload = normalizeAnswers(current.form, raw);
       const result = await runtime.deliverSignal({ runId: current.runId, stepId: current.stepId,
-        name: current.name, signalId: `local-review:${current.stepId}:${current.revision}`, payload });
+        name: current.name, signalId: `local-review:${current.stepId}:${current.revision}`, payload }).finally(() => captureProgress(home, store, current.runId));
 
       if (['duplicate', 'not-waiting', 'not-found'].includes(result.kind)) throw Error(`Review rejected: ${result.kind}`);
 
       return result;
     }),
     /** Explicit recovery for an interrupted admitted native run/delivery. No polling daemon. */
-    recover: () => withStore(home, async (_store, runtime) => runtime.sweep()),
+    recover: () => withStore(home, async (store, runtime) => {
+      try { return await runtime.sweep(); }
+      finally {
+        try {
+          for (const run of await store.listRuns({ limit: 1000 })) await captureProgress(home, store, run.runId);
+        } catch { /* A reporting failure must never replace the sweep outcome. */ }
+      }
+    }),
   };
 }
 

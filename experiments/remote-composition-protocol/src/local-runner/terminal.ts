@@ -1,7 +1,8 @@
 import * as clack from '@clack/prompts';
 import { normalizeAnswers, type Answers, type ReviewForm } from './forms.js';
 import { type LocalRunner, type PendingReview } from './runner.js';
-import { workflowCatalog, type WorkflowId } from './workflows.js';
+import { workflowCatalog } from './catalog.js';
+import type { WorkflowId } from './workflows.js';
 
 /** Small injectable prompt surface for deterministic cancellation/edit tests. */
 export interface FormPrompts {
