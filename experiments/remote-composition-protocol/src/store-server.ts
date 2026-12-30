@@ -1,20 +1,40 @@
 import { createServer } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
-import { PGlite } from '@electric-sql/pglite';
-import { drizzle } from 'drizzle-orm/pglite';
-import { drizzle as pgDrizzle } from 'drizzle-orm/node-postgres';
-import pg from 'pg';
-import { createDrizzlePostgresWorkflowStore } from '@tanstack/workflow-store-drizzle-postgres';
+import { errorDiagnostic, storeStage } from './factory/diagnostics.js';
+
+storeStage('imports:start');
+process.on('uncaughtExceptionMonitor', error => storeStage('fatal', errorDiagnostic(error)));
+const { PGlite } = await import('@electric-sql/pglite');
+
+storeStage('imports:pglite');
+const { drizzle } = await import('drizzle-orm/pglite');
+const { drizzle: pgDrizzle } = await import('drizzle-orm/node-postgres');
+const { default: pg } = await import('pg');
+const { createDrizzlePostgresWorkflowStore } = await import('@tanstack/workflow-store-drizzle-postgres');
+
+storeStage('imports:complete');
 
 const pool=process.env.MODEL_PG_URL ? new pg.Pool({connectionString:process.env.MODEL_PG_URL}) : undefined;
+
+storeStage('database:construct');
 const lite=pool ? undefined : new PGlite(process.env.MODEL_DB!);
+
+storeStage('database:initializing');
+
+if (lite) await lite.waitReady;
+else await pool!.query('select 1');
+
+storeStage('database:ready');
 const db: {query:(sql:string,args?:any[])=>Promise<any>;close:()=>Promise<void>} = pool
   ? {query:(sql,args)=>pool.query(sql,args),close:()=>pool.end()}
   : {query:(sql,args)=>lite!.query(sql,args),close:()=>lite!.close()};
 const store = createDrizzlePostgresWorkflowStore({ db: pool ? pgDrizzle(pool) : drizzle(lite!) });
 
+storeStage('schema:start');
 await store.ensureSchema();
+storeStage('schema:workflow-ready');
 await db.query(`create table if not exists composition_calls (id text primary key, parent text not null, call_key text not null, ref text not null, input jsonb not null, outcome jsonb);`);
+storeStage('schema:calls-ready');
 // Actual PostgreSQL when configured; otherwise one PGlite owner. Workflow replay stays in jobs.
 const server = createServer(async (req,res) => {
   try {
@@ -40,5 +60,14 @@ const server = createServer(async (req,res) => {
   } catch(e) {res.statusCode=500;res.end(JSON.stringify({error:String(e)}));}
 });
 
-server.listen(Number(process.env.MODEL_PORT),'127.0.0.1',()=>console.log(JSON.stringify({kind:'store-server',pid:process.pid,port:process.env.MODEL_PORT})));
+storeStage('listen:start');
+server.listen(Number(process.env.MODEL_PORT),'127.0.0.1',()=>{
+  const address = server.address();
+
+  if (!address || typeof address === 'string') throw Error('Invalid store address');
+
+  storeStage('listen:ready');
+  console.log(JSON.stringify({kind:'store-server',pid:process.pid,port:address.port}));
+  process.send?.({ kind: 'store-ready', port: address.port });
+});
 for(const sig of ['SIGTERM','SIGINT'] as const) process.on(sig,()=>server.close(async()=>{await db.close();process.exit(0)}));

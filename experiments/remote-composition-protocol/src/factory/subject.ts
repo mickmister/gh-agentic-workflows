@@ -10,6 +10,7 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { defaultScenario, scenarioSchema, type Scenario } from './api.js';
 import { rowSchema, callId } from './protocol.js';
+import { errorDiagnostic } from './diagnostics.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const loader = resolve(root, 'node_modules/tsx/dist/loader.mjs');
@@ -27,6 +28,7 @@ export class FactorySubject {
   private scenario: Scenario = defaultScenario(); private sequence = 0; private effects = new Map<string, string>();
   private pgAdmin?: pg.Pool; private pgDatabase?: string;
   private processDiagnostics = new WeakMap<ChildProcess, () => { stdout: string; stderr: string }>();
+  private storeReady = new WeakMap<ChildProcess, Promise<number>>();
   private attempts = 0; private audit: Record<string, unknown>[] = []; private logs: Record<string, unknown>[] = [];
   constructor(private evidence?: string) {}
   private async request(path: string, args: unknown): Promise<unknown> {
@@ -45,11 +47,36 @@ export class FactorySubject {
 
     await mkdir(home, { recursive: true });
     const env = { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: 'C.UTF-8', TZ: 'UTC', HOME: home, TMPDIR: cwd, ...extra };
-    const p = spawn(process.execPath, ['--import', loader, resolve(root, file), ...args], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, ['--import', loader, resolve(root, file), ...args], { cwd, env, stdio: persistent ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
 
     p.stdout!.on('data', chunk => stdout += chunk); p.stderr!.on('data', chunk => stderr += chunk);
     this.processDiagnostics.set(p, () => ({ stdout, stderr }));
+
+    if (persistent) {
+      const ready = new Promise<number>((accept, reject) => {
+        const fail = (error: unknown) => reject(Error(`Store startup failed: ${JSON.stringify({ error: errorDiagnostic(error), stdout, stderr })}`));
+
+        p.once('error', fail);
+        p.once('exit', (code, signal) => fail(Error(`Store exited before readiness: ${code}:${signal}`)));
+        p.once('message', message => {
+          const frame = z.object({ kind: z.literal('store-ready'), port: z.number().int().min(1).max(65535) }).safeParse(message);
+
+          if (!frame.success) {
+            fail(Error('Invalid store readiness frame'));
+
+            return;
+          }
+
+          accept(frame.data.port);
+        });
+      });
+
+      // The caller awaits this promise after spawn; prevent early exit becoming unhandled.
+      void ready.catch(() => {});
+      this.storeReady.set(p, ready);
+    }
+
     const complete = new Promise<void>((accept, reject) => {
       p.once('error', reject);
       p.once('exit', async (code, signal) => {
@@ -111,18 +138,6 @@ export class FactorySubject {
     if (!address || typeof address === 'string') throw Error('Invalid sink address');
 
     this.sinkUrl = `http://127.0.0.1:${address.port}`;
-    // Reserve then release port for existing protocol store server.
-    const reservation = createServer();
-
-    reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
-    const reserved = reservation.address();
-
-    if (!reserved || typeof reserved === 'string') throw Error('Invalid store port');
-
-    const port = reserved.port;
-
-    await new Promise<void>(done => reservation.close(() => done()));
-    this.url = `http://127.0.0.1:${port}`;
     let pgUrl: string | undefined;
 
     if (process.env.FACTORY_PG_URL) {
@@ -134,22 +149,16 @@ export class FactorySubject {
       url.pathname = `/${this.pgDatabase}`; pgUrl = url.toString();
     }
 
-    this.server = await this.process('src/store-server.ts', [], { MODEL_PORT: String(port), MODEL_DB: resolve(this.directory, 'db'),
+    this.server = await this.process('src/store-server.ts', [], { MODEL_PORT: '0', MODEL_DB: resolve(this.directory, 'db'),
       ...(pgUrl ? { MODEL_PG_URL: pgUrl } : {}) }, true);
-    let ready = false; let readinessError: unknown;
-    const readinessStarted = Date.now();
+    // Readiness is a lifecycle event, not a race against cold WASM initialization.
+    // The invoking bridge/command owns bootstrap supervision (including hangs).
+    const port = await this.storeReady.get(this.server)!;
 
-    for (let i = 0; i < 150; i++) {
-      try { await this.request('/calls', {}); ready = true; break; } catch (error) { readinessError = error; }
+    this.url = `http://127.0.0.1:${port}`;
 
-      if (this.server.exitCode !== null) break;
-
-      await new Promise(done => setTimeout(done, 100));
-    }
-
-    if (!ready) throw Error(`Store did not become ready: ${JSON.stringify({ elapsedMs: Date.now() - readinessStarted,
-      pid: this.server.pid, exitCode: this.server.exitCode, signalCode: this.server.signalCode,
-      lastRequestError: String(readinessError), ...this.processDiagnostics.get(this.server)?.() })}`);
+    try { await this.request('/calls', {}); }
+    catch (error) { throw Error(`Store readiness probe failed: ${JSON.stringify({ error: errorDiagnostic(error), ...this.processDiagnostics.get(this.server)?.() })}`); }
 
     return this.snapshot();
   }

@@ -94,17 +94,52 @@ MODEL_TOOL_ROOT="$FIZZBEE_ROOT" MODEL_PROOF="$PRIVATE/proof" \
 node_modules/.bin/tsc --noEmit
 ```
 
-M0c retained evidence: `task-0r5z/m0c/proof/` under the parent's private
-`.workflow-evidence`. `focused-test.log` and `pause-replay/result.json` record
-14 states, 25/25 native edges, 14 generated traces, all four actions, and the
-required implementation rejection. `checked/` retains all seven native model
-checks, including the original RemoteProtocol mutation controls. Two combined
-bridge attempts are retained in `full-bridge.log` and `diagnostic-bridge.log`:
-both failed at the existing factory's reset readiness, before RemoteProtocol
-transition replay. The second failure reports an alive store process after
-16.3s, failed fetch, and empty stdout/stderr. Consequently this increment does
-**not** claim a fresh successful combined factory replay. `subject.ts` only adds
-readiness diagnostics; it changes neither deadlines nor fault handling.
+### Factory bootstrap qualification (M0c wave 2)
+
+Private evidence is retained under `task-0r5z/wave2/m0c/proof/` in the parent's
+`.workflow-evidence`. The earlier `task-0r5z/m0c/proof/diagnostic-bridge.log`
+failed before replay: alive fork, empty output, failed fetch after 16.3 seconds.
+The new `startup-diagnostic.log` reproduces that failure with stage timestamps:
+imports completed but PGlite was still initializing; the underlying fetch cause
+was `ECONNREFUSED` on loopback, not a failed remote asset fetch. A separately
+supervised cold fork (`observe-*/startup.log`) became healthy at about 19.8
+seconds (6.8 seconds imports, 12.5 seconds PGlite initialization). This was a
+false readiness failure, not evidence of a broken database.
+
+`store-server.ts` now emits import/database/schema/listen stages and fatal nested
+error details. `FactorySubject` waits for an IPC `store-ready` message sent only
+after schema initialization and successful listening, then probes the real calls
+table and reads the unchanged native snapshot. The server binds port zero and
+returns the OS-assigned port, removing the reserve/release race. No database,
+workflow runtime, projection check, or persistence implementation is replaced.
+There is no new product initialization deadline: the bridge's existing per-command
+90-second supervision (or the invoking command's supervision) bounds hangs.
+Direct callers must provide their own supervision. Early child exit/error rejects
+readiness with captured stages rather than being swallowed.
+
+`startup-test-final.log` covers a real isolated fork with a test-only 16-second preload
+(past the old poll budget), usable schema/HTTP after its readiness message, an
+actual FactorySubject reset, and nested loopback connection-refusal diagnostics.
+`combined-final.log`, `combined-final/result.json` and
+`combined-final/pause-replay/result.json` record a successful **complete combined**
+post-lint run (the earlier `combined/` run also passed): RemoteProtocol 9 states, 12/12
+edges, 5 traces, 29 actions; PauseRetry 14 states, 25/25 edges, 14 traces. Both
+original implementation controls reject at their required transitions:
+`GraphTransition:deliverReturns` and `PauseGraphTransition:ProgressB`.
+`combined/checked/` retains all seven native model checks. `pause-test.log`
+separately qualifies the stricter pause oracle; `integration.log` retains the
+original factory integration results. All command exit codes are retained beside
+logs; these runs use installed tools, real forks, and PGlite, not external PostgreSQL.
+The old failed attempts remain private evidence and are not counted as completed
+traces. No later interviews or live agent executions are part of this outcome.
+
+From the experiment directory, additional focused bootstrap qualification:
+
+```sh
+echo 'Goal: test cold fork readiness and nested connection-refusal diagnostics'
+MODEL_PROOF="$PRIVATE/proof" node_modules/.bin/tsx --test --test-concurrency=1 \
+  tests/factory/startup.test.ts
+```
 
 No fairness assumptions or temporal liveness claims are made by either new model.
 Existential completion witnesses and generated terminating test suffixes establish
