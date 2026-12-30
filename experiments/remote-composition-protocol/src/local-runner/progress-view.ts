@@ -37,8 +37,22 @@ const duration = (ms: number) => ms < 1000 ? `${Math.floor(ms)}ms` : ms < 60000 
 
 export const ageLabel = (run: RunProgress) => run.ageMs === null ? 'age unknown' : `${duration(run.ageMs)} old`;
 
+export function progressLines(run: RunProgress): string[] {
+  const p = run.progress;
+
+  if (run.closed) return [
+    p.total === undefined ? `${p.completed ?? '?'} done · unfinished unknown` : `${p.completed}/${p.total} completed · ${p.unfinished} unfinished`,
+    `Outcome: ${run.status}`, 'Closed · no further work scheduled',
+  ];
+
+  return [p.total === undefined ? `${p.completed ?? '?'} done · ${p.active.length} active · remaining unknown` :
+    `${p.completed}/${p.total} completed · ${p.remaining} remaining (incl active)`,
+  p.waiting.length ? `Waiting: ${p.waiting.join(', ')}` : `Current: ${p.active.join(', ') || 'none'}`,
+  p.waiting.length ? 'Blocked · awaiting resolution' : `Next: ${p.next.join(', ') || (p.total === undefined ? 'unknown' : 'none')}`];
+}
+
 export function detailLines(run: RunProgress): string[] {
-  const lines = [`${run.workflowId}@${run.version ?? '?'}  ·  ${run.status}`, run.runId,
+  const lines = [...progressLines(run), `${run.workflowId}@${run.version ?? '?'}  ·  ${run.status}`, run.runId,
     `Updated: ${run.updatedAt} (${ageLabel(run)})`,
     observationLabel(run), '', 'Observed native operations'];
 
@@ -60,7 +74,7 @@ export function detailLines(run: RunProgress): string[] {
     }
   }
 
-  if (!run.closed) {
+  if (!run.closed && run.progress.total === undefined) {
     lines.push('', 'Possible source operations (not a remaining count)');
 
     for (const site of run.possible) lines.push(`  Possible: ${site.kind} ${site.id ?? '<dynamic/implicit>'}`,
@@ -143,7 +157,7 @@ export function stepTree(run: RunProgress): TreeRow[] {
 
   if (run.observed.some(item => item.elapsedMs !== undefined)) rows.push({ text: 'Elapsed ends at captured evidence, not now.', tone: 'muted' });
 
-  if (!run.closed) {
+  if (!run.closed && run.progress.total === undefined) {
     rows.push({ text: '' }, { text: 'Possible source · not a remaining count' });
     run.possible.forEach((site, index) => {
       const last = index === run.possible.length - 1;
@@ -195,7 +209,7 @@ export function screenLayout(columns: number, rows: number) {
   const wide = cols >= 90;
   const listWidth = wide ? Math.min(42, Math.floor(cols * 0.36)) : cols;
 
-  return { cols, wide, listWidth, detailWidth: wide ? cols - listWidth - 3 : cols, bodyHeight: Math.max(0, rows - 4) };
+  return { cols, wide, listWidth, detailWidth: wide ? cols - listWidth - 3 : cols, bodyHeight: Math.max(0, rows - 7) };
 }
 
 export function wrappedTree(run: RunProgress | undefined, cells: number): TreeRow[] {
@@ -252,7 +266,9 @@ export function renderScreen(runs: RunProgress[], state: WatchState, columns: nu
   const titles = wide ? `${pad(listTitle, listWidth)} │ ${pad(detailTitle, detailWidth)}` : pad(state.pane === 'list' ? listTitle : detailTitle, cols);
   const footer = cols < 55 ? 'q:exit  j/k:move  Enter:view  ←:back' : 'q/Ctrl-C:exit  ↑↓ j/k:move/scroll  Enter/→:detail  ←/Esc:back';
   const lines = [paint(clipCells(`Alohak / Local workflows · ${open} open · ${runs.length - open} closed`, cols), '36'),
-    paint(titles, '36'), ...body,
+    paint(titles, '36'),
+    ...(selected ? progressLines(selected) : ['No selection', '', '']).map(line => paint(clipCells(line, cols), '1')),
+    ...body,
     paint(clipCells(`Read-only · private snapshots · 1s refresh${state.pane === 'detail' ? ` · rows ${scroll + 1}–${Math.min(details.length, scroll + bodyHeight)}/${details.length}` : ''}`, cols), '90'),
     paint(clipCells(footer, cols), '36')];
 

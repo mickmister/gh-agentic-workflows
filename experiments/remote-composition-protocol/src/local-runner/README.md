@@ -1,5 +1,67 @@
 # Local native workflow runner
 
+## Slow development no-op capture
+
+`develop-noop.ts` leaves `../development-pilot/develop.example.ts` intact. Importing
+it does not run anything. It uses native `createWorkflow`, ensures the supplied
+store schema, preserves its own syntax manifest at launch, wraps the store with
+`progressStore`, and disables runtime telemetry. Only delays are simulated: no
+credentials, network, agents, Docker, checkout, or repository operations.
+
+Parent invocation from the package directory, via an external private TS driver
+executed with `pnpm exec tsx /absolute/path/to/driver.ts`:
+
+```ts
+import { runDevelopNoop } from '/absolute/path/to/experiments/remote-composition-protocol/src/local-runner/develop-noop.ts';
+// Parent supplies a fresh native createDrizzlePostgresWorkflowStore({ db })
+// backed by its authorized Postgres connection (or PGlite for testing).
+await runDevelopNoop(store, '/absolute/owned/real/private-home', 'unique-run-id', 5000);
+// Parent closes its DB connection after completion.
+```
+
+The home must already exist with mode 0700, owned by the caller, without symlink
+components. Use a fresh run ID and one writer process per run. No CLI DB wiring
+is added. In another terminal (same home), run:
+
+```sh
+ALOHAK_HOME=/absolute/owned/real/private-home pnpm exec tsx src/local-runner/index.ts watch unique-run-id
+# Or append --once for a plain-text snapshot.
+```
+
+The fixture has **14 steps**: discover, checkout; implement/checks/test in round
+1 (tests need repair); implement/checks/test/review/verify in round 2 (approved,
+break); record-outcome; interviews for the participant set (implementer, tester,
+reviewer). Default delay is 5s per step (~70s plus store overhead); pass 1 for fast
+tests. Failed-check and failed-test `continue`, approved verify/break, and dynamic
+IDs mirror the pilot. The explicit ordered fixture plan is separate from syntax;
+projection never evaluates the workflow to guess loop counts.
+
+The pinned summary shows completed/total, remaining **including active**, current
+ID and next three IDs on narrow/wide screens and `--once`, even when details are
+scrolled. Unknown loops show done/active and remaining unknown. Duplicate,
+out-of-order, missing finished evidence or contradictory plan/state removes exact
+totals; failure/abort remains its actual outcome, not completion. Completed IDs
+must match the ordered plan prefix exactly, including order. Conflicting state
+membership also suppresses the numeric completed count; failed evidence disables
+plan totals. Waiting is shown as blocked, not active. Closed runs show unfinished
+planned steps (when known), never remaining work, Next, or future step IDs. A valid
+plan suppresses redundant syntax-only possible sites.
+
+Actual callbacks provide ID/timing-only live observation and a ~4s heartbeat
+(normal native STEP_STARTED events are not durable). Durable completion/failure
+wins over live observations, and callback start timing survives durable recapture.
+Snapshots remain private, payload-free, best effort; they are not authoritative
+execution state. Serialization prevents races within the writer process only;
+multiple writers for the same run/home are unsupported. Interrupted observations
+can become stale. No Fly/Postgres capture is performed by these tests.
+
+Targeted checks:
+
+```sh
+pnpm exec tsx --test src/local-runner/develop-noop.test.ts src/local-runner/progress.test.ts src/local-runner/watch.test.ts src/local-runner/runner.test.ts
+pnpm exec tsc --noEmit
+```
+
 An isolated local adapter, not a replacement for the repository runtime. No
 issue tracker, server, agent, model, deployment, Docker or external service is
 used. Requires the package's installed dependencies, including `@clack/prompts`

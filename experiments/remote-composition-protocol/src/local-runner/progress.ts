@@ -17,6 +17,7 @@ const manifestSchema = z.object({ id: z.string().optional(), version: z.string()
   operations: z.array(z.object({ ...locationSchema, kind: z.string(), id: z.string().optional(), scope: z.array(z.string()) })) });
 const snapshotSchema = z.object({ schema: z.literal(1), runId: z.string(), workflowId: z.string(), workflowVersion: z.string().optional(),
   updatedAt: z.string(), status: z.string(), manifest: manifestSchema.nullable(),
+  stepPlan: z.array(z.string()).optional(),
   done: z.array(z.string()), current: z.array(z.string()), waiting: z.array(z.string()), failed: z.array(z.string()),
   evidence: z.array(z.object({ id: z.string(), startedAt: z.number().finite().nonnegative().optional(),
     endedAt: z.number().finite().nonnegative().optional(), attempts: z.number().int().nonnegative().optional(),
@@ -97,21 +98,47 @@ async function save(home: string, snapshot: ProgressSnapshot) {
   }
 }
 
+// Serialize read/merge/write in this process so a heartbeat cannot replace newer durable evidence.
+const writers = new Map<string, Promise<void>>();
+const live = new Map<string, Map<string, number>>();
+const keyOf = (home: string, runId: string) => JSON.stringify([home, runId]);
+
+async function serialized(home: string, runId: string, action: () => Promise<void>) {
+  const key = keyOf(home, runId);
+  const next = (writers.get(key) ?? Promise.resolve()).then(action).catch(() => {});
+
+  writers.set(key, next);
+  await next;
+
+  if (writers.get(key) === next) writers.delete(key);
+}
+
 /** All failures are deliberately non-fatal to native execution. No payload fields are copied. */
-export async function beginProgress(home: string, runId: string, workflowId: string) {
+export async function beginProgress(home: string, runId: string, workflowId: string, options?: { manifest: SourceManifest; stepPlan?: readonly string[] }) {
+  await serialized(home, runId, async () => {
   try {
-    const { sourceManifests } = await import('./manifest.js');
-    const matches = sourceManifests().filter(item => item.id === workflowId);
-    const manifest: SourceManifest | null = matches.length === 1 ? matches[0] : null;
+    let manifest: SourceManifest | null = options?.manifest ?? null;
+
+    if (!options?.manifest) {
+      const { sourceManifests } = await import('./manifest.js');
+      const matches = sourceManifests().filter(item => item.id === workflowId);
+
+      manifest = matches.length === 1 ? matches[0] : null;
+    }
+
+    if ((await readProgress(home, runId)).length) return;
 
     await save(home, { schema: 1, runId, workflowId, workflowVersion: manifest?.version, status: 'launching',
-      updatedAt: new Date().toISOString(), manifest, done: [], current: [], waiting: [], failed: [] });
+      updatedAt: new Date().toISOString(), manifest, stepPlan: options?.stepPlan ? [...options.stepPlan] : undefined,
+      done: [], current: [], waiting: [], failed: [] });
   } catch { /* Best effort. */ }
+  });
 }
 
 const settled = (status: string) => ['finished', 'errored', 'aborted'].includes(status);
 
 export async function captureProgress(home: string, store: Store, runId: string) {
+  await serialized(home, runId, async () => {
   try {
     const execution = await store.loadExecution(runId);
 
@@ -174,14 +201,58 @@ export async function captureProgress(home: string, store: Store, runId: string)
       waiting.clear();
     }
 
+    // Callback observation supplies only IDs and timing. Durable states always win.
+    for (const [id, startedAt] of live.get(keyOf(home, runId)) ?? []) {
+      if (!settled(run.status) && !done.has(id) && !failed.has(id) && !waiting.has(id)) current.add(id);
+
+      if (!evidence.has(id)) evidence.set(id, { id, startedAt });
+    }
+
+    // Native may write state between callback return and STEP_FINISHED append.
+    // Retain timing through that gap without claiming the operation is still active.
+    for (const old of previous?.evidence ?? []) {
+      if (!evidence.has(old.id) && old.startedAt !== undefined) evidence.set(old.id, old);
+    }
+
+    for (const item of evidence.values()) {
+      const old = previous?.evidence?.find(entry => entry.id === item.id);
+
+      if (item.startedAt === undefined && old?.startedAt !== undefined) item.startedAt = old.startedAt;
+    }
+
     const manifest = previous?.manifest;
 
     // An old run without a snapshot stays explicitly unknown; never infer its start source.
     await save(home, { schema: 1, runId, workflowId: run.workflowId, workflowVersion: run.workflowVersion,
       status: run.status, updatedAt: new Date().toISOString(),
       manifest: manifest && manifest.id === run.workflowId && manifest.version === run.workflowVersion ? manifest : null,
+      stepPlan: previous?.workflowId === run.workflowId && previous.workflowVersion === run.workflowVersion ? previous.stepPlan : undefined,
       done: [...done], current: [...current], waiting: [...waiting], failed: [...failed], evidence: [...evidence.values()] });
   } catch { /* Best effort, including source/snapshot unavailability. */ }
+  });
+}
+
+/** Observe an actual callback, not a synthesized STEP_STARTED event. One writer process per run.
+ * Heartbeats carry no callback arguments/results; durable completion/failure takes precedence.
+ */
+export async function observeStep<T>(home: string, store: Store, runId: string, id: string, action: () => Promise<T>): Promise<T> {
+  const key = keyOf(home, runId);
+  const active = live.get(key) ?? new Map<string, number>();
+
+  live.set(key, active);
+  active.set(id, Date.now());
+  await captureProgress(home, store, runId);
+  const heartbeat = setInterval(() => { void captureProgress(home, store, runId); }, 4000);
+
+  heartbeat.unref();
+
+  try { return await action(); }
+  finally {
+    clearInterval(heartbeat);
+    active.delete(id);
+
+    if (!active.size) live.delete(key);
+  }
 }
 
 /** Installed store persists events in appendEvents and native run transitions in these methods.

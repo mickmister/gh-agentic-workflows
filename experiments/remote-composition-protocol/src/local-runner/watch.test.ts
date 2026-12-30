@@ -120,7 +120,7 @@ test('TTY tree wraps locations, scrolls wrapped rows, shows focus and early IDs'
 
   const narrow = wrappedTree(run, 19);
 
-  assert.equal(scrollLimit(run, 20, 10), narrow.length - 6);
+  assert.equal(scrollLimit(run, 20, 10), narrow.length - 3);
   assert.ok(scrollLimit(run, 20, 10) > scrollLimit(run, 80, 10));
   assert.equal(wrapCells('long/path/to/source.ts:123:1', 8).join(''), 'long/path/to/source.ts:123:1');
   const state: WatchState = { selected: run.runId, pane: 'list', scroll: 0 };
@@ -132,7 +132,7 @@ test('TTY tree wraps locations, scrolls wrapped rows, shows focus and early IDs'
   const wide = renderScreen([run], { ...state, pane: 'detail' }, 120, 15);
   const title = wide.split('\r\n')[1];
 
-  assert.equal(title.indexOf('│'), wide.split('\r\n')[2].indexOf('│'));
+  assert.equal(title.indexOf('│'), wide.split('\r\n')[5].indexOf('│'));
   assert.match(title, /○ RUNS.*● DETAILS/);
   assert.match(renderScreen([run], state, 120, 15, true), /\x1b\[7m/);
   assert.match(renderScreen([run], state, 120, 15, true), /\x1b\[32m/);
