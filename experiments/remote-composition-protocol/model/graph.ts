@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 export type State = { admitted: boolean; terminal: boolean[]; retained: boolean[]; consumed: boolean[]; paused: boolean; finished: boolean; attempts: number; effects: number };
 export type Edge = { from: string; to: string; action: string };
 
-export function parseGraph(dot: string) {
-  const states = new Map<string, State>(); const edges: Edge[] = [];
+export function parseGraph<S = State>(dot: string, initial: (state: S) => boolean = (s: any) => !s.admitted) {
+  const states = new Map<string, S>(); const edges: Edge[] = [];
 
   for (const m of dot.matchAll(/^  "([^"\n]+)" \[label="yield\nActions: \d+, Forks: \d+\nState: (\{[^\n]+\})\n"[^\n]*\];/gm)) {
     assert(!states.has(m[1]), 'DuplicateGraphNode');
@@ -17,7 +17,7 @@ export function parseGraph(dot: string) {
   assert.equal((dot.match(/State: /g) ?? []).length, states.size, 'UnparsedNativeNode');
   assert.equal((dot.match(/ -> /g) ?? []).length, edges.length, 'UnparsedNativeEdge');
   for (const e of edges) assert(states.has(e.from) && states.has(e.to), 'DanglingNativeEdge');
-  const roots = [...states].filter(([, s]) => !s.admitted).map(([id]) => id);
+  const roots = [...states].filter(([, s]) => initial(s)).map(([id]) => id);
 
   assert.equal(roots.length, 1, 'UniqueInitialState');
 
@@ -26,7 +26,7 @@ export function parseGraph(dot: string) {
 
 // BFS shortest prefixes to EACH edge, then a shortest suffix to completion.
 // Generated from actual edges, not a handwritten list of scenario traces.
-export function edgeCover(graph: ReturnType<typeof parseGraph>) {
+export function edgeCover<S = State>(graph: { states: Map<string, S>; edges: Edge[]; root: string }, complete: (state: S) => boolean = (s: any) => s.finished, bound = 14) {
   const paths = new Map<string, Edge[]>([[graph.root, []]]); const queue = [graph.root];
 
   for (let i = 0; i < queue.length; i++) for (const e of graph.edges.filter(e => e.from === queue[i])) if (!paths.has(e.to)) {
@@ -41,7 +41,7 @@ export function edgeCover(graph: ReturnType<typeof parseGraph>) {
     for (let i = 0; i < q.length; i++) {
       const v = q[i];
 
-      if (graph.states.get(v.id)!.finished) return v.path;
+      if (complete(graph.states.get(v.id)!)) return v.path;
 
       for (const e of graph.edges.filter(e => e.from === v.id)) if (!seen.has(e.to)) { seen.add(e.to); q.push({ id: e.to, path: [...v.path, e] }); }
     }
@@ -54,7 +54,7 @@ export function edgeCover(graph: ReturnType<typeof parseGraph>) {
   for (const e of graph.edges) {
     const path = [...paths.get(e.from)!, e, ...suffix(e.to)];
 
-    assert(path.length <= 14, 'ModelActionBound'); unique.set(path.map(e => `${e.from}:${e.action}:${e.to}`).join('|'), path);
+    assert(path.length <= bound, 'ModelActionBound'); unique.set(path.map(e => `${e.from}:${e.action}:${e.to}`).join('|'), path);
   }
 
   return [...unique.values()];

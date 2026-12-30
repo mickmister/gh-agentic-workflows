@@ -29,7 +29,7 @@ All model copies, ASTs, graphs and logs go to the explicit private output path.
 `bridge.ts` regenerates rather than trusting old results; it validates model,
 lock and graph hashes. `graph.ts` strictly parses every native DOT node/edge,
 finds the initial node and generates shortest prefixes to every edge plus a
-completion suffix. Each resulting operation is executed on the **actual** factory
+completion suffix. Each RemoteProtocol operation is executed on the **actual** factory
 JSON-lines CLI and its actual TanStack runtime/store/Devframe subprocess path.
 Every observed state must equal the expected **next node of that labelled edge**;
 there is no independent handwritten TypeScript transition reducer or search for
@@ -53,11 +53,58 @@ available after consumption. No assertion of remote production authority,
 network partitions, distributed exactly-once, permanent failure recovery, or
 fine-grained durable-step trace refinement follows from this projection.
 
-`PauseRetry.fizz`: separate independent design-only model, 12 actions, one paused
-child, independent B progress, two retries then resume. Its witness records B
-**progressing while paused**, not merely a state where B had finished earlier.
-It is NOT currently bound to the factory subject and cannot count as TypeScript
-human-pause/retry coverage.
+`PauseRetry.fizz`: separate native path in `pause-subject.ts`, 12-action bound,
+one human-paused A, independent B progress, two retries then resume. The combined
+bridge invokes `pause-bridge.ts` after the unchanged RemoteProtocol replay and
+lost-result control. Native DOT parsing/edge-cover generation is shared, with
+explicit initial/completion predicates and the stricter 12-action bound.
+
+A is an installed TanStack Workflow with three real signal waits: two human retry
+decisions each run a durable step returning `{ failed: true }`, then a final human
+resume completes A. These are bounded application-level failed attempts, **not**
+exceptions, automatic retry/backoff, or successful agent work. `PauseA` while
+already paused is idempotent. B is a separate native run and can finish before,
+during or after A's wait. Its durable output records whether A was paused when B
+actually progressed; the witness cannot be satisfied merely by B finishing early.
+Projection reads native run status, output and STEP_FINISHED events, with no
+handwritten model reducer. Each generated trace owns a fresh PGlite PostgreSQL
+store; all native histories and unmodified observations are retained privately.
+This path uses the installed runtime and PostgreSQL-compatible store, but not the
+factory CLI, Devframe, child transport, or the local-runner UI.
+
+The implementation-negative control injects an unwanted actual native signal wait
+inside B when A is paused. The same generated trace must fail specifically at
+`PauseGraphTransition:ProgressB`. Acceptance requires B unfinished, no recorded
+progress while paused, A still paused, and the entire projection identical to the
+expected pre-ProgressB state (including attempts, A completion and resume fields).
+It additionally requires native A and B paused statuses plus B's actual
+`incorrect-global-resume` signal wait and matching SIGNAL_AWAITED event. An
+unrelated mismatch or missing native wait evidence fails qualification rather
+than counting as a successful negative control. The focused regression checks
+these cases against facts from an actual mutated native execution.
+No observations are rewritten. Every native edge
+(including repeated PauseA and early B completion) must execute on the positive
+subject. No R2 or alternate persistence path is introduced.
+
+Focused qualification (installed tools, no network):
+
+```sh
+MODEL_TOOL_ROOT="$FIZZBEE_ROOT" MODEL_PROOF="$PRIVATE/proof" \
+  node_modules/.bin/tsx --test tests/factory/model-pause.test.ts
+node_modules/.bin/tsc --noEmit
+```
+
+M0c retained evidence: `task-0r5z/m0c/proof/` under the parent's private
+`.workflow-evidence`. `focused-test.log` and `pause-replay/result.json` record
+14 states, 25/25 native edges, 14 generated traces, all four actions, and the
+required implementation rejection. `checked/` retains all seven native model
+checks, including the original RemoteProtocol mutation controls. Two combined
+bridge attempts are retained in `full-bridge.log` and `diagnostic-bridge.log`:
+both failed at the existing factory's reset readiness, before RemoteProtocol
+transition replay. The second failure reports an alive store process after
+16.3s, failed fetch, and empty stdout/stderr. Consequently this increment does
+**not** claim a fresh successful combined factory replay. `subject.ts` only adds
+readiness diagnostics; it changes neither deadlines nor fault handling.
 
 No fairness assumptions or temporal liveness claims are made by either new model.
 Existential completion witnesses and generated terminating test suffixes establish

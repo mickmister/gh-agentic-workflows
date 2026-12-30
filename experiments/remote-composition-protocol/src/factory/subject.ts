@@ -26,6 +26,7 @@ export class FactorySubject {
   private directory = ''; private server?: ChildProcess; private sink?: Server; private url = ''; private sinkUrl = '';
   private scenario: Scenario = defaultScenario(); private sequence = 0; private effects = new Map<string, string>();
   private pgAdmin?: pg.Pool; private pgDatabase?: string;
+  private processDiagnostics = new WeakMap<ChildProcess, () => { stdout: string; stderr: string }>();
   private attempts = 0; private audit: Record<string, unknown>[] = []; private logs: Record<string, unknown>[] = [];
   constructor(private evidence?: string) {}
   private async request(path: string, args: unknown): Promise<unknown> {
@@ -48,6 +49,7 @@ export class FactorySubject {
     let stdout = '', stderr = '';
 
     p.stdout!.on('data', chunk => stdout += chunk); p.stderr!.on('data', chunk => stderr += chunk);
+    this.processDiagnostics.set(p, () => ({ stdout, stderr }));
     const complete = new Promise<void>((accept, reject) => {
       p.once('error', reject);
       p.once('exit', async (code, signal) => {
@@ -134,17 +136,20 @@ export class FactorySubject {
 
     this.server = await this.process('src/store-server.ts', [], { MODEL_PORT: String(port), MODEL_DB: resolve(this.directory, 'db'),
       ...(pgUrl ? { MODEL_PG_URL: pgUrl } : {}) }, true);
-    let ready = false;
+    let ready = false; let readinessError: unknown;
+    const readinessStarted = Date.now();
 
     for (let i = 0; i < 150; i++) {
-      try { await this.request('/calls', {}); ready = true; break; } catch {}
+      try { await this.request('/calls', {}); ready = true; break; } catch (error) { readinessError = error; }
 
       if (this.server.exitCode !== null) break;
 
       await new Promise(done => setTimeout(done, 100));
     }
 
-    if (!ready) throw Error('Store did not become ready');
+    if (!ready) throw Error(`Store did not become ready: ${JSON.stringify({ elapsedMs: Date.now() - readinessStarted,
+      pid: this.server.pid, exitCode: this.server.exitCode, signalCode: this.server.signalCode,
+      lastRequestError: String(readinessError), ...this.processDiagnostics.get(this.server)?.() })}`);
 
     return this.snapshot();
   }

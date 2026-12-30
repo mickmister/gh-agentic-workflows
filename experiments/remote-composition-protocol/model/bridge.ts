@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { check, digest, qualify } from './check.ts';
 import { parseGraph, edgeCover, project } from './graph.ts';
+import { replayPause } from './pause-bridge.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [subjectArg, toolArg, outputArg, contractArg] = process.argv.slice(2);
@@ -121,4 +122,10 @@ try {
   const result = { scope: 'bounded sequential coarse-action labelled native transition replay', traces: traces.length, actions: records.filter(r => !r.mutation && !['reset','close'].includes(r.operation)).length, edgesCovered: covered.size, graphEdges: graph.edges.length, states: graph.states.size, exercised: [...exercised], negative, subjectSha256: digest(subject), contractSha256: digest(resolve(contractArg)), graphSha256: row.graphSha256, modelSha256: row.modelSha256, lockSha256: summary.lockSha256 };
 
   writeFileSync(join(output, 'result.json'), JSON.stringify(result, null, 2)); console.log(JSON.stringify(result, null, 2));
+  const pauseRow = summary.results.find(x => x.name === 'pause-positive')!;
+  const pauseGraph = join(output, 'checked/pause-positive/graph/graph.dot');
+
+  assert.equal(pauseRow.modelSha256, digest(join(here, 'PauseRetry.fizz')), 'FreshPauseModelHash');
+  assert.equal(digest(pauseGraph), pauseRow.graphSha256, 'FreshPauseGraphHash');
+  console.log(JSON.stringify(await replayPause(pauseGraph, join(output, 'pause-replay')), null, 2));
 } finally { writeFileSync(logPath, records.map(r => JSON.stringify(r)).join('\n') + '\n'); }

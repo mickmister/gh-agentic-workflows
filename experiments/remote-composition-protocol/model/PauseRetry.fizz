@@ -5,7 +5,7 @@ options:
   crash_on_yield: false
 deadlock_detection: false
 ---
-# Human-pause independence; bounded retry failures; not yet bound to subject API.
+# Human-pause independence; bounded failed decisions; native model/pause-subject.ts.
 MUTATION = "none"
 action Init:
     paused = False
