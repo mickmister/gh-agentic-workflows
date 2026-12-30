@@ -2,6 +2,11 @@
 
 ## Slow development no-op capture
 
+[Round two screenshot](repair.png) · [Repair loop and interview recording](loop.gif)
+
+These local tmux captures use controlled PGlite data and 2.5-second steps.
+The recording shows selected frames. The summary stays visible during scroll.
+
 `develop-noop.ts` leaves `../development-pilot/develop.example.ts` intact. Importing
 it does not run anything. It uses native `createWorkflow`, ensures the supplied
 store schema, preserves its own syntax manifest at launch, wraps the store with
