@@ -68,7 +68,9 @@ test('offline application worker retains answer across exited fresh processes an
     assert.equal(final.pending, null);
     assert.equal(final.events.filter((e: any) => e.eventType === 'SIGNAL_RESOLVED').length, 1);
     assert.equal(final.events.filter((e: any) => e.eventType === 'RUN_FINISHED').length, 1);
-    assert.equal(s3.attempts.some(a => a.method === 'DELETE' || a.key.includes('list-type')), false);
+    assert.ok(s3.attempts.length > 0);
+    assert.ok(s3.attempts.every(a => (a.method === 'GET' || a.method === 'PUT') &&
+      a.key.startsWith(scope.prefix) && a.key.length > scope.prefix.length));
     assert.ok([...s3.objects.keys()].every(key => key.startsWith(scope.prefix)));
   } finally { await s3.close(); }
 });

@@ -7,6 +7,181 @@ Bootstrap stages those files byte-for-byte; there is no second workflow implemen
 The legacy runner, tests and data are unchanged. No Postgres, PGlite, recovery
 fork, SQL, file lock, model, Docker or external service is on this execution path.
 
+## SQL-free single-goal result/wake experiment (offline only)
+
+`src/goal.ts` adds `SingleGoal`, an **application-owned** conditional document at
+`<host-prefix>/application-goals/<goal>.json`. It never reads or edits adapter
+state, stores workflow history, fetches result payloads, admits tasks or runs an
+executor/planner. The ordinary CLI is unchanged. Native TanStack remains the
+workflow product; this is coordination data around it, not another orchestrator.
+
+The reference model is
+`../remote-composition-protocol/model/goal/Goal.fizz` at
+`fad18ca66191c467490a058941b7353c7fa65533` (the inspected working copy matched).
+The SQL comparison is `src/grouped-goal/store.ts` in that experiment:
+`retainQualified()` verifies authority and fences retained execution before
+committing result plus wake together; `accept()` checks revision and wake before
+handling a pass. This increment deliberately starts **after** qualification. The
+trusted host must provide an immutable, prequalified reference; validation of its
+shape and exact binding is not evidence that source/check/review facts are true.
+
+### Runnable API and boundaries
+
+Construct `new SingleGoal(loopbackEndpoint, 'bucket', hostPrefix, goalId)` and
+close it when finished. Only HTTP `127.0.0.1` origins are accepted. Real S3 SDK
+**3.1075.0** commands/signing use fixed dummy credentials, `maxAttempts: 1`, no
+region redirects and no provider configuration. There is no production activation
+or CLI for this experiment.
+
+* `create(source, goalScope, children)` conditionally creates revision 1 with
+  `wake=1`, `handled=0`, no attempted executions and no results.
+* `read()` returns state with an opaque ETag observation. It is also OpenPass /
+  ReadQualified. Each client retains a private immutable copy. Observations are
+  client-local and consumed by one transition, preventing accidental resend or
+  caller alteration of a pass. Read again to recover after interruption.
+* `attempt(observation, child)` marks that child attempted at the current planner
+  revision, or advances an unfinished older execution generation to that revision.
+  It never advances a completed child, changes its scope or runs work.
+* `publish(observation, reference)` accepts exactly the retained goal, child,
+  source, generation, execution revision, execution scope and goal scope. The
+  immutable reference consists of object key, opaque version and digest. Its
+  result and `wake+1` are a **single** If-Match replacement. Exact duplicates do
+  not increment wake; a differing reference for a completed child is rejected.
+* `accept(observation)` conditionally advances revision, sets `handled` to only
+  the observed wake and `covered` to the observed result count. Any intervening
+  object change fences the pass, so a stale planner cannot clear a newer wake.
+
+Create uses If-None-Match `*`; replacements pass ETags back verbatim in If-Match,
+never parse/increment them. Outcomes are `written`, `observed` (readback proves
+retention), `duplicate`, `conflict` or `unknown`. Every invocation makes **at most
+one PUT**. On any failed write it tries one GET, not another PUT. An exact retained
+result or pass receipt can prove success even after a lost acknowledgment.
+The durable planner receipt includes the exact originating opaque ETag from the
+client's private capture, independent of edits to the returned observation. A
+pass from another version cannot acknowledge this pass merely because revision,
+wake and covered count match. HTTP 412 without matching retention is `conflict`,
+including when readback fails. A nonconditional failure without positive
+retention remains `unknown`, including when its readback is unavailable. No executor is rerun. A caller must reread and reconcile before
+making a fresh conditional publication; there is no retry loop. Generation
+advancement and stale executor publication also contend on this same goal ETag.
+
+### Model correspondence and intentional limits
+
+`create`, `attempt`, `read`, `publish`, and `accept` implement Init,
+MarkAttempted/AdvanceExecution, ReadQualified/OpenPass, PublishQualified and
+Accept respectively. Dropping an observation is InterruptBeforePublication.
+Wake/result invariants, generation binding and planner covered-count invariants
+are checked on stored document reads and before writes. One child's result does
+not require the other child to have attempted. The model's Join action is **not
+implemented**: this is result/wake publication only, not goal completion or task
+admission. No scheduler, cross-goal reservation, SQL dependency, cron, delete,
+list, cleanup or external effect is introduced.
+
+Intentional model refinements: opaque ETags replace model integer versions;
+a nonempty fixed child set generalizes its two children; generation equals the revision
+at which execution was attempted, and can advance to a later accepted revision
+only while unfinished. The API carries exact source/scope and versioned immutable
+references instead of model result integers. A pass receipt retains the latest
+accepted originating ETag/revision/wake/count for readback, **not** plan bodies or pass history.
+There are no durable OpenPass records or arbitrary plan validation, unlike the
+SQL store. A later pass may supersede a receipt, yielding conservative unknown
+rather than guessed success. No model checker was rerun and these tests are not
+an exhaustive proof. Public types/assertions do not enforce host authorization.
+
+Each successful mutation validates schema and safe integer counters. The earlier
+experiment-specific 16-child, 80-character ID, 1,000-character field and 256 KB
+write caps have been removed; they are not model requirements or product policy.
+Host memory, safe numeric representation and underlying SDK/service constraints
+still apply. Reads buffer the full object. This assumes an owned key with trusted
+writers; it does not qualify malicious/unbounded S3 responses, goal
+lifecycle/ABA, cross-process planner tokens or external result retention. No cross-
+goal exclusion is claimed; that is another lane's modelling responsibility.
+
+### Verification and dependency friction
+
+From this directory, with the installed dependencies:
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+# Separate command:
+./node_modules/.bin/tsc -p tsconfig.json
+node --test --test-concurrency=1 dist/test/goal.test.js dist/test/application.test.js
+```
+
+The tests use the existing conditional HTTP fixture and actual independent SDK
+clients, not a mock command sender or a second state-machine implementation.
+They read the same deliberately nonnumeric ETag, gate competing PUTs, assert a
+412 loser, reread to retain both child results, and prove the stale planner leaves
+new wake due. They cover foreign bindings, conflicting/duplicate references,
+stale generations, independent-child progress, a dropped prepublication reader,
+committed-but-lost responses, failed readback, pre-write failure, create conflict,
+caller-mutated/foreign observations, exact stored state, ETags and PUT counts.
+The prior application's discovery regression now requires **every** recorded
+request to be GET/PUT on an object under its owned prefix; a bucket-root list
+request cannot satisfy that assertion.
+
+Previous reconcile increment results: separate installed typecheck **exit 0**; focused tests
+**8 passed, 0 failed**, exit 0, **30.448 seconds**. Initial tests caught an
+order-sensitive document equality bug in create readback; structural equality
+fixed it and the retained final run passed. The first typecheck exceeded 60-second
+bootstrap supervision without diagnostics; extended supervision completed cleanly.
+Root padding fix/check and `git diff --check` also passed.
+
+SDK 3.1075.0 was already pinned transitively; it is now an exact direct dependency.
+Machine pnpm initially lacked its own pinned version metadata and then selected
+incomplete caches. Offline failed attempts were retained. The final machine pnpm
+10.15.0 install used the original recorded v10 cache with
+`--offline --frozen-lockfile --ignore-workspace --ignore-scripts` and version
+dispatch disabled; it completed exit 0 without downloads. No resolution versions
+were changed. Raw commands/results stay private under assigned
+`wave3/reconcile-r2/`. No providers, live credentials, network beyond loopback,
+models, agents, Docker, adapter/UI edits or main-experiment edits were used.
+Live R2 conditional qualification and the previous live application host gaps
+remain **blocked and unchanged**; this is not production authorization.
+
+### Planner-receipt correction
+
+`test/receipt.test.ts` reproduces the two-client counterexample: A reads an ETag,
+B attempts a child (changing only the version/execution), B accepts a newer pass,
+then A's stale acceptance receives an actual HTTP 412. With the receipt fix, A
+returns `conflict`, not `observed`, and the winner's bytes and ETag remain exactly
+unchanged. The test also mutates both public observation versions, drops the
+winning acceptance response, and verifies the true winner reconciles as
+`observed` using its privately captured version. Request traces assert exactly
+one PUT and one readback per attempted acceptance, with no resend. Another variant
+fails the stale caller's readback: its known 412 still returns `conflict`. A lost
+successful response plus failed readback remains `unknown`; another client can
+inspect the durable winning receipt without writing. There is no durable replay
+API or cross-process pass token introduced.
+
+The prior experimental receipt shape omitted the originating ETag. Such objects
+with a non-null old receipt are deliberately rejected by the new strict schema;
+no migration, reset or cleanup command is provided. This remains an isolated
+offline experiment, not a compatibility promise for stored deployments.
+
+`test/goal-bounds.test.ts` roundtrips and accepts a goal exceeding all former
+experimental size/count caps, using the same SDK/HTTP service. Focused verification
+also retains all goal race/generation/result tests and the fresh-process
+application test with its GET/PUT-only owned-object assertion.
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+# Separate command:
+./node_modules/.bin/tsc -p tsconfig.json
+node --test --test-concurrency=1 dist/test/goal.test.js dist/test/receipt.test.js dist/test/goal-bounds.test.js dist/test/application.test.js
+```
+
+Fresh verification: separate installed strict typecheck **exit 0**; focused suite
+**12 passed, 0 failed, 0 skipped**, exit 0, **28.758 seconds**. Root padding fix
+and final check plus `git diff --check` exit 0. Pre-repair counterexamples failed
+as expected (`observed` instead of `conflict`, and `unknown` instead of `conflict`
+when the stale caller's readback failed); raw evidence was preserved.
+Fresh commands, failing pre-repair reproductions and final results are retained
+privately under assigned `wave3/receipt-r2/`. Installed dependencies were reused;
+no install, network beyond loopback, provider, CLI/adapter/UI changes or commits.
+The model's exact-version Accept fence is now also reflected in reconciliation;
+all previously documented qualification limits remain in force.
+
 ## Reproduce (Node 22.23+, machine pnpm 10.33.2)
 
 From this directory, supply a read-only local Git checkout containing the exact
