@@ -165,10 +165,12 @@ export type PreviewProvision = {
   implementer: { sessionId: string; model: string; query: SdkQuery; options: Options;
     /** Explicit first-run route. Omitted means an externally existing session. */
     start?: 'new' | 'existing'; };
-  reviewer: { sessionId: string; model: string; adapter: AnyTextAdapter; host: Pick<HarnessHost, 'open'> };
+  reviewer: { sessionId: string; model: string; adapter: AnyTextAdapter; host: Pick<HarnessHost, 'open'>;
+    /** Allocation directory, retained when using provisionPreviewOpenCode. */
+    directory?: string };
   /** Separate provisioned native sessions; host tools are removed for interviews.
    * Worker must also deny native tools in the reviewer sandbox/configuration. */
-  interviews: { implementerSessionId: string; reviewerSessionId: string; implementerStart?: 'new' | 'existing' };
+  interviews: { implementerSessionId: string; reviewerSessionId: string; implementerStart?: 'new' | 'existing'; reviewerAdapter?: AnyTextAdapter };
 };
 
 /** Native SDK distinguishes creation with a caller-chosen UUID from resume.
@@ -219,10 +221,25 @@ export function createPreviewAgents(provision: PreviewProvision) {
     || !provision.implementer?.sessionId || !provision.implementer.model || !provision.implementer.query
     || !provision.reviewer?.sessionId || !provision.reviewer.model || !provision.reviewer.adapter || !provision.reviewer.host
     || provision.reviewer.adapter.name !== 'opencode' || provision.reviewer.adapter.model !== provision.reviewer.model
+    || (provision.interviews?.reviewerAdapter !== undefined && (provision.interviews.reviewerAdapter.name !== 'opencode'
+      || provision.interviews.reviewerAdapter.model !== provision.reviewer.model))
     || provision.implementer.options.fallbackModel !== undefined
     || !provision.interviews?.implementerSessionId || !provision.interviews.reviewerSessionId
     || new Set([provision.implementer.sessionId, provision.reviewer.sessionId, provision.interviews.implementerSessionId,
       provision.interviews.reviewerSessionId]).size !== 4) throw Error('Explicit isolated native provisioning required');
+
+  // Legacy hosts have no allocation declaration. When present it is binding,
+  // and BOTH public adapter defaults must agree; never inspect private config.
+  const allocatedDirectory = provision.reviewer.directory;
+  const adapters = [provision.reviewer.adapter, provision.interviews.reviewerAdapter ?? provision.reviewer.adapter];
+
+  if ((allocatedDirectory !== undefined && allocatedDirectory !== provision.cwd)
+    || adapters.some(adapter => {
+      const directory = adapter.defaultModelOptions?.directory;
+
+      return allocatedDirectory !== undefined ? directory !== allocatedDirectory
+        : directory !== undefined && directory !== provision.cwd;
+    })) throw Error('OpenCode directory disagrees with trusted workspace');
 
   // Validate routes before dispatch. No automatic fallback from missing history.
   previewClaudeConversationOptions(provision.implementer.options, provision.implementer.sessionId, provision.implementer.start);
@@ -290,7 +307,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
       if (!reviewerSession) {
         const continuity: ChatMiddleware<HarnessRunContext> = {
           name: 'preview-original-session',
-          onConfig(_ctx, config) { return { modelOptions: { ...config.modelOptions, sessionId: provision.reviewer.sessionId } }; },
+          onConfig(_ctx, config) { return { modelOptions: { ...config.modelOptions, sessionId: provision.reviewer.sessionId, directory: provision.cwd } }; },
           onChunk(ctx, chunk) {
             if (chunk.type === 'CUSTOM' && chunk.name === 'opencode.session-id') {
               if (!active || ctx.context.run.runId !== nativeOperation) throw Error('Wrong reviewer operation');
@@ -422,7 +439,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
         const sessionId = provision.interviews.reviewerSessionId;
         const continuity: ChatMiddleware<HarnessRunContext> = {
           name: 'preview-interview-session',
-          onConfig(_ctx, config) { return { modelOptions: { ...config.modelOptions, sessionId } }; },
+          onConfig(_ctx, config) { return { modelOptions: { ...config.modelOptions, sessionId, directory: provision.cwd } }; },
           onChunk(ctx, chunk) {
             if (chunk.type === 'CUSTOM' && chunk.name === 'opencode.session-id') {
               if (observed || ctx.context.run.runId !== operation || z.object({ sessionId: text }).parse(chunk.value).sessionId !== sessionId) throw Error('Wrong interview session');
@@ -431,7 +448,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
             }
           },
         };
-        const session = await provision.reviewer.host.open(defineHarness({ name: 'preview-reviewer-interview', adapter: provision.reviewer.adapter,
+        const session = await provision.reviewer.host.open(defineHarness({ name: 'preview-reviewer-interview', adapter: provision.interviews.reviewerAdapter ?? provision.reviewer.adapter,
           systemPrompts: ['Retrospective only. No tools or decisions.'], tools: [], middleware: [continuity] }), { threadId: JSON.stringify([runId, 'reviewer', 'interview']) });
 
         signal.throwIfAborted();

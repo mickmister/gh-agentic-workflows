@@ -94,17 +94,72 @@ external trusted isolation evidence before enabling any native execution. This
 increment does not provide that evidence, provision credentials, or certify a
 spawn boundary.
 
-OpenCode gap: the installed TanStack adapter treats a supplied session ID as
-`resumeSessionId`; its server calls `client.session.get`, and on absent history
-calls `client.session.create({ body: {} })`, obtaining a server-chosen ID. There
-is no caller-chosen new-ID option at that public adapter seam. This wrapper
-therefore still requires externally created exact reviewer **and interview**
-sessions in the same provisioned directory/server. Substituting a new ID is
-rejected by the existing binding. Full offline-to-live provisioning needs a
-trusted worker to create both sessions via the native public server API and
-pass the returned IDs, model, isolated server/config, directory and permissions;
-that creation and native permissions are not qualified here. No fabricated ID,
-engine selector, private adapter patch or fallback is introduced.
+## OpenCode first-run session provisioning
+
+`preview-opencode.ts` exports `provisionPreviewOpenCode(input, signal)`. On an
+already running, caller-owned isolated **local loopback HTTP server**, it uses
+the installed SDK's public client export to POST two independent empty sessions,
+then GET each returned ID to verify exact identity/directory and no parent.
+The helper does not prompt or launch an executable. Duplicate IDs, mismatched
+host URL/directory/model declarations, missing external evidence references,
+redirects, cancellation and failed/malformed responses reject without retry.
+Before the first await, the helper captures and validates the URL, directory,
+model, evidence references and host opening capability. Allocation and returned
+handoff consume only that snapshot; the captured opening method stays bound to
+its original receiver. Later caller property changes cannot replace the method
+or retarget either session. This does not freeze or attest mutable private state
+inside the caller-owned host: that capability remains a trusted responsibility.
+Allocation can leave an orphan after partial failure: inspect it through the
+owner, never automatically replay or assume rollback.
+
+Supply explicit `baseUrl`, absolute `directory`, `provider/model`,
+`evidence: { isolation, interviewNativeToolsDenied }` references, and
+`host: { baseUrl, directory, model, open }`. Evidence references are trusted caller
+assertions, not independently verified isolation or permission enforcement.
+The returned `reviewer` can populate `PreviewProvision.reviewer`; merge returned
+`interviews` with the separately provisioned Claude interview fields. Preserve
+the returned distinct `reviewerAdapter` for interviews. Each real TanStack
+adapter has the exact model/directory and default native session ID; existing
+preview middleware also pins and observes that ID. The returned reviewer carries
+its allocation `directory` into factory admission: it must equal trusted
+`PreviewProvision.cwd`, and both adapters' public directory defaults must match.
+A mismatched main or interview directory rejects before either role dispatches.
+Both turn configurations explicitly pin directory to the admitted workspace.
+Legacy host provisions without an allocation declaration remain supported;
+any public directory default they supply must still match the workspace.
+Interview Harness tools stay
+empty, and both adapters reject dynamic permission requests.
+
+**Permission limit:** installed SDK session creation accepts title/parent, not
+per-session permission rules or a model. Model selection is bound by the
+adapter, not stored or verified in the empty session response. Rejecting dynamic
+permission requests does not disable tools already allowed by native config.
+The caller must establish and attest interview native deny-all policy before
+allocation/use, with role isolation as needed; no server config is read or changed
+here and no native no-tool enforcement is claimed by the loopback tests.
+
+**Server-lifetime/handoff limit:** the installed adapter has no public `baseUrl`
+option; it starts a server through Harness sandbox spawn/port capabilities and
+normally disposes that server per turn. The caller's `host.open` must provide
+trusted capabilities routing BOTH adapters to the declared existing server,
+retaining it across review, repair and interview, without launching another
+native process or letting per-turn disposal terminate it. It must also provide
+the review turn's MCP bridge configuration to that server and ensure the actual
+server working directory equals the trusted workspace. Matching declaration
+fields are checked, but actual capability behavior is not attested by this
+helper. A stock host which launches a fresh server is not a qualified handoff.
+The owner retains startup/shutdown, permissions, containment and orphan cleanup.
+Missing sessions may cause the adapter to allocate replacements; preview's
+existing observed-ID checks reject those replacements, not retry them.
+
+`preview-opencode.test.ts` drives the actual installed SDK against a controlled
+loopback HTTP fixture, proving request bodies, directory queries, server-chosen
+IDs, read-back checks and returned real adapter configuration. An allocation-to-
+preview regression assembles the actual returned configuration, confirms matching
+workspace admission, and rejects task, reviewer and interview directory mismatches
+before query dispatch or Harness open. Preview tests
+also verify distinct interview adapter handoff to an empty-tool Harness. This is
+not a live native server, Sandbox-capability or end-to-end HTTP bridge test.
 
 ## Main outcome versus interviews
 

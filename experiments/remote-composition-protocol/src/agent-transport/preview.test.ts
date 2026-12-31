@@ -206,6 +206,32 @@ test('provisioning requires actual OpenCode identity/model and rejects every Cla
   assert.equal(calls.open, 0);
 });
 
+test('distinct reviewer interview adapter is handed to the empty-tool Harness and mismatches reject', async () => {
+  const { provision } = fixture();
+  const adapter = opencodeText(provision.reviewer.model, { directory: work.cwd, onPermissionRequest: async () => 'reject' as const });
+  const originalOpen = provision.reviewer.host.open;
+  let observed = false;
+
+  provision.reviewer.host.open = async (harness, options) => {
+    if (harness.name === 'preview-reviewer-interview') {
+      observed = true;
+      assert.equal(harness.adapter, adapter);
+      assert.deepEqual(harness.tools, []);
+    } else assert.equal(harness.adapter, provision.reviewer.adapter);
+
+    return originalOpen(harness, options);
+  };
+
+  const interviews = { ...provision.interviews, reviewerAdapter: adapter };
+  const agents = createPreviewAgents({ ...provision, interviews });
+
+  await agents.review(review(0), signal());
+  assert.equal(await agents.interview({ runId: work.runId, role: 'reviewer', cwd: work.cwd }, signal()), 'Separate retrospective, not approval');
+  assert.equal(observed, true);
+  assert.throws(() => createPreviewAgents({ ...provision, interviews: { ...interviews,
+    reviewerAdapter: opencodeText('wrong/model', { directory: work.cwd }) } }), /provisioning/);
+});
+
 test('native MCP metadata is accepted without authority; unknown tools and metadata-only binding cannot seal', async () => {
   const cases = [
     { meta: undefined, kind: 'valid' },
