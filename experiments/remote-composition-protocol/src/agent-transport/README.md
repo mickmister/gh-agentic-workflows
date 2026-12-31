@@ -611,6 +611,72 @@ and IPC extras never escape. These are offline diagnostic-boundary tests, not
 native compatibility or control capability evidence. Existing strict control and
 SDK/MCP regressions remain; the separate parent-only command above is unchanged.
 
+## OpenCode active-control route (parent-only, currently unqualified)
+
+`opencode-control-live.ts` is separate from completed-turn `qualify-live.ts` and
+Claude control. It uses native TanStack Harness, the installed OpenCode adapter,
+`boundBridge()` and the same sandbox/endpoint isolation primitives as the working
+qualification. It does not substitute a direct SDK implementation or a queue for
+native steering. Target native executable: parent-verified OpenCode 1.19.6 in a
+clean digest-pinned image. Parent reports Claude interrupt/continuation passed
+live twice; that evidence does not qualify this different adapter route.
+
+**Observed installed gap:** `@tanstack/ai-opencode` 1.2.1
+`src/adapters/text.ts` attaches an external abort signal to `session.abort()` but
+exposes no native abort response. `src/process/server.ts` swallows abort failures
+and does not inspect the SDK abort boolean; its prompt waits for `session.idle`
+or a two-second fallback. `src/stream/translate.ts` suppresses `session.idle`.
+The installed `@opencode-ai/sdk` 1.19.6 declares an abort boolean and session-status
+API, but the public TanStack adapter does not expose its client/server handle or
+native event subscription. Local completion therefore cannot prove native idle.
+The offline translator regression demonstrates that with-idle and without-idle
+inputs produce the same public event types, including RUN_FINISHED.
+
+The runnable probe waits for an actual empty-schema `hold_active` host MCP call
+bound to the original-session Harness operation. Only then does it call
+`turn.cancel()` once. Fixed labels distinguish `oc-active`, `oc-interrupt-sent`,
+`oc-cancel-accepted` (Harness receipt, **not native ack**), and
+`oc-local-terminal` (settled local operation, **not remote quiescence**).
+`oc-native-idle-unobservable` ends the route unqualified after local cancellation.
+Early completion, malformed/mixed session, stale/repeated barrier, rejected cancel
+or setup/run failure also fails closed. There is intentionally no continuation,
+fresh typed acknowledgement tool or success exit: admitting those without native
+idle would violate the required boundary. Do not treat this as a failed native
+abort or proof of unsupported native capability; it is a public observation gap.
+
+### Exact parent command (not run by worker)
+
+Use the audited clean Docker image/runtime admission from completed-turn
+qualification, securely supplied `INFERENCE_BASE_URL`, `INFERENCE_API_KEY`, paired
+optional CF Access variables, explicit PATH/HOME and `QUALIFICATION_IMAGE` digest.
+No ambient host config, auth mounts or provider fallback. Never print secrets.
+From the experiment directory with a fresh parent-owned private ATTEMPT directory:
+
+```sh
+set +x
+umask 077
+./node_modules/.bin/tsx src/agent-transport/opencode-control-live.ts --parent-approved-live \
+  > "$ATTEMPT/opencode-control-stages.jsonl" 2> "$ATTEMPT/opencode-control-status.stderr"
+printf 'control_exit=%s\n' "$?"
+```
+
+Expected exit is nonzero (unqualified), even if local cancellation settles.
+Dependency stdout/stderr are discarded by the actual supervisor; only fixed
+allowlisted IPC stages escape. `oc-close-completed` means host-close and sandbox
+destroy calls returned, not independent cleanup proof. Cleanup attempts are
+independent. Parent must verify container removal even after the 90-second
+bootstrap supervisor kills the process group: hard termination can leave a
+container, and this bound is not a product deadline.
+
+Next correction requires a supported native TanStack observation seam for causal
+abort response and original-session idle, with no timer substitute. Only after
+both explicit terminal and fresh native idle evidence may a future increment
+admit same-session continuation and independently correlated fresh typed host
+acknowledgement, successful native tool result and final terminal. No speculative
+adapter patch, deep-import runtime bypass, effect retry or completed-turn change
+is included here. Offline tests use real Harness cancellation and MCP dispatch,
+plus the installed translator (test-only source import), never a native agent.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:
