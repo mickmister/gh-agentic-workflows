@@ -8,6 +8,11 @@ import type { ProbeDiagnostic } from './diagnostics.js';
 
 const stages = new Set(['session-start', 'session-ready', 'session-failed', 'permission-denied', 'tool-observed',
   'prompt-start', 'prompt-completed', 'prompt-failed', 'cancel-start', 'dispose',
+  'causal-connected', 'causal-active', 'causal-terminal', 'causal-rejected', 'causal-measured',
+  'causal-cleanup-completed', 'causal-cleanup-failed', 'causal-setup-failed',
+  'native-abort-request', 'native-abort-true', 'native-abort-false', 'native-abort-http-error',
+  'native-abort-uncertain', 'native-idle-before-response', 'native-idle', 'native-session-conflict',
+  'native-events-lost', 'native-observer-closed',
   ...opencodeControlStages, ...controlDiagnosticStages, 'active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
 const tools = new Set(['submit_author', 'submit_auditor', 'read', 'unknown']);
 

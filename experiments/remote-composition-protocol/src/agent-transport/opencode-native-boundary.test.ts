@@ -238,9 +238,11 @@ test('SDK SSE default reconnect is real; a loss latch survives later idle and ab
   let sleeps = 0;
   let aborts = 0;
   const labels: string[] = [];
-  const client = createOpencodeClient({ baseUrl: 'http://synthetic.invalid', fetch: async () => { aborts++;
+  const client = createOpencodeClient({ baseUrl: 'http://synthetic.invalid', fetch: async () => {
+    aborts++;
 
- return json(true); } });
+    return json(true);
+  } });
   const gate = nativeAbortBoundary(client, 'original', label => labels.push(label));
 
   t.mock.method(globalThis, 'fetch', async () => {

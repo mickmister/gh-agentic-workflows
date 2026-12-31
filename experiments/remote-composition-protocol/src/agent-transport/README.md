@@ -749,6 +749,109 @@ used no global fetch patch, loopback server, private implementation import,
 package edit or secret access. The later SDK transport experiment below explicitly
 uses test-only fetch interception because SDK SSE ignores per-client injection.
 
+## Parent-only native SDK causal interruption measurement
+
+Prepared command, **not executed here** (from `experiments/remote-composition-protocol`):
+
+```sh
+./node_modules/.bin/tsx src/agent-transport/opencode-causal-live.ts --parent-approved-live
+```
+
+Parent must explicitly admit this separate SDK measurement, verify the digest-pinned
+`QUALIFICATION_IMAGE` contains OpenCode 1.19.6, and supply the already audited
+endpoint/environment used by prior probes. No credential values belong in argv or
+captured output. Do not run it concurrently with the configured adapter or any
+other probe. It is not a TanStack product fallback or qualification replacement.
+The unguarded command refuses admission before spawning anything.
+
+`opencode-causal-live.ts` reuses the isolated supervisor, fixed IPC reconstruction,
+restricted environment and 90-second bootstrap command supervision. Child output
+is discarded. `opencode-causal-worker.ts` uses the public TanStack Docker provider,
+public sandbox server helper and host MCP bridge, then public SDK 1.19.6 resolved
+from its installed public client export. It creates one new native session and
+subscribes once with `redirect: 'error'`, `sseMaxRetryAttempts: 1`. It waits for
+actual `server.connected` before the one asynchronous prompt. Live code never
+intercepts global fetch. Native SSE's ignored injected fetch is therefore not
+worked around: the real SDK uses its normal fetch against the sandbox server.
+
+The sole permitted model remains `qualification/gpt-6.1-sol` at the existing
+endpoint. Empty workspace, isolated home/XDG, disabled update/model fetching,
+permission deny-by-default, no mounted native configs and one harmless host tool
+are retained. Server config contains credential environment references and bridge
+auth only in the server process environment; container creation receives no
+credential/config environment. `createCausalSandbox` and `startCausalServer` pass
+explicit server `env` through the public helper to `process.spawn`, overriding the
+Docker exec default `HOME=/root` with `/qualification-home` and explicit XDG paths.
+An offline test executes the actual installed public Docker provider/handle and
+server helper with Dockerode I/O doubled: it checks effective exec environment,
+absence of secrets in container environment/argv, and no turn-cancel ownership.
+It does not run Docker or infer real process/container cleanup from doubles.
+No environment-reading tools, commands, files or delegation
+are allowed. The SDK's one selected user message ID binds assistant parent IDs.
+Active evidence requires BOTH the host holding a fresh-marker barrier and a
+same-session, same-assistant native running tool part with matching marker/call/part
+IDs. Host-first and native-first delivery are supported. Updates to a bound part
+are checked before variant filtering: replacing it with text, changing its owner,
+call, session or tool name permanently rejects; distinct ordinary text parts are
+permitted. Tool lifecycle is
+monotonic: pending may become running; running cannot regress to pending; completed
+or error before abort permanently rejects, even after the active promise resolved.
+Abort dispatch rechecks the current running state synchronously. Removal of
+messages/parts destroys the evidence chain. Nonempty user and assistant identities
+must be distinct; preexisting assistant error (even without completion time),
+assistant removal, and any assistant update after its terminal permanently reject,
+including after provisional success. Native `session.status` is also validated:
+SDK idle/busy/retry variants may occur before active work; once host hold or native
+running work is observed, idle/retry contradict active evidence and permanently
+reject. Busy/retry after the aborted terminal also permanently reject, even after
+provisional success. Post-terminal status idle is permissible but never supplies
+the required subsequent actual `session.idle` event. Neither a status nor timer
+can substitute for native idle.
+Only then does `nativeAbortBoundary` dispatch one nonredirecting abort. There is
+no Harness adapter running alongside it, second cancellation or continuation.
+
+`CausalObservation` requires actual abort response true, then an explicit
+original-turn assistant `time.completed` with `MessageAbortedError`, then actual
+same-session idle, in that arrival order. This deliberately strict terminal form
+is not assumed to exist: a native version emitting a different form is rejected,
+not inferred from local completion. Early idle/terminal, wrong parent/session,
+conflicting tool identity, malformed envelopes, stream failure/end, false/error or
+lost abort response permanently reject. No polling, timeout, replay or fallback
+supplies missing evidence. SDK reconnect is disabled. Tool barrier remains held
+through measurement, then cleanup releases it without another prompt/abort.
+
+Only fixed `native-*` and `causal-*` labels leave the worker. `causal-measured`
+means this narrow sequence was observed, **not continuation qualification**.
+Exit zero additionally requires the observation still valid and cleanup calls
+returning. Server creation has no turn cancellation signal; only final cleanup
+aborts the event subscription. Reader, server process, bridge and sandbox cleanup
+are attempted independently. Supervisor hard termination can still leave Docker
+resources; parent must independently verify removal. Server startup failure may
+leave a spawned process without a returned handle; sandbox destruction is the
+independent cleanup backstop. The supervisor bounds bootstrap execution, not
+product runtime or remote quiescence.
+
+Offline tests exercise the actual SDK SSE decoder and abort request with synthetic
+fetch only inside tests: positive causal sequence, host/native active provenance,
+wrong parent, early idle, missing terminal, loss, lost response, false response,
+duplicate host work, no duplicate abort, reader cancellation and admission/privacy.
+Additional actual-SDK stream regressions cover running→completed/error/pending,
+removed active parts/messages, preexisting aborted/error assistant without timestamp,
+user/assistant ID collision, and terminal→nonterminal or removal after provisional
+success. Rejected pre-abort histories send zero abort requests. Both legitimate
+host/native arrival orders remain positive controls. No live run, native causality
+or cleanup qualification is claimed. Parent live admission remains deferred until
+these repairs are independently reviewed. `opencode-causal-status.test.ts` adds
+actual SDK SSE/abort-transport subtests for status idle before host hold and after
+active signalling, busy/retry after terminal/success, bound part type/owner/call/
+session/tool replacement before dispatch and after success, malformed status, both
+observation orders and unrelated text. It explicitly checks zero aborts after
+pre-dispatch rejection and that status idle alone cannot complete measurement.
+Local implementation self-checks are not independent review; parent owns that
+review and live admission. Continuation,
+fresh correlated typed acknowledgement, native successful result and final
+successful terminal remain unqualified. The configured adapter gap is unchanged.
+
 ## Native SDK abort/idle boundary experiment (offline only)
 
 `opencode-native-boundary.ts` is a small transaction observer intended to inform a
