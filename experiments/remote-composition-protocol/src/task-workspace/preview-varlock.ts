@@ -6,12 +6,16 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fixturePrompt, fixtureReply, messagesHandler, requireNativeContainer, proxyProof, qualifiesMessages, type ProxyProof, type MessagesProof } from './preview-varlock-messages.js';
 
+import { classifyNativeDiagnostics, type NativeDiagnostics } from './preview-varlock-diagnostics.js';
+import { projectNativeResult } from './preview-varlock-native-result.js';
+
 export type VarlockObservation = {
   command: string[];
   exit: number | null;
   signal: string | null;
   stdout: string;
   stderr: string;
+  supervisionTimedOut?: boolean;
 };
 export type VarlockCompatibility = {
   version: '1.26.0';
@@ -20,11 +24,13 @@ export type VarlockCompatibility = {
   blocker?: string;
   messagesProof?: MessagesProof;
   nativeReplyObserved?: boolean;
+  nativeDiagnostics?: NativeDiagnostics;
   proxyProof?: ProxyProof;
   receiverProof?: { received: boolean; authorizationMatches: boolean; requestMatches: boolean };
   childExecuted: boolean | 'unobserved';
   childProof?: { executed: boolean; hasValue: boolean; rawValueReceived: boolean; publicLabelMatches: boolean; ambientAbsent: boolean };
   observations: VarlockObservation[];
+  nativeStages?: Array<{ stage: 'rules' | 'execution'; status: 'completed' | 'failed' | 'signaled' | 'unobserved'; supervisionTimedOut: boolean }>;
 };
 
 /** Offline compatibility probe, NOT a production proxy, credential adapter or sandbox.
@@ -32,6 +38,17 @@ export type VarlockCompatibility = {
  * a child with no networking. Raw observations belong only in private evidence.
  */
 export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-native' = 'placeholder'): Promise<VarlockCompatibility> {
+  if (mode !== 'messages-native') return runPreviewVarlock(cli, mode);
+
+  try {
+    return projectNativeResult(await runPreviewVarlock(cli, mode));
+  } catch {
+    // Guard, metadata, version, launch and cleanup exceptions may include paths.
+    throw Error('Native fixture prerequisite or execution failed; no raw diagnostics returned');
+  }
+}
+
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-native'): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -65,8 +82,11 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
       const processChild = spawn(command[0], command.slice(1), { cwd: fixture, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
+      let supervisionTimedOut = false;
       // Supervision only: this is not a product timeout or a retry policy.
       const timer = setTimeout(() => {
+        supervisionTimedOut = true;
+
         if (processChild.pid) {
           try { process.kill(-processChild.pid, 'SIGTERM'); } catch { /* Process already exited. */ }
         }
@@ -77,7 +97,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
       processChild.on('error', () => { clearTimeout(timer); reject(Error('Installed CLI launch failed')); });
       processChild.on('close', (exit, signal) => {
         clearTimeout(timer);
-        resolveResult({ command, exit, signal, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') });
+        resolveResult({ command, exit, signal, supervisionTimedOut, stdout: Buffer.concat(stdout).toString('utf8'), stderr: Buffer.concat(stderr).toString('utf8') });
       });
     });
 
@@ -209,6 +229,7 @@ connect.on('connect',(response,socket,head)=>{
     const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === fixtureReply;
 
     const participation = proxyProof(execution.stderr);
+    const nativeDiagnostics = native ? classifyNativeDiagnostics(execution.stdout, execution.stderr, execution.supervisionTimedOut) : undefined;
 
     // Do not return native output/session payloads even from the synthetic run.
     if (native) {
@@ -222,7 +243,8 @@ connect.on('connect',(response,socket,head)=>{
     return { version: '1.26.0', placeholder: native ? 'unobserved' : observed ? 'observed' : 'blocked',
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
       ...(messages ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
-      ...(mode !== 'placeholder' ? { receiverProof, ...(substituted ? {} : { blocker: 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),
+      ...(native ? { nativeDiagnostics } : {}),
+      ...(mode !== 'placeholder' ? { receiverProof, ...(substituted ? {} : { blocker: native ? 'Native qualification blocked; structured diagnostic hints are not proof of root cause' : 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),
       childExecuted: native ? nativeReplyObserved ? true : 'unobserved' : delivered?.executed === true, childProof: delivered, observations };
   } finally {
     if (receiver) {

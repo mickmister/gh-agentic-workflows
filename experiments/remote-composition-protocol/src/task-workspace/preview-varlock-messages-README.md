@@ -18,13 +18,60 @@ entries, verifies `/opt/claude/claude --version` matches **2.1.237**, then invok
 public headless CLI with fixed prompt, `--tools ''`, empty strict MCP config,
 empty setting sources, no session persistence and text output. No repository prompt
 or task is used. Native output is compared to the fixed reply and discarded from
-returned observations; only booleans plus public proxy observations are returned.
+returned evidence; only fixed statuses, booleans, bounded counts and diagnostic
+categories are returned. Native `observations` is always empty.
 
 This pinned executable/version follows existing `native-bash-preflight.ts`; it is
 not assumed to equal the SDK package's bundled CLI. No SDK or private proxy API is
 added. Native mode must receive a synthetic API key placeholder from Varlock, never
 OAuth, user config, real account or any host credential. This tests local transport
 compatibility only, not legitimate provider authentication or account behavior.
+
+## Minimal native diagnostic hints (next parent run)
+
+Parent reports the compiled controlled mode passed in a fresh network-none
+container; pinned native version/rules checks passed but proxy run exited 1,
+receiver saw no request and the proxy did not show a single matched request.
+That parent-reported result is not a locally replayed native observation and does
+not identify a root cause.
+
+Native execution now returns `nativeDiagnostics` before discarding stdout/stderr:
+fixed category hints only (`incompatible-cli-switch`, `proxy-policy`, `tls-trust`,
+`connectivity`, `authentication-configuration`, `filesystem`, `timeout`, `unknown`)
+and bounded public proxy summary counts. Counts saturate at 1000 with an explicit
+`saturated` flag; absent or multiple summaries yield null request/match/block
+counts. These display bounds are not runtime/product limits and do not change the
+strict unsaturated qualification check. Supervision timeout is recorded explicitly;
+a signal alone is not classified as a timeout.
+
+No text excerpts, headers, bodies, credential values or diagnostic paths are
+returned by this classifier. Input is untrusted: recognizable words may be quoted,
+misleading or forged, so categories/counts are **not proof of root cause or origin**.
+They never grant qualification or change routing/trust/authentication settings.
+Unknown failures stay unknown; parent should not infer a safe remediation from a
+hint alone. The exported native entrypoint applies `projectNativeResult` to the
+entire result, including missing-rule and failed-rule early returns. No native
+command arguments, executable/schema/certificate paths, raw rules output or raw
+execution output survive. `nativeStages` contains only fixed stage/status labels
+and supervision booleans. Other evidence fields are rebuilt explicitly, not spread
+from the internal object. Prerequisite/launch/cleanup exceptions also use one fixed
+public message without the original error payload. Controlled modes retain their
+existing command/stdout/stderr observations for private offline test evidence.
+
+Regression tests serialize complete native results with synthetic paths, headers,
+arbitrary bodies and injected extra fields in rule/execution observations. They
+cover early missing/failed rules, failed execution and successful-result shapes;
+controlled observation objects remain unchanged.
+
+Static argument audit (no client execution or external fetch): installed public
+SDK declarations document empty tools, setting sources, persistence and strict
+MCP options; its launcher contains all six CLI spellings used here (`--tools`,
+`--mcp-config`, `--strict-mcp-config`, `--setting-sources`,
+`--no-session-persistence`, `--output-format`). Existing pinned native canary uses
+empty setting sources and disabled persistence but enables Bash; it does not prove
+this exact no-tools direct CLI combination. Parent's pinned version success proves
+only `--version`, not every argument. Arguments and strict gates are unchanged;
+actual pinned direct CLI acceptance remains a parent-only compatibility question.
 
 ## Evidence integrity corrections
 

@@ -1,0 +1,46 @@
+import type { VarlockCompatibility } from './preview-varlock.js';
+import type { DiagnosticCategory, NativeDiagnostics } from './preview-varlock-diagnostics.js';
+
+const categories: DiagnosticCategory[] = ['incompatible-cli-switch', 'proxy-policy', 'tls-trust', 'connectivity',
+  'authentication-configuration', 'filesystem', 'timeout', 'unknown'];
+
+function bounded(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 1000) : null;
+}
+
+function diagnostics(input: NativeDiagnostics | undefined): NativeDiagnostics | undefined {
+  if (!input) return undefined;
+
+  const selected = categories.filter(category => input.categories.includes(category));
+
+  return { categories: selected.length ? selected : ['unknown'], summary: {
+    count: bounded(input.summary.count) ?? 0, requests: bounded(input.summary.requests),
+    matched: bounded(input.summary.matched), blocked: bounded(input.summary.blocked), saturated: input.summary.saturated === true,
+  } };
+}
+
+/** The entire native return boundary is rebuilt, not redacted or spread.
+ * Controlled-mode raw observations never cross this boundary.
+ */
+export function projectNativeResult(input: VarlockCompatibility): VarlockCompatibility {
+  const proof = input.messagesProof;
+
+  return {
+    version: '1.26.0', placeholder: 'unobserved',
+    substitution: input.substitution === 'observed' ? 'observed' : input.substitution === 'not-attempted' ? 'not-attempted' : 'blocked',
+    ...(input.substitution !== 'observed' ? { blocker: 'Native qualification blocked; diagnostic hints are not proof of root cause' } : {}),
+    childExecuted: input.childExecuted === true ? true : input.childExecuted === false ? false : 'unobserved',
+    nativeReplyObserved: input.nativeReplyObserved === true,
+    ...(proof ? { messagesProof: { received: proof.received === true, authenticationMatches: proof.authenticationMatches === true,
+      requestAccepted: proof.requestAccepted === true, replySent: proof.replySent === true, invalidated: proof.invalidated === true } } : {}),
+    ...(input.proxyProof ? { proxyProof: { summaryObserved: input.proxyProof.summaryObserved === true,
+      singleMatchedRequest: input.proxyProof.singleMatchedRequest === true } } : {}),
+    ...(input.nativeDiagnostics ? { nativeDiagnostics: diagnostics(input.nativeDiagnostics) } : {}),
+    observations: [],
+    nativeStages: input.observations.map((observation, index) => ({
+      stage: index === 0 ? 'rules' : 'execution',
+      status: observation.signal !== null ? 'signaled' : observation.exit === 0 ? 'completed' : observation.exit === null ? 'unobserved' : 'failed',
+      supervisionTimedOut: observation.supervisionTimedOut === true,
+    })),
+  };
+}
