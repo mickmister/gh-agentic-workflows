@@ -744,9 +744,85 @@ HTTP requests. `opencode-control.test.ts` now exercises the shipped **public**
 translator export, not a private source import. Its with-idle/without-idle
 regression and real Harness/MCP cancellation test remain. The helper test does
 not establish abort success or native delivery; SDK declarations/source inspection
-are API-contract evidence, not live behavioral evidence. No global fetch patch,
-loopback server, private implementation import, package edit or secret access is
-used.
+are API-contract evidence, not live behavioral evidence. That helper investigation
+used no global fetch patch, loopback server, private implementation import,
+package edit or secret access. The later SDK transport experiment below explicitly
+uses test-only fetch interception because SDK SSE ignores per-client injection.
+
+## Native SDK abort/idle boundary experiment (offline only)
+
+`opencode-native-boundary.ts` is a small transaction observer intended to inform a
+future upstream adapter fix. It receives an existing SDK client and the caller's
+already identified active session; it neither establishes active work itself nor
+owns a server, prompt, bridge, role, orchestrator or continuation. Caller must
+attach the original native event stream **before** issuing the single abort and
+report subscription errors/end through `lost()`. Fixed labels preserve arrival
+order. Successful observation requires an actual HTTP-success response with
+`data === true`, then a subsequent original-session idle. False, HTTP errors,
+lost/malformed responses, pre-response idle, conflicting-session idle and event
+loss permanently fail closed; duplicate abort calls are rejected without sending.
+The abort request explicitly uses `redirect: 'error'`: automatic HTTP 307/308
+POST replay is forbidden, not merely counted at the injected fetch boundary.
+Redirect rejection is uncertain and cannot be repaired by later idle. Common
+native event envelopes must be non-array objects with a nonempty, trimmed string
+`type` and non-array object `properties` before unrelated types may be ignored.
+Malformed envelopes permanently invalidate history; valid unrelated events remain
+permitted. This checks the common envelope, not every variant's payload schema.
+`observed()` is only abort/idle evidence, not terminal or continuation
+qualification. Event loss after an observed idle also invalidates it. `close()`
+ends the observer locally and never sends another effect.
+
+`opencode-native-boundary.test.ts` executes the actual installed SDK 1.19.6 public
+`./client` export. Because it is a transitive ESM-only dependency, the test resolves
+that public export from installed package metadata; it imports no private SDK
+implementation. Ordinary abort requests use the SDK's injected synthetic fetch.
+Tests inspect method/path/count and exercise true/false, HTTP 503, lost response
+and malformed JSON, with no automatic abort retry. Redirect regressions inspect
+the actual SDK-generated Request policy, using a synthetic fetch that would model
+POST replay if allowed; 307/308 rejection stays invalid without another request.
+Positive successful-response tests assert the same redirect policy. Public SDK
+SSE regressions feed malformed envelopes followed by genuine idle and verify that
+idle cannot repair them, while valid connected/status events followed by idle
+remain acceptable. These tests decode actual synthetic SSE transport data, not a
+replica validator. The synthetic session is
+already identified; no native session/config payload is accessed.
+
+**New dependency finding:** this SDK's SSE transport does **not** use the injected
+fetch. It calls global fetch and retries errors by default. Consequently a fully
+per-client-injected SDK event-stream experiment is not supported by this version.
+Tests use a scoped Node test mock of global fetch returning synthetic
+`ReadableStream`/Response objects, restored after each test. There are no sockets,
+external requests or real fetch calls. This is an explicit test-only interception,
+not a production workaround or a supported injection seam. Transport tests cover
+successful post-response idle, pre-response idle, wrong session, stream error,
+normal end without idle, reader cancellation and one-request subscription with
+`sseMaxRetryAttempts: 1`. A separate regression demonstrates the real default
+reconnect using an injected no-wait sleep, verifies only one abort, and proves
+later idle cannot repair lost observation history. No polling or timer expiry is
+used as evidence. Normal stream exhaustion must be reported as loss by the owner;
+it does not prove idle. The observer never reconnects or replays an effect.
+
+### Server lifetime is not turn cancellation
+
+A future adapter fix must separate the turn-cancel signal from server/subscription
+lifetime. The existing adapter passes its external cancellation signal to server
+startup; the Docker sandbox process implementation initiates process termination
+and destroys streams on that signal. That can race the native abort transaction
+and idle event. Keep the server and event subscription alive through the one
+native abort response, explicit terminal and required subsequent idle; only then
+perform independent bounded cleanup. A supervisor may terminate an uncertain
+attempt, but cannot turn termination into idle evidence. Preserve separate
+server-dispose, event-reader cancellation, host-close and sandbox-destroy cleanup
+attempts; parent independently verifies container removal. This observer owns none
+of those resources, and its `close()` must not be mistaken for remote cleanup.
+
+Minimal upstream work now also includes a public per-client SSE fetch seam and
+explicit no-reconnect/error propagation, alongside the single adapter-owned
+abort/idle callback and separate lifetime signal described above. No package edits
+or live probe were added here. Actual native active-turn interruption, terminal
+ordering, same-session continuation, fresh typed receipt/native result correlation
+and final successful terminal remain unqualified by these synthetic SDK tests.
+The configured TanStack adapter and all completed-turn/Claude probes are unchanged.
 
 ## Offline validation
 
