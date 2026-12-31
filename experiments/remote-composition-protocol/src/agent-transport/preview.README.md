@@ -183,6 +183,98 @@ before query dispatch or Harness open. Preview tests
 also verify distinct interview adapter handoff to an empty-tool Harness. This is
 not a live native server, Sandbox-capability or end-to-end HTTP bridge test.
 
+## Adapter-managed preview composition
+
+`previewManagedReviewer` from `preview-managed.ts` is the supported composition
+for a parent preparing **adapter-owned processes**, not existing-server attachment.
+It accepts `{ cwd, model, host, reviewer: { sessionId, sandbox }, interview:
+{ sessionId, sandbox }, evidence: { isolation, nativeHistoryAvailable,
+interviewNativeToolsDenied } }`. Merge its returned `reviewer` and `interviews`
+with the separate Claude provisioning, then call `createPreviewAgents`.
+
+Construct resources with `definePreviewSandbox` from `preview-sandbox.ts`, using
+the same public configuration accepted by TanStack `defineSandbox`. This captures
+and binds provider create/resume/restore/destroy/delete/capability methods to their
+original receiver, freezes the provider capability record and configuration,
+then calls public `defineSandbox`. Thus the actual acquisition closure consumes
+the stable provider, including after internal awaits. It does not wrap an already
+constructed definition. Managed admission rejects ordinary `defineSandbox`
+definitions (even shallow-frozen ones) because their closed-over provider/config
+cannot be verified. No resources start during construction. Example:
+
+```ts
+const reviewerSandbox = definePreviewSandbox({
+  id: 'reviewer-resource', provider: trustedProvider,
+  workspace: { root: cwd, source: { type: 'none' } },
+  lifecycle: { reuse: 'thread', destroyOnComplete: false, snapshot: 'none' },
+  fileEvents: false,
+});
+// Construct a separate interview definition with its own resource ID and policy.
+```
+
+Supply these real public sandbox definitions with distinct IDs/resources,
+exact workspace root, `lifecycle: { reuse: 'thread', destroyOnComplete: false }`,
+and provider-declared ports, background/killable processes and durable filesystem.
+Admission rejects missing halves, shared definitions/IDs, wrong root or lifecycle;
+no sandbox, provider, model or session is silently substituted. The shared
+`validatePreviewManaged` path runs in the helper, final `createPreviewAgents`
+admission and before each main/interview dispatch. Managed provisions require
+separate adapters, exact public session/directory/model defaults and the required
+capabilities on BOTH definitions. Removing the interview adapter never enables
+legacy fallback when either sandbox is present. Existing unmanaged
+host tests remain compatible; unmanaged composition does not acquire capabilities.
+
+Preview adds public `withSandbox` middleware for each role. Review keeps the
+existing context-bound public bridge provisioner so the adapter can provision
+MCP and pass its connection configuration at native server startup. Repair uses
+the same Harness thread, sandbox definition and native ID. Interview uses a
+separate thread/definition/ID, empty Harness tools and a deny-all dynamic handler.
+The parent owns explicit sandbox destruction; this code does not destroy durable
+resources on turn completion or replay uncertain failures. Factory admission
+captures configuration records and the bound host method, retaining the original
+immutable sandbox definitions, so later caller assembly replacements cannot
+substitute interview adapters or resources. Public adapter defaults and provider
+capability results are rechecked before dispatch. Replacing methods on the
+original input provider cannot retarget acquisition, resume, restoration or
+cleanup, including during asynchronous dispatch. Mutable receiver internals,
+nested workspace/policy inputs and native adapter implementation state are not
+frozen or attested; parents must not retarget those trusted internals during use.
+
+**Parent prerequisites:** provision preallocated reviewer/interview histories in
+the corresponding sandbox's native state store, including the same isolated
+HOME/XDG/data paths for every adapter-owned server start. An allocation on an
+unrelated temporary server is insufficient. Preserve the workspace/native store
+across process disposal, configure executable availability and role permissions,
+and verify actual cwd, MCP reachability, network/credential containment and
+session lookup before enabling native use. The installed sandbox acquisition
+path may create a fresh resource when resume/restoration cannot recover the old
+one. Thread reuse and durable-filesystem declarations alone do not prove history
+availability: creation, resume AND restoration must preserve the required native
+store, and missing preallocated history must fail rather than create a replacement
+conversation. Evidence strings are external trust
+assertions, not proof. Native built-ins already allowed by config are not disabled
+by a rejecting dynamic callback; interview deny-all enforcement is mandatory.
+
+`preview-managed.test.ts` uses real Harness, `defineSandbox`, `withSandbox` and
+actual adapters. A parent-only provider tripwire records resource creation and
+throws before returning any handle. It verifies sandbox/bridge capability
+composition, exact adapters/session defaults, distinct threads/resources, no
+missing-capability fallback and no replay after failure. Admission regressions
+assemble the actual helper result with missing/shared interview adapters,
+mismatched session defaults, wrong directories/models and missing capabilities
+on either sandbox. All reject before query, Harness opening or resource creation.
+Post-admission assembly replacements retain the original handoff; mutated public
+adapter bindings and revoked capability results reject main/interview dispatch.
+Immediate replacement of input `provider.create` after review invocation and again
+after interview invocation never reaches the replacement: both real Harness
+paths invoke the original throwing capability with its original receiver.
+`preview-sandbox.test.ts` additionally uses public acquisition with controlled
+stored instance metadata to exercise original resume/restoration and cleanup
+methods after replacement; it returns no handle. No fake sandbox handle,
+process readiness, port endpoint or model response is supplied. This proves public
+composition reaches the resource boundary, **not** native launch, MCP dispatch,
+server persistence, successful review/continuation or no-tool enforcement.
+
 ## Main outcome versus interviews
 
 The workflow owns its main implement/check/review/integrate result. Call

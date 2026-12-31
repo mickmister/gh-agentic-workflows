@@ -5,6 +5,8 @@ import { defineHarness, type HarnessHost, type HarnessRunContext } from '@tansta
 import { z } from 'zod';
 import { z as sdkZod } from 'zod/v3';
 import { boundBridge } from './qualification.js';
+import { withSandbox, type SandboxDefinition } from '@tanstack/ai-sandbox';
+import { validatePreviewManaged } from './preview-managed-validation.js';
 
 const text = z.string().min(1);
 const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
@@ -167,10 +169,11 @@ export type PreviewProvision = {
     start?: 'new' | 'existing'; };
   reviewer: { sessionId: string; model: string; adapter: AnyTextAdapter; host: Pick<HarnessHost, 'open'>;
     /** Allocation directory, retained when using provisionPreviewOpenCode. */
-    directory?: string };
+    directory?: string;
+    sandbox?: SandboxDefinition };
   /** Separate provisioned native sessions; host tools are removed for interviews.
    * Worker must also deny native tools in the reviewer sandbox/configuration. */
-  interviews: { implementerSessionId: string; reviewerSessionId: string; implementerStart?: 'new' | 'existing'; reviewerAdapter?: AnyTextAdapter };
+  interviews: { implementerSessionId: string; reviewerSessionId: string; implementerStart?: 'new' | 'existing'; reviewerAdapter?: AnyTextAdapter; reviewerSandbox?: SandboxDefinition };
 };
 
 /** Native SDK distinguishes creation with a caller-chosen UUID from resume.
@@ -216,7 +219,20 @@ async function sdkTurn(stream: AsyncIterable<unknown>, boundary: PreviewSubmissi
 
 /** Worker-owned in-process role instances, not workflow journal state. On any error
  * discard the worker after inspection; there is deliberately no retry/replay here. */
-export function createPreviewAgents(provision: PreviewProvision) {
+export function createPreviewAgents(source: PreviewProvision) {
+  // Snapshot caller assembly before retaining it across asynchronous turns. Native
+  // adapter/provider internals remain trusted; bindings cannot be replaced later.
+  const provision = source && { ...source,
+    implementer: source.implementer && { ...source.implementer },
+    reviewer: source.reviewer && { ...source.reviewer,
+      host: source.reviewer.host && { open: source.reviewer.host.open.bind(source.reviewer.host) },
+      sandbox: source.reviewer.sandbox },
+    interviews: source.interviews && { ...source.interviews },
+  };
+
+  // Managed definitions retain their construction-time immutable capability.
+  if (source?.reviewer?.sandbox && source.reviewer.sandbox === source.interviews?.reviewerSandbox) throw Error('Distinct managed sandboxes required');
+
   if (!provision || provision.isolation !== 'established' || !isAbsolute(provision.cwd)
     || !provision.implementer?.sessionId || !provision.implementer.model || !provision.implementer.query
     || !provision.reviewer?.sessionId || !provision.reviewer.model || !provision.reviewer.adapter || !provision.reviewer.host
@@ -230,6 +246,19 @@ export function createPreviewAgents(provision: PreviewProvision) {
 
   // Legacy hosts have no allocation declaration. When present it is binding,
   // and BOTH public adapter defaults must agree; never inspect private config.
+  const mainSandbox = provision.reviewer.sandbox;
+  const interviewSandbox = provision.interviews.reviewerSandbox;
+
+  const validateManaged = () => {
+    validatePreviewManaged({ cwd: provision.cwd, model: provision.reviewer.model,
+      reviewer: provision.reviewer, interview: { sandbox: interviewSandbox,
+        adapter: provision.interviews.reviewerAdapter, sessionId: provision.interviews.reviewerSessionId } });
+  };
+
+  validateManaged();
+
+  const reviewerMiddleware: ChatMiddleware<HarnessRunContext>[] = mainSandbox ? [withSandbox(mainSandbox)] : [];
+  const interviewMiddleware: ChatMiddleware<HarnessRunContext>[] = interviewSandbox ? [withSandbox(interviewSandbox)] : [];
   const allocatedDirectory = provision.reviewer.directory;
   const adapters = [provision.reviewer.adapter, provision.interviews.reviewerAdapter ?? provision.reviewer.adapter];
 
@@ -258,6 +287,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
   const interviewed = new Set<PreviewRole>();
 
   async function execute(role: PreviewRole, work: Work, round: number, candidate: string | null, payload: unknown, signal: AbortSignal) {
+    validateManaged();
     signal.throwIfAborted();
     const operationId = JSON.stringify([work.runId, role, round]);
 
@@ -327,7 +357,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
           });
 
         reviewerSession = await provision.reviewer.host.open(defineHarness({ name: 'preview-reviewer', adapter: provision.reviewer.adapter,
-          systemPrompts: [previewRoles.reviewer.instructions], tools: [tool], middleware: [continuity, boundBridge()] }), { threadId: JSON.stringify([work.runId, 'reviewer']) });
+          systemPrompts: [previewRoles.reviewer.instructions], tools: [tool], middleware: [...reviewerMiddleware, continuity, boundBridge()] }), { threadId: JSON.stringify([work.runId, 'reviewer']) });
       }
 
       signal.throwIfAborted();
@@ -385,6 +415,8 @@ export function createPreviewAgents(provision: PreviewProvision) {
       return reviewSchema.parse(await execute('reviewer', candidate.work, input.round, candidate.commit, input, signal));
     },
     async interview(input: { runId: string; role: PreviewRole; cwd: string }, signal: AbortSignal): Promise<string> {
+      validateManaged();
+
       if (busy || !runId || input.runId !== runId || input.cwd !== provision.cwd || interviewed.has(input.role)
         || !['implementer', 'reviewer'].includes(input.role)) throw Error('Interview outside original run');
 
@@ -449,7 +481,7 @@ export function createPreviewAgents(provision: PreviewProvision) {
           },
         };
         const session = await provision.reviewer.host.open(defineHarness({ name: 'preview-reviewer-interview', adapter: provision.interviews.reviewerAdapter ?? provision.reviewer.adapter,
-          systemPrompts: ['Retrospective only. No tools or decisions.'], tools: [], middleware: [continuity] }), { threadId: JSON.stringify([runId, 'reviewer', 'interview']) });
+          systemPrompts: ['Retrospective only. No tools or decisions.'], tools: [], middleware: [...interviewMiddleware, continuity] }), { threadId: JSON.stringify([runId, 'reviewer', 'interview']) });
 
         signal.throwIfAborted();
         const turn = session.send(prompt);
