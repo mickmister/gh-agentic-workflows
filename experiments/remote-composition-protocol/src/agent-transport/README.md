@@ -338,6 +338,70 @@ attempts. This control bypasses ACP and the old bundled SDK, so differences narr
 the runtime/version surface but do not diagnose the original cause conclusively.
 A direct pinned first-party SDK qualification remains a later, separate option.
 
+## Separate first-party SDK/native executable qualification
+
+`claude-sdk-live.ts` is a separate parent-only fixture, not an ACP fallback or an
+OpenCode change. Exact direct SDK pin is **0.2.44**, already installed transitively;
+no assumed CLI/SDK version pairing and no claim that 0.2.237 exists. Public installed
+SDK types support `pathToClaudeCodeExecutable`, `spawnClaudeCodeProcess`, SDK MCP
+servers, `resume`, `interrupt()` and `close()`. Installed launch implementation
+detects native executable paths. The fixture additionally checks the launch command
+against the explicit audited native path and uses a no-shell spawn with the exact
+environment allowlist. A separate trusted snapshot is captured before `query()`;
+the SDK receives a different copy because 0.2.44 mutates its input environment
+with CLAUDE_CODE_ENTRYPOINT. The spawn callback ignores those mutations. Native stderr and all
+worker stdout/stderr remain discarded. OAuth is environment-only, never argv.
+
+Parent supplies writable **empty isolated** HOME, CLAUDE_CONFIG_DIR and owned cwd,
+explicit PATH and direct CLAUDE_CODE_OAUTH_TOKEN through secure container environment
+injection. No auth mounts. Parent verifies executable version **2.1.237** and image
+compatibility beforehand without credentials. With those environment variables and
+`CLAUDE_NATIVE_EXECUTABLE=/verified/claude-2.1.237`, `CLAUDE_SDK_CWD=/owned/empty-cwd`:
+
+```sh
+./node_modules/.bin/tsx src/agent-transport/claude-sdk-live.ts --parent-approved-live
+```
+
+Worker has a 90-second outer process-group supervisor, not a product limit. Its
+native process shares the group; query close is attempted in each turn's finally,
+and the outer supervisor kills the process group independently. Hard supervisor
+termination does not prove graceful native cleanup. Parent independently checks
+container/process removal. Only fixed existing stage labels cross IPC; sealed turns use prompt-completed.
+Rejected submissions return MCP tool errors and do not emit permission-denied:
+submission validation is not a permissions decision. A nonzero exit
+means qualification failed, even if an earlier turn completed.
+
+TanStack `toolDefinition` supplies typed host execution; first-party SDK
+`createSdkMcpServer` plus its public MCP `registerTool` expose it as
+`mcp__qualification__submit_author`. Registration uses a full strict Zod v3 object
+(the SDK's compatible public schema type), not SDK `tool(schema.shape)`, which
+would strip extra original fields before the host could reject them. Independent
+strict Zod v4 host validation remains in place. Operation IDs
+and role are bound in trusted closures, never model input. Calls remain pending
+until stream exhaustion, one successful result, exact PROBE_OK and exact observed
+native session. Runtime JSON is validated independently of SDK TypeScript types:
+init requires a nonempty string session; result requires subtype success,
+`is_error === false`, string response and nonempty string session. Missing or
+malformed indicators, duplicate init and any post-result message fail closed. Wrong payload/role/operation, duplicate submission, failed result
+and session replacement cannot seal. Main and resume each require a new typed
+submission; only the original successful session can resume. Native tools are
+empty and permission requests denied. This fixture's random submission marker is
+explicit prompt input, **not file-skill evidence**; existing OpenCode file-only
+markers remain unchanged. No durable host receipt store is claimed.
+
+This is a thin qualification seam, not a new orchestration engine or production
+TanStack Claude adapter. Interrupt is exposed by SDK but not exercised here;
+no native mid-turn steering, quiescence, durable attach or queue capability is
+qualified. Offline tests exercise actual SDK in-memory MCP dispatch and authority,
+plus actual `query()` parsing and environment mutation using a memory-only process
+substitute. They verify the environment delivered to the spawn sink after SDK
+processing, extra identity-field rejection before pending receipt, and malformed
+terminal/session rejection through the worker's shared stream consumer. No model
+or native executable is launched. Old SDK/new native CLI protocol compatibility,
+OAuth, runtime launch, sandbox enforcement and native continuation remain live
+qualification gaps. A newer direct SDK pin is a separate future decision, not a
+silent substitution. The demonstrated bundled-CLI failure does not prove its cause.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:
