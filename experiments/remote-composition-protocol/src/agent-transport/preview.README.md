@@ -138,16 +138,38 @@ The caller must establish and attest interview native deny-all policy before
 allocation/use, with role isolation as needed; no server config is read or changed
 here and no native no-tool enforcement is claimed by the loopback tests.
 
-**Server-lifetime/handoff limit:** the installed adapter has no public `baseUrl`
-option; it starts a server through Harness sandbox spawn/port capabilities and
-normally disposes that server per turn. The caller's `host.open` must provide
-trusted capabilities routing BOTH adapters to the declared existing server,
-retaining it across review, repair and interview, without launching another
-native process or letting per-turn disposal terminate it. It must also provide
-the review turn's MCP bridge configuration to that server and ensure the actual
-server working directory equals the trusted workspace. Matching declaration
-fields are checked, but actual capability behavior is not attested by this
-helper. A stock host which launches a fresh server is not a qualified handoff.
+**Confirmed endpoint-attachment blocker:** the installed adapter has no public
+`baseUrl` option. `OpencodeTextAdapter.chatStream` requires `SandboxCapability`,
+provisions the turn's tool bridge, serializes its URL/auth into
+`OPENCODE_CONFIG_CONTENT`, then unconditionally calls
+`startOpencodeServerInSandbox`. That public helper calls `process.spawn` with
+`opencode serve`, waits for readiness and obtains the endpoint via `ports.connect`.
+Turn cleanup disposes the bridge and kills that process. An already running
+fixture's URL is not consumed from the allocation handoff; a real stock Harness
+rejects it for missing sandbox capability before adapter stream entry. Direct
+entry into the actual native generator independently rejects missing sandbox.
+No successful adapter turn, native review tool dispatch, MCP availability or
+continuation is established by this increment.
+
+The executable blocker test uses actual SDK allocations, the real
+`createHarnessHost` with memory persistence and the real returned adapter, not a
+fake `host.open` response. It asserts capability rejection, zero adapter stream
+entries through Harness, and exactly the four allocation/read-back HTTP calls.
+A second direct-generator probe enters native adapter code and fails before I/O.
+The attempted repair after failure is rejected without another HTTP request.
+These are negative attachment evidence, not a completed adapter transport test.
+
+**Narrow handoff recommendation:** keep this helper allocation-only and do not
+advertise an existing-server preview execution route with the installed adapter.
+For a later separately qualified native lane, use the standard sandbox provider
+and adapter-owned process lifecycle with a durable workspace/native session
+store. Verify preallocated IDs remain available to every newly started server,
+actual cwd, bridge startup configuration, native permissions and per-turn
+cleanup before claiming review/repair continuity. Process lifetime and session
+history lifetime are different. No native launch or durable-store compatibility
+has been tested here. If attachment to a caller-owned server is required, it
+needs an upstream public adapter attachment/bridge lifecycle contract, not fake
+spawn readiness, substituted endpoints, ignored kill calls or a private patch.
 The owner retains startup/shutdown, permissions, containment and orphan cleanup.
 Missing sessions may cause the adapter to allocate replacements; preview's
 existing observed-ID checks reject those replacements, not retry them.

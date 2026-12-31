@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { provisionPreviewOpenCode } from './preview-opencode.js';
 import { opencodeText } from '@tanstack/ai-opencode';
 import { createPreviewAgents, type PreviewProvision } from './preview.js';
+import { createHarnessHost } from '@tanstack/ai-harness';
+import { memoryPersistence } from '@tanstack/ai-persistence';
 
 async function fixture(mode = 'ok') {
   const requests: { method: string; path: string; directory: string | null; body: unknown }[] = [];
@@ -46,6 +48,62 @@ async function fixture(mode = 'ok') {
 
   return { input, requests, close: async () => { server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); } };
 }
+
+test('real Harness and installed adapter cannot attach allocated endpoint without required sandbox capability', async () => {
+  const f = await fixture();
+  const host = createHarnessHost({ persistence: memoryPersistence() });
+
+  try {
+    const allocated = await provisionPreviewOpenCode({ ...f.input,
+      host: { ...f.input.host, open: host.open.bind(host) } }, new AbortController().signal);
+    const adapter = allocated.reviewer.adapter;
+    // Keep the actual instance, method and native implementation; the wrapper
+    // records entry only. No synthetic sandbox, spawn, port or host response.
+    const nativeChatStream = adapter.chatStream;
+    let adapterEntries = 0;
+
+    adapter.chatStream = function (options) {
+      adapterEntries++;
+
+      return nativeChatStream.call(this, options);
+    };
+
+    const agents = createPreviewAgents({ isolation: 'established', cwd: '/trusted/repo',
+      implementer: { sessionId: 'external-claude', model: 'explicit-claude', options: {}, query() { throw Error('No Claude execution'); } },
+      reviewer: allocated.reviewer, interviews: { ...allocated.interviews, implementerSessionId: 'external-interview' } });
+    const sha = 'a'.repeat(40);
+    const work = { runId: 'real-harness-blocker', cwd: '/trusted/repo', repo: '/synthetic/repo', base: sha };
+    const request = { candidate: { work, commit: sha,
+      changes: { taskId: work.runId, changes: [{ repo: work.repo, base: sha, commits: [sha] }] } },
+      check: { ok: true, commit: sha, summary: 'synthetic' }, task: 'review exact tree', round: 0 };
+
+    await assert.rejects(agents.review(request, new AbortController().signal), /requires capability.*sandbox/i);
+    assert.equal(adapterEntries, 0, 'real chat capability validation rejects before native adapter stream entry');
+    // Also enter the unmodified native generator directly: bypassing Harness
+    // validation does not provide an endpoint-attachment route either.
+    const nativeChunks = [];
+    const nativeErrors: string[] = [];
+
+    {
+      const stream = nativeChatStream.call(adapter, {
+        model: adapter.model, logger: { errors(message: string) { nativeErrors.push(message); } },
+        messages: [], runId: 'direct-entry-probe', threadId: 'direct-entry-probe',
+        modelOptions: { sessionId: allocated.reviewer.sessionId, directory: work.cwd },
+      // Deliberately omit capabilities; only the error logger is used.
+      } as unknown as Parameters<typeof nativeChatStream>[0]);
+
+      for await (const chunk of stream) nativeChunks.push(chunk);
+    }
+
+    assert.deepEqual(nativeErrors, ['opencode.chatStream fatal']);
+    assert.equal(nativeChunks.length, 1);
+    assert.equal(nativeChunks[0].type, 'RUN_ERROR');
+    assert.match((nativeChunks[0] as { message: string }).message, /requires a sandbox/);
+    assert.equal(f.requests.length, 4, 'only SDK allocation/read-back: no prompt, event subscription or replacement session');
+    await assert.rejects(agents.review({ ...request, round: 1 }, new AbortController().signal));
+    assert.equal(f.requests.length, 4, 'failed admission is not replayed as continuation');
+  } finally { await host.close(); await f.close(); }
+});
 
 test('installed public SDK creates and reads back independent server-selected sessions with exact directory', async () => {
   const f = await fixture();
