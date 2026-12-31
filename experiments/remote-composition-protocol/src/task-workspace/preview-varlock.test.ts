@@ -39,6 +39,36 @@ test('installed public CLI delivers a placeholder to a genuine offline child wit
   assert.match(result.observations[1].stderr, /req=0 matched=0 blocked=0/);
 });
 
+test('installed strict public proxy substitutes only synthetic authorization over verified TLS to owned loopback receiver', async t => {
+  const cli = process.env.PREVIEW_VARLOCK_CLI;
+
+  if (!cli) {
+    t.skip('Set PREVIEW_VARLOCK_CLI to installed Varlock 1.26; no discovery or install is attempted');
+
+    return;
+  }
+
+  const result = await probePreviewVarlock(cli, 'substitution');
+
+  assert.equal(result.substitution, 'observed', result.blocker ?? 'Inspect private probe evidence');
+  assert.equal(result.placeholder, 'observed');
+  assert.equal(result.childProof?.rawValueReceived, false);
+  assert.deepEqual(result.receiverProof, { received: true, authorizationMatches: true, requestMatches: true });
+  assert.match(result.observations[0].stdout, /egress mode: strict/);
+  assert.match(result.observations[0].stdout, /127\.0\.0\.1 \/preview \[POST\]/);
+  assert.match(result.observations[1].stderr, /req=1 matched=1 blocked=0/);
+
+  for (const observation of result.observations) {
+    assert.equal(observation.exit, 0);
+    assert.equal(observation.signal, null);
+    assert.equal(observation.stdout.includes('synthetic-fixture-value-not-auth'), false);
+    assert.equal(observation.stderr.includes('synthetic-fixture-value-not-auth'), false);
+    const schema = observation.command[observation.command.indexOf('--path') + 1];
+
+    await assert.rejects(access(dirname(schema)), { code: 'ENOENT' });
+  }
+});
+
 test('probe refuses implicit CLI lookup before touching a fixture or host schema', async () => {
   await assert.rejects(probePreviewVarlock('varlock'), /Absolute installed CLI path required/);
 });
