@@ -526,6 +526,67 @@ another tool spelling, or delivers the result before assistant observation or
 successful host receipt, it fails closed. Parent must report this capability unqualified, not
 weaken checks or infer identity from the MCP closure.
 
+## Control continuation tracing (diagnostic increment)
+
+Parent reports the approved SDK 0.2.44 / native CLI 2.1.237 attempt reached
+`active → interrupt-sent → interrupt-ack → terminal → continued → prompt-failed`
+with no `fresh-ack`. This establishes neither the cause nor successful continuation.
+No new live attempt was made here. Strict repeated-init, identity, freshness,
+causal receipt and exact-response checks remain unchanged; no retry or replay.
+
+`control-run.ts` shares the actual live control lifecycle with synthetic supervisor
+tests. `control-diagnostic.ts` owns a fixed label allowlist, reconstructed by
+`containment.ts`. No native strings, IDs, argument shapes, prompts, errors or
+provider responses become diagnostic fields. Labels describe checks, not causes:
+
+* `control-native-init`, `control-native-ack-call`, `control-native-ack-result`
+  indicate successful native observations. `control-input-sent` means the host
+  input channel accepted continuation, **not** proof of native delivery.
+* `control-reject-repeat-init` identifies another system:init, including one in
+  the same session; it remains rejected, not silently treated as a new turn.
+  `control-reject-init-shape`, `control-reject-session`, `control-reject-subagent`
+  and `control-reject-uuid` distinguish invalid init, identity/parent violations
+  and malformed/reused UUIDs without exposing their values.
+* `control-reject-message-shape` / `block-shape` (with the same `control-reject-`
+  prefix) distinguish malformed content containers from malformed blocks.
+  `control-reject-call-identity`, `ack-call`, `result-identity`, `result-order`,
+  `result-error`, `response-shape`, `response-content`, `late-result` distinguish
+  native call admission, orphan/reused results, causal order, error flags,
+  missing/unrecognized response shape, contradictory response and a known initial
+  call result arriving after continuation. All use the `control-reject-` prefix.
+* Terminal gates emit `control-reject-terminal-shape`, `terminal-kind`,
+  `missing-host`, `missing-call`, `missing-result` or `final` (same prefix).
+  `control-reject-invalidated`, `admission`, `host-ack`, `malformed`,
+  `after-terminal` cover already-invalid attempts and other rejected admissions.
+* `control-host-dispatch` precedes an MCP callback; `control-host-tool-failed`
+  reports its generic failure, not raw schema errors. SDK MCP schema rejection
+  before callback dispatch may instead produce no dispatch label.
+  `control-permission-denied` means the existing deny policy was invoked; names,
+  permission titles and arguments are not retained.
+* `control-stream-failed` identifies iterator.next() throwing, distinct from a
+  validator rejection. `control-stream-ended` identifies exhaustion, which still
+  fails without qualification. `control-interrupt-failed`, `control-input-failed`,
+  `control-setup-failed` identify those host lifecycle failures without classifying
+  provider/auth causes. `control-worker-start` marks admitted worker entry.
+  `control-close-start/completed/failed` distinguish cleanup attempts. Completed
+  close is not independent remote cleanup proof. Outer supervisor expiry retains
+  its separate existing deadline label, a command bound only.
+
+The first invariant violation permanently invalidates native evidence. Multiple
+labels can follow (cleanup, generic prompt-failed); parent should examine ordered
+labels, not reinterpret a later cleanup result as continuation success. Runtime
+SDK failures remain generic; no exception-message matching or speculative fix.
+Raw SDK stdout/stderr remain discarded by the process-group supervisor.
+
+`control-trace.test.ts` sends synthetic repeated init, late initial result, mixed
+session, UUID reuse, payload shape, contradictory response, iterator failure/end,
+interrupt failure and close failure through the **actual supervisor**, requiring
+fixed received labels and failed status. A successful synthetic control captures
+actual parent stdout/stderr and verifies that injected private sentinel payloads
+and IPC extras never escape. These are offline diagnostic-boundary tests, not
+native compatibility or control capability evidence. Existing strict control and
+SDK/MCP regressions remain; the separate parent-only command above is unchanged.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:

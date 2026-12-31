@@ -105,7 +105,7 @@ test('installed SDK streaming control and real MCP receipt require matching orig
     await holding;
     await delivery;
     assert.deepEqual(wire.filter(item => item === 'interrupt' || item.startsWith('user-')), ['user-1', 'interrupt', 'user-2']);
-    assert.deepEqual(stages, ['active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
+    assert.deepEqual(stages.filter(stage => !stage.startsWith('control-')), ['active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
   } finally {
     input.end();
     stream.close();

@@ -78,7 +78,7 @@ test('real MCP barrier blocks; host receipt AND correlated native call/result qu
       // Native result forwards the actual MCP response, not a duplicated fixture.
       probe.observe({ ...receipt, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'ack-new', content: ack.content }] } });
       assert.equal(probe.observe(final), 'qualified');
-      assert.deepEqual(stages, ['active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
+      assert.deepEqual(stages.filter(stage => !stage.startsWith('control-')), ['active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
     } finally {
       await Promise.allSettled([client.close(), server.instance.close()]);
     }

@@ -1,8 +1,9 @@
 import { createSdkMcpServer, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { toolDefinition } from '@tanstack/ai';
 import { z } from 'zod/v3';
+import type { ControlDiagnosticStage } from './control-diagnostic.js';
 
-export type ControlStage = 'active' | 'interrupt-sent' | 'interrupt-ack' | 'terminal' | 'continued' | 'fresh-ack' | 'qualified';
+export type ControlStage = ControlDiagnosticStage | 'active' | 'interrupt-sent' | 'interrupt-ack' | 'terminal' | 'continued' | 'fresh-ack' | 'qualified';
 const ackSchema = z.object({ marker: z.string().min(1).max(200) }).strict();
 
 /** Single-use, harmless probe. Not a general control or retry mechanism. */
@@ -15,6 +16,7 @@ export class ControlProbe {
   private readonly messageIds = new Set<string>();
   private readonly toolIds = new Set<string>();
   private readonly resultIds = new Set<string>();
+  private readonly initialToolIds = new Set<string>();
   private hostResponse?: string;
   private ackCall?: string;
   private ackResult = false;
@@ -24,8 +26,14 @@ export class ControlProbe {
   readonly active = new Promise<void>(resolve => { this.signalActive = resolve; });
   private readonly barrier = new Promise<void>(resolve => { this.releaseBarrier = resolve; });
   constructor(private marker: string, private emit: (stage: ControlStage) => void) {}
+  diagnostic(stage: ControlDiagnosticStage) { this.emit(stage); }
+  private reject(stage: ControlDiagnosticStage): never {
+    this.emit(stage);
+
+    throw Error('Control evidence rejected');
+  }
   async hold(operation: string, args: unknown) {
-    if (this.invalid || operation !== 'initial' || this.phase !== 'initial' || !this.session || !z.object({}).strict().safeParse(args).success) throw Error('Rejected');
+    if (this.invalid || operation !== 'initial' || this.phase !== 'initial' || !this.session || !z.object({}).strict().safeParse(args).success) this.reject('control-reject-admission');
 
     this.phase = 'active';
     this.emit('active');
@@ -35,13 +43,13 @@ export class ControlProbe {
     return 'barrier released; do not repeat';
   }
   interruptSent() {
-    if (this.invalid || this.phase !== 'active') throw Error('Not active');
+    if (this.invalid || this.phase !== 'active') this.reject('control-reject-admission');
 
     this.phase = 'interrupting';
     this.emit('interrupt-sent');
   }
   interruptAck() {
-    if (this.invalid || this.phase !== 'interrupting') throw Error('Unexpected interrupt');
+    if (this.invalid || this.phase !== 'interrupting') this.reject('control-reject-admission');
 
     this.phase = 'acked';
     this.emit('interrupt-ack');
@@ -50,7 +58,7 @@ export class ControlProbe {
   acknowledge(operation: string, args: unknown) {
     const parsed = ackSchema.safeParse(args);
 
-    if (this.invalid || operation !== 'continuation' || this.phase !== 'continued' || this.hostReceipt || !parsed.success || parsed.data.marker !== this.marker) throw Error('Rejected');
+    if (this.invalid || operation !== 'continuation' || this.phase !== 'continued' || this.hostReceipt || !parsed.success || parsed.data.marker !== this.marker) this.reject('control-reject-host-ack');
 
     // MCP callbacks carry no native conversation/call identity. This receipt alone
     // is insufficient: observe() independently requires the native call + result.
@@ -63,7 +71,7 @@ export class ControlProbe {
     return this.hostResponse;
   }
   observe(raw: unknown): 'terminal' | 'qualified' | undefined {
-    if (this.invalid) throw Error('Invalidated');
+    if (this.invalid) this.reject('control-reject-invalidated');
 
     try {
       return this.observeNative(raw);
@@ -74,28 +82,31 @@ export class ControlProbe {
     }
   }
   private observeNative(raw: unknown): 'terminal' | 'qualified' | undefined {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Malformed');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) this.reject('control-reject-malformed');
 
     const m = raw as Record<string, unknown>;
 
-    if (this.phase === 'done') throw Error('After terminal');
+    if (this.phase === 'done') this.reject('control-reject-after-terminal');
 
     if (m.type === 'system' && m.subtype === 'init') {
-      if (this.initialized || typeof m.session_id !== 'string' || !m.session_id.trim()) throw Error('Invalid init');
+      if (this.initialized) this.reject('control-reject-repeat-init');
+
+      if (typeof m.session_id !== 'string' || !m.session_id.trim()) this.reject('control-reject-init-shape');
 
       this.initialized = true;
       this.session = m.session_id;
+      this.emit('control-native-init');
     }
 
     // All public SDK message variants carry session_id. Never ignore an
     // intermediate identity, even on an otherwise unused message variant.
-    if (!this.session || m.session_id !== this.session) throw Error('Conflicting session');
+    if (!this.session || m.session_id !== this.session) this.reject('control-reject-session');
 
     if (('parent_tool_use_id' in m && m.parent_tool_use_id !== null)
-      || ((m.type === 'assistant' || m.type === 'user') && m.parent_tool_use_id !== null)) throw Error('Subagent evidence');
+      || ((m.type === 'assistant' || m.type === 'user') && m.parent_tool_use_id !== null)) this.reject('control-reject-subagent');
 
     if ('uuid' in m) {
-      if (typeof m.uuid !== 'string' || !m.uuid.trim() || this.messageIds.has(m.uuid)) throw Error('Stale message');
+      if (typeof m.uuid !== 'string' || !m.uuid.trim() || this.messageIds.has(m.uuid)) this.reject('control-reject-uuid');
 
       this.messageIds.add(m.uuid);
     }
@@ -103,25 +114,28 @@ export class ControlProbe {
     if (m.type === 'assistant' || m.type === 'user') {
       const message = m.message as Record<string, unknown> | undefined;
 
-      if (!message || message.role !== m.type || !Array.isArray(message.content)) throw Error('Malformed native message');
+      if (!message || message.role !== m.type || !Array.isArray(message.content)) this.reject('control-reject-message-shape');
 
       for (const rawBlock of message.content) {
-        if (!rawBlock || typeof rawBlock !== 'object') throw Error('Malformed block');
+        if (!rawBlock || typeof rawBlock !== 'object') this.reject('control-reject-block-shape');
 
         const block = rawBlock as Record<string, unknown>;
 
         if (block.type === 'tool_use') {
           if (m.type !== 'assistant' || typeof m.uuid !== 'string' || typeof block.id !== 'string' || !block.id.trim()
-            || this.toolIds.has(block.id) || this.resultIds.has(block.id)) throw Error('Stale call');
+            || this.toolIds.has(block.id) || this.resultIds.has(block.id)) this.reject('control-reject-call-identity');
 
           this.toolIds.add(block.id);
+
+          if (this.phase !== 'continued') this.initialToolIds.add(block.id);
 
           if (block.name === 'mcp__control__acknowledge_control') {
             const parsed = ackSchema.safeParse(block.input);
 
-            if (this.phase !== 'continued' || this.ackCall || !parsed.success || parsed.data.marker !== this.marker) throw Error('Invalid native acknowledgement');
+            if (this.phase !== 'continued' || this.ackCall || !parsed.success || parsed.data.marker !== this.marker) this.reject('control-reject-ack-call');
 
             this.ackCall = block.id;
+            this.emit('control-native-ack-call');
           }
         }
 
@@ -129,13 +143,17 @@ export class ControlProbe {
           // Result references are identities too, in BOTH operations. An orphan
           // cannot later become a fresh call; duplicate results cannot be reused.
           if (m.type !== 'user' || typeof m.uuid !== 'string' || typeof block.tool_use_id !== 'string'
-            || !this.toolIds.has(block.tool_use_id) || this.resultIds.has(block.tool_use_id)) throw Error('Orphan or reused result');
+            || !this.toolIds.has(block.tool_use_id) || this.resultIds.has(block.tool_use_id)) this.reject('control-reject-result-identity');
 
           this.resultIds.add(block.tool_use_id);
 
           if (this.phase === 'continued') {
+            if (this.initialToolIds.has(block.tool_use_id)) this.reject('control-reject-late-result');
+
             if (!this.ackCall || block.tool_use_id !== this.ackCall || this.ackResult || !this.hostReceipt
-              || this.hostResponse === undefined || (block.is_error !== undefined && block.is_error !== false)) throw Error('Unmatched native result');
+              || this.hostResponse === undefined) this.reject('control-reject-result-order');
+
+            if (block.is_error !== undefined && block.is_error !== false) this.reject('control-reject-result-error');
 
             // Anthropic tool_result content is either text or content blocks.
             // Accept only the exact successful host text, with no extra blocks.
@@ -144,10 +162,13 @@ export class ControlProbe {
               : z.tuple([z.object({ type: z.literal('text'), text: z.string() }).strict()]).safeParse(content);
             const response = typeof text === 'string' ? text : text.success ? text.data[0].text : undefined;
 
-            if (response !== this.hostResponse) throw Error('Conflicting native response');
+            if (response === undefined) this.reject('control-reject-response-shape');
+
+            if (response !== this.hostResponse) this.reject('control-reject-response-content');
 
             this.ackResult = true;
-          } else if (this.phase === 'terminal') throw Error('Late native result');
+            this.emit('control-native-ack-result');
+          } else if (this.phase === 'terminal') this.reject('control-reject-late-result');
         }
       }
     }
@@ -155,12 +176,12 @@ export class ControlProbe {
     if (m.type !== 'result') return;
 
     if (!this.session || m.session_id !== this.session || typeof m.uuid !== 'string' || !m.uuid.trim()
-      || typeof m.is_error !== 'boolean') throw Error('Invalid terminal');
+      || typeof m.is_error !== 'boolean') this.reject('control-reject-terminal-shape');
 
     if (this.phase === 'acked') {
       // SDK has no dedicated cancelled result subtype. Preserve this limitation:
       // control acknowledgement + explicit terminal proves ordering, not rollback.
-      if (m.subtype !== 'success' && m.subtype !== 'error_during_execution') throw Error('Unexpected terminal');
+      if (m.subtype !== 'success' && m.subtype !== 'error_during_execution') this.reject('control-reject-terminal-kind');
 
       this.firstResult = m.uuid;
       this.phase = 'terminal';
@@ -169,7 +190,15 @@ export class ControlProbe {
       return 'terminal';
     }
 
-    if (this.phase !== 'continued' || !this.hostReceipt || !this.ackCall || !this.ackResult || m.uuid === this.firstResult || m.subtype !== 'success' || m.is_error !== false || m.result !== 'CONTROL_OK') throw Error('Unqualified');
+    if (this.phase !== 'continued') this.reject('control-reject-final');
+
+    if (!this.hostReceipt) this.reject('control-reject-missing-host');
+
+    if (!this.ackCall) this.reject('control-reject-missing-call');
+
+    if (!this.ackResult) this.reject('control-reject-missing-result');
+
+    if (m.uuid === this.firstResult || m.subtype !== 'success' || m.is_error !== false || m.result !== 'CONTROL_OK') this.reject('control-reject-final');
 
     this.phase = 'done';
     this.emit('qualified');
@@ -177,7 +206,7 @@ export class ControlProbe {
     return 'qualified';
   }
   continue(): SDKUserMessage {
-    if (this.invalid || this.phase !== 'terminal' || !this.session) throw Error('No terminal');
+    if (this.invalid || this.phase !== 'terminal' || !this.session) this.reject('control-reject-admission');
 
     this.phase = 'continued';
     this.emit('continued');
@@ -198,11 +227,15 @@ export function controlTools(probe: ControlProbe) {
 
   for (const [native, schema] of [[hold, z.object({}).strict()], [ack, ackSchema]] as const) {
     register(native.name, { description: native.description, inputSchema: schema }, async args => {
+      probe.diagnostic('control-host-dispatch');
+
       try {
         const text = await native.execute!(args as never, {} as never);
 
         return { content: [{ type: 'text', text: String(text) }] };
       } catch {
+        probe.diagnostic('control-host-tool-failed');
+
         return { isError: true, content: [{ type: 'text', text: 'rejected' }] };
       }
     });
