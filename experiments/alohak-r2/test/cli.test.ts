@@ -22,9 +22,11 @@ test('production config rejects unsafe endpoints, missing credentials and reserv
   assert.equal(productionOptions(config).conditionalWrites, true);
   let calls = 0;
 
-  const forbidden: typeof createR2Runner = () => { calls++;
+  const forbidden: typeof createR2Runner = () => {
+    calls++;
 
- throw Error('must not construct'); };
+    throw Error('must not construct');
+  };
 
   for (const patch of [
     { AWS_ENDPOINT_URL_S3: 'http://127.0.0.1:1234' }, { AWS_ENDPOINT_URL_S3: 'https://example.com' },
@@ -106,6 +108,27 @@ test('CLI commands run existing review through loopback only, retained stale ans
 
     assert.equal((await call({ operation: 'recover', runId })).code, 0);
     assert.equal(s3.attempts.filter(a => a.method === 'PUT').length, writes);
+    const padded = ' '.repeat(100_000) + JSON.stringify({ operation: 'status', runId }) + ' '.repeat(100_000);
+
+    assert.equal((await invoke(padded, factory)).code, 0);
+
+    for (const operationFails of [false, true]) {
+      const closeFails: typeof createR2Runner = options => {
+        const runner = factory(options);
+
+        return { ...runner, status: async id => {
+          if (operationFails) throw Error(`SDK ${config.AWS_SECRET_ACCESS_KEY}`);
+
+          return runner.status(id);
+        }, close: () => { runner.close();
+
+ throw Error(`close ${config.AWS_ACCESS_KEY_ID}`); } };
+      };
+
+      assert.deepEqual(await invoke(JSON.stringify({ operation: 'status', runId }), closeFails),
+        { code: 1, stdout: '', stderr: 'ALOHAK_OPERATION_FAILED\n' });
+    }
+
     s3.failGet();
     assert.deepEqual(await call({ operation: 'status', runId }), { code: 1, stdout: '', stderr: 'ALOHAK_OPERATION_FAILED\n' });
     console.log('CLI loopback requests', { get: s3.attempts.filter(a => a.method === 'GET').length, put: writes });

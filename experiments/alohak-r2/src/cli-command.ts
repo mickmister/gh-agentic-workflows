@@ -43,22 +43,25 @@ export async function executeCommand(raw: string, env: NodeJS.ProcessEnv, io: Cl
   let options: ReturnType<typeof productionOptions>;
 
   try { options = productionOptions(env); }
-  catch { io.stderr('ALOHAK_CONFIG_INVALID\n');
+  catch {
+    io.stderr('ALOHAK_CONFIG_INVALID\n');
 
- return 1; }
+    return 1;
+  }
 
   let parsed: z.infer<typeof command>;
 
   try {
-    if (Buffer.byteLength(raw) > 65_536) throw Error('Too large');
-
     parsed = command.parse(JSON.parse(raw));
-  } catch { io.stderr('ALOHAK_COMMAND_INVALID\n');
+  } catch {
+    io.stderr('ALOHAK_COMMAND_INVALID\n');
 
- return 1; }
+    return 1;
+  }
 
   let runner: ReturnType<typeof createR2Runner> | undefined;
   let result: unknown;
+  let failed = false;
 
   try {
     runner = factory(options);
@@ -71,15 +74,17 @@ export async function executeCommand(raw: string, env: NodeJS.ProcessEnv, io: Cl
       case 'answer': result = await runner.answer(parsed.review, parsed.answers); break;
     }
   } catch {
-    io.stderr('ALOHAK_OPERATION_FAILED\n');
-
-    return 1;
+    failed = true;
   } finally {
     // close() only disposes SDK resources; it neither releases nor retries a drive.
     try { runner?.close(); }
-    catch { io.stderr('ALOHAK_OPERATION_FAILED\n');
+    catch { failed = true; }
+  }
 
- return 1; }
+  if (failed) {
+    io.stderr('ALOHAK_OPERATION_FAILED\n');
+
+    return 1;
   }
 
   io.stdout(`${JSON.stringify(result ?? null)}\n`);

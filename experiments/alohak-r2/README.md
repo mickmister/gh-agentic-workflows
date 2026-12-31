@@ -128,7 +128,10 @@ answers and outputs. Use an existing private pipe or owner-only files (`umask 07
 not shared terminals or hosted logs. Failures return exit 1, empty stdout and one
 fixed stderr code: `ALOHAK_CONFIG_INVALID`, `ALOHAK_COMMAND_INVALID` or
 `ALOHAK_OPERATION_FAILED`. No raw validation/SDK exceptions or credentials are
-printed. stdin is limited to 64 KiB; unknown fields and multiple commands reject.
+printed. There is no CLI-imposed command byte limit; unknown fields and multiple
+commands reject. JSON is buffered in memory, so available host memory still
+applies; existing workflow schemas and adapter document limits are unchanged.
+Operation plus close failures emit exactly one error line, with no partial result.
 The process does not spawn subprocesses, scan runs, delete objects, retry operations
 or obtain cleanup authority. Configuration validation is not authorization.
 
@@ -161,6 +164,85 @@ was not replayed because runner/adapter logic is unchanged; only its test-only
 scenario supervision increased from 150 to 300 seconds (not a product deadline).
 No installs, cloud testing, live credentials, model calls or later interviews
 were part of this CLI verification.
+
+## Offline application qualification worker — live host integration blocked
+
+This increment deliberately stops at the permitted **offline worker** fallback.
+`src/application-worker.ts` exports `applicationAction(scope, options, action)`
+for the existing synthetic `local-release` workflow, plus configuration/scope
+validators. It is not a provider command, scheduler, reservation service or
+cleanup utility. There is no stdin endpoint/prefix override or live executable.
+Ordinary `src/cli.ts` still rejects every qualification prefix.
+
+### Why a safe provider command was not added
+
+The pinned `.build/adapter/qualification/run.ts` exports `runQualification()`
+and `qualificationReport()`, but reservation, fresh UUID child creation, child
+launching and scoped discover-before-delete cleanup are local closures inside
+the full provider scenario. Reusing that function would rerun unrelated provider
+qualification and launch its hardcoded adapter worker, not the existing application
+runner. Those ownership/cleanup primitives are not public package exports. Copying
+them here would create a second security-sensitive cleanup implementation.
+No adapter changes, copied harness or destructive calls were added.
+
+The future host must first expose/reuse a reviewed reservation and cleanup
+boundary: fresh random UUID child under exactly
+`qualification/tanstack-workflows-vk-46e5/`, successful create-only ownership
+acknowledgment before granting scope, no authority after ambiguous reservation,
+full bounded discovery before deletion, child teardown before cleanup, marker last,
+no destructive retry, and a verified-empty or explicit unknown-residue report.
+Until that integration is available, **do not run this worker against R2**.
+Parent-owned user consent and completed provider qualification remain prerequisites,
+not outcomes of these offline tests.
+
+### Worker contract and future configuration preparation
+
+`HostOwnedScope` requires `attempt`, exact base-plus-UUID `prefix`, and
+`ownership: 'host-reservation-acknowledged'`. The worker validates that shape and
+requires matching store options with `conditionalWrites: true`; a typed string
+is **not proof of ownership** and cannot mint cleanup authority. The future host,
+not the worker, must generate the fresh UUID and attest an actual acknowledged
+reservation. The offline test owns a fresh empty loopback service instead.
+
+`validateApplicationConfiguration()` performs no I/O and grants no authority.
+It requires the ordinary CLI's canonical HTTPS R2 origin and explicit AWS
+credentials/bucket/region/`ALOHAK_R2_CONDITIONAL_WRITES=QUALIFIED`, plus:
+
+* `ALOHAK_APPLICATION_PREFIX=qualification/tanstack-workflows-vk-46e5/` exactly;
+* `ALOHAK_APPLICATION_WRITE=I_ACCEPT_ISOLATED_TEST_WRITES`;
+* `ALOHAK_APPLICATION_PROVIDER=QUALIFIED`.
+
+These operator assertions are not verified qualification receipts. No real
+configuration was loaded. The offline worker takes host-owned typed options;
+there is intentionally no live bridge from this validator to a launching command.
+Future secret isolation should follow the pinned harness: restricted child env,
+IPC configuration, no credentials in argv, payload logs or public receipts.
+
+### Reproduce offline verification with installed dependencies
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+./node_modules/.bin/tsc -p tsconfig.json
+node --test --test-concurrency=1 dist/test/application.test.js dist/test/cli.test.js
+```
+
+`test/application-child.ts` is **loopback-only** and accepts one action by IPC,
+with an empty environment, dummy signing strings, ignored stdout/stderr and a
+fixed sanitized failure message. Every application turn starts a new OS process
+and waits for its exit before proceeding. Only the synthetic loopback service
+survives: run/pause, retain descriptor, admit answer, confirm pending envelope and
+unchanged history after process exit, recover, and verify exact persisted output,
+one `SIGNAL_RESOLVED`, one `RUN_FINISHED`, immutable history prefix and empty inbox.
+The worker neither discovers nor deletes objects. No cleanup success is claimed.
+
+Fresh verification: separate installed strict typecheck **exit 0**; focused tests
+**5 passed, 0 failed**, exit 0, **40.340 seconds**. CLI regressions accept valid
+JSON padded beyond the former 64 KiB limit, and check successful-operation/failed-close
+and failed-operation/failed-close both emit exactly one sanitized error with empty
+stdout. Root padding fix and verification exit 0. Commands, logs and exits remain
+private under assigned `wave3/scope-r2/` evidence. Prior long recovery replay was
+not repeated. No installs, provider commands, external requests, credentials,
+Docker, models, agents or later interviews were used in this main verification.
 
 ## Meaningful focused verification (previous approved runner increment)
 
