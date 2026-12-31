@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "local": "tsx src/local-runner/index.ts",
+    "build:cli": "node scripts/build-cli.mjs",
+    "test:cli": "node --test tests/cli-package.test.mjs",
     "test": "tsx src/integration.ts",
     "typecheck": "tsc --noEmit",
     "test:native:persistence": "tsx tests/native-persistence/native.ts",

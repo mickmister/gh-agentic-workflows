@@ -1,5 +1,14 @@
 # Local native workflow runner
 
+## Compiled npm CLI
+
+From `experiments/remote-composition-protocol`, run `pnpm run build:cli` to stage
+`alohak@0.1.0-prealpha.0` in ignored `dist/alohak`, then `pnpm run test:cli` and
+`npm pack ./dist/alohak --pack-destination ./dist`. See the shipped
+[short CLI README](../../scripts/cli-README.md) for usage and storage limits.
+This focused build compiles only the local runner dependency graph; it does not
+move the experiment or include agent/model integrations.
+
 ## Slow development no-op capture
 
 [Round two screenshot](repair.png) · [Repair loop and interview recording](loop.gif)
