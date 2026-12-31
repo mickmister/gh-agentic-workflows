@@ -140,15 +140,9 @@ only the final complete run is counted above.
   planners/processes, unbounded retries/goals, operation-intent conflicts and
   retained-pass persistence/recovery are not fully modeled. Plan operation keys,
   rejected stale passes and failed CAS are abstracted, not replay-conformance tests.
-- **Cross-goal task-revision uniqueness is NOT established.** SQL `accept` inserts
-  into `gg_bindings`, whose primary key is `(workspace, task)` (stronger than
-  `(workspace, task, revision)`), then verifies goal/unit/revision ownership.
-  Separate goal CAS objects cannot enforce that constraint. A separate durable
-  per-workspace/task reservation protocol must bind owner goal/unit and exact task
-  revision, handle competing goals, retry/lost ACK, partial multi-task acquisition,
-  cancellation/release and stale-owner fencing before plan admission. Do not claim
-  SQL replacement is complete or ship acceptance until that protocol is designed
-  and checked. No atomic transaction across those keys is assumed here.
+- The original `Goal.fizz` does **not** establish cross-goal uniqueness. The next
+  bounded reservation design below addresses that model gap without claiming
+  production implementation conformance or complete SQL replacement.
 
 Quint is deliberately skipped: this small increment reuses the pinned, already
 integrity-qualified native FizzBee checker and its real counterexample artifacts.
@@ -156,3 +150,161 @@ A second notation would add translation work without closing reservation or
 implementation-conformance gaps. No Quint execution or comparative proof is claimed.
 No later interviews, live model work, heavy factory replay or production migration
 is included in this main outcome.
+
+## Next increment: immutable workspace/task reservations
+
+Original reservation baseline `4f8a460a192482e74ccea2738c4582abeb209ce0`;
+reconciliation correction baseline `4174056edb952e945569c99f34c233133cf9a30e`.
+`Reservations.fizz` is a separate executable design model, not a change to the
+adapter, GoalStore, or native TanStack execution. Parent planning/review and
+Spec Kit bootstrap scheduling retain their existing roles.
+
+### Proposed protocol and actual SQL grounding
+
+`GoalStore.migrate` declares `gg_bindings` primary key `(workspace,task)`, NOT
+`(workspace,task,revision)`. `accept` inserts each task binding then reads it back
+and rejects unless **goal, unit and revision all match**. The SQL transaction
+rolls all bindings back on any conflict. `validatePlanSubmission` in `contracts.ts`
+rejects stale task revisions, duplicate coverage and changed retained units.
+`markAttempted` requires an actual retained unit in the accepted goal view;
+merely seeing a task binding is not execution authority.
+
+Proposed replacement: one create-if-absent conditional record per canonical
+`(workspace, task)` containing immutable `(goal, unit, taskRevision)`. Its key
+must exclude revision, so a new revision cannot evade an existing owner. A
+successful record is never deleted, transferred, or expired in this increment.
+After an uncertain response, read it and compare the **entire identity**: exact
+match is idempotent success; any different goal, unit or revision is conflict.
+This is reservation metadata, not a second mutable workflow history.
+
+Reserve each task independently, reconcile every required exact binding, then
+conditionally publish the actual goal plan against its read plan version. Only
+that publication authorizes dispatch. No multi-key write is atomic: `Reserve`
+writes one task record, `Reconcile` reads one, `PublishGoal` writes one goal, and
+`Dispatch` records the execution observation. Immutability makes sequential
+ownership reads safe against intervening transfer; goal snapshot freshness is
+checked separately. Published goal bytes, accepted plan, immutable unit and task
+identities are abstracted by finite tokens here, not implemented persistence.
+
+Goal A requires shared task T plus extra task U; B requires T. Three reservation
+slots represent `(W,T)`, `(W,U)`, `(otherW,T)`. B uses the first or third key,
+depending on the configuration. Each Reserve loses its ACK deliberately, so
+publication requires actual exact-identity reconciliation. Death after reserving
+U clears A's local confirmations but leaves the durable reservation intact;
+recovery must reread. A changed plan snapshot cannot publish even when it owns
+all tasks. Reservations do not imply an actually published goal.
+
+### Reproduction and retained results
+
+From the experiment directory, use the same pinned `FIZZBEE_ROOT` as above and
+set `PRIVATE` to the assigned private `task-0r5z/wave3/reconcile-m8a` directory:
+
+```sh
+echo 'Goal: strictly check all goal model TypeScript with installed compiler'
+node_modules/.bin/tsc --noEmit -p model/goal/tsconfig.json
+
+echo 'Goal: run reservation checks serially and inspect native counterexamples'
+MODEL_TOOL_ROOT="$FIZZBEE_ROOT" MODEL_PROOF="$PRIVATE/final" \
+  node_modules/.bin/tsx --test --test-concurrency=1 model/goal/reservations.test.ts
+```
+
+`tsconfig.json` explicitly includes all goal model TypeScript with `strict: true`
+and `noEmit`; this avoids relying on the experiment config to include model files.
+`reservation-check.ts` reuses the existing complete pinned tool integrity check
+before each invocation. It retains command arguments, exit records, model/config
+copies, hashes, logs, and native error graphs privately. Named invariant failure
+is mandatory for each mutation; exit zero alone never qualifies a failure.
+`reservations.test.ts` inspects actual native witness states for the specific
+causal fault, not an independently handwritten transition reducer.
+
+Corrected final results: **8 tests passed**, zero failed/skipped, 98.59 seconds. Strict
+installed typecheck separately exited 0. Root padding lint separately exited 0,
+selected the two new TypeScript files and found zero warnings/errors; no fixes
+were needed. Positive cases completed with all assertions and existential
+witnesses satisfied:
+
+| Configuration | Unique states | Meaning |
+| --- | ---: | --- |
+| Same workspace, same task revision | 374 | Competing goals cannot both publish |
+| Same workspace, conflicting revision | 374 | Revision change cannot create a second owner |
+| Different workspaces | 464 | Both goals can publish and execute independently |
+
+Positive witnesses include exact reconciliation followed by execution, a separate
+`ExactRetrySuccess` witness comparing the accepted identity to the durable record,
+`ConflictingRetryRejected` with no confirmation or accepted identity, death and
+recovery followed by execution, stranded unpublished partial reservation with the
+other task reservation explicitly absent (`PartialUnavailable`),
+competing-owner rejection with a published winner, stale snapshot blocked even
+with all reservations confirmed, and both workspaces executing. The competition
+witness is intentionally inapplicable in the separate-workspace configuration;
+workspace independence requires actual execution of both there.
+
+| Negative mutation | Named native invariant | Error-graph transitions* |
+| --- | --- | ---: |
+| Independent goal writes omit ownership gate | `PublishedOwnsAll` | 4 |
+| Pending reservation treated as dispatch authority | `PublishedBeforeExecution` | 6 |
+| Different identity accepted after lost ACK | `ExactReconciliation` | 7 |
+| Stale plan bypasses publication version check | `FreshAdmission` | 15 |
+| Timeout deletes dead owner's partial reservation | `ImmutableReservations` | 6 |
+
+\* Includes native choice nodes, not API-call counts. In particular the independent
+writes control fails at the **first unowned publication**, earlier than duplicate
+publication; the positive `NoDuplicateOwner` assertion also checks both published
+goals cannot share a workspace/task. The pending-dispatch trace has U reserved,
+T absent and A unpublished. The corrected conflicting-ACK trace retains
+`[A,unit10,rev1]` but **grants confirmation** to `[A,unit11,rev1]` through
+`Reconcile`, with rejected=false. The stale trace owns/confirms both tasks yet
+admits a snapshot older than the current plan. These controls mutate model
+behavior, not product code; no actual adapter conformance run is claimed.
+
+The prior independent review found the original conflicting-ACK control invalid:
+its separate `ConflictingRetry` action set a failure flag without traversing the
+confirmation path. That original qualification claim is superseded, not counted
+as a valid mismatch witness. The correction removes that action and flag. Exact,
+changed-unit and changed-revision retries now select an identity inside the same
+`Reconcile` decision. The mutation weakens that actual comparison to goal-only
+matching, then uses the normal confirmation assignment and stores `accepted`.
+`ExactReconciliation` compares every confirmed identity with its durable record,
+without inspecting mutation flags. The TypeScript negative oracle requires actual
+confirmation, mismatched accepted bytes, the original durable record, an earlier
+unconfirmed state and a native `Reconcile` path. It cannot pass on a failure flag.
+Parent-owned independent re-review of this correction is still pending; this
+session did not launch another reviewer or claim independence for its self-check.
+
+Exact verification commands are retained in `verification-commands.txt`; logs and
+exit records are `strict-typecheck.*`, `final-tests.*`, and `padding.*`. Native
+artifacts are under `final/reservations/<case>/` in the fresh `reconcile-m8a`
+directory. Prior runs remain under `scope-m8a`; only the corrected final run above
+is counted for this revision.
+
+### Safety and availability limits
+
+Bound: two goals, two tasks, up to two workspaces, one unit per goal, two task
+revision tokens, one stale plan change, 12 actions, sequential atomic individual
+record operations. Safety is bounded exploration, not an unbounded proof.
+Reads and conditional creates are distinct operations, but absent-read/CAS races
+are abstracted by create-if-absent (only an absent record can change). Writes are
+assumed linearizable, durable, canonical-keyed, non-torn and immune to ABA.
+No cloud/provider behavior is measured.
+
+Partial acquisition is deliberately **not SQL rollback equivalent**: an owner
+can die holding U, never publish, and permanently block reuse. Two multi-task
+goals can strand disjoint subsets; no progress/fairness guarantee is made.
+Cancellation or failure cannot release reservations. Explicit reconciliation may
+resume the exact original identity or report conflict/unavailability; it may not
+invent success, silently transfer, or rerun uncertain effects. A safe release,
+migration, garbage collection or new task-revision owner requires a separately
+reviewed protocol; none is claimed here. Timeout deletion is explicitly rejected.
+
+The record immutability invariant detects deletion or transfer; the production
+API preventing those operations is still unimplemented. Confirmations are now
+checked against actual accepted identities in this model, but trusted read
+integrity and exact goal intent/source/schema/authority validation,
+serialization/auth, published-goal ACK recovery, listing/index recovery, multiple
+units, unbounded clients, execution side effects and real R2 errors remain outside
+this model. No mutable reservation status or parallel workflow history is added.
+The reservation model and earlier wake model are not composed into a combined
+state machine or checked against a running implementation. Quint remains skipped:
+reusing the pinned native checker yields reachable fault witnesses without a
+second notation, install or translation claim. This is the main model outcome;
+no later interview, live agent, network, database or heavy replay is included.

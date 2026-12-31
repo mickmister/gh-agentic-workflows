@@ -1,0 +1,156 @@
+---
+options:
+  max_actions: 12
+  max_concurrent_actions: 1
+  crash_on_yield: false
+deadlock_detection: false
+---
+# records[k] is the ONLY durable owner record for a workspace/task key.
+# Goal 0 needs shared + extra; goal 1 needs shared. No multi-key write.
+MUTATION = "none"
+OTHER_WORKSPACE = False
+OTHER_REVISION = False
+action Init:
+    records = [[], [], []]
+    first = [[], [], []]
+    confirmed = [False, False, False]
+    accepted = [[], [], []]
+    published = [False, False]
+    executed = [False, False]
+    plan = [1, 1]
+    snapshot = [0, 0]
+    dead = [False, False]
+    recovered = False
+    rejected = False
+    conflictingRejected = False
+    reconciled = False
+    competingBlocked = False
+
+atomic action ReadPlan:
+    any g in [0, 1]:
+        require snapshot[g] == 0 and not dead[g]
+        snapshot[g] = plan[g]
+
+atomic action Reserve:
+    any slot in [0, 1, 2]:
+        g = 0 if slot < 2 else 1
+        k = slot
+        if slot == 2 and not OTHER_WORKSPACE:
+            k = 0
+        identity = [g, g + 10, 2 if g == 1 and OTHER_REVISION else 1]
+        require snapshot[g] > 0 and not dead[g]
+        require records[k] == []
+        records[k] = identity
+        first[k] = identity
+        # Response is lost: no local confirmation in this action.
+
+atomic action Reconcile:
+    any slot in [0, 1, 2]:
+        g = 0 if slot < 2 else 1
+        k = slot
+        if slot == 2 and not OTHER_WORKSPACE:
+            k = 0
+        exact = [g, g + 10, 2 if g == 1 and OTHER_REVISION else 1]
+        require snapshot[g] > 0 and not dead[g] and records[k] != [] and not confirmed[slot]
+        retries = [exact]
+        if slot == 0 and records[k] == exact:
+            # Retry after lost ACK: same goal, changed unit OR task revision.
+            retries = [exact, [0, 11, 1], [0, 10, 2]]
+        any identity in retries:
+            # Both exact and conflicting retries traverse this real decision.
+            if records[k] == identity or (MUTATION == "conflicting-ack" and records[k][0] == identity[0]):
+                confirmed[slot] = True
+                accepted[slot] = identity
+                reconciled = True
+            else:
+                rejected = True
+                if identity[0] == records[k][0]:
+                    conflictingRejected = True
+                else:
+                    competingBlocked = True
+
+atomic action DieBeforePublish:
+    require records[1] == [0, 10, 1] and not published[0] and not dead[0]
+    dead[0] = True
+    confirmed[0] = False
+    confirmed[1] = False
+    accepted[0] = []
+    accepted[1] = []
+
+atomic action Recover:
+    require dead[0]
+    dead[0] = False
+    recovered = True
+
+atomic action ChangePlan:
+    require plan[0] == 1 and snapshot[0] == 1 and not published[0]
+    plan[0] = 2
+
+atomic action PublishGoal:
+    any g in [0, 1]:
+        require not dead[g] and not published[g] and snapshot[g] > 0
+        require snapshot[g] == plan[g] or MUTATION == "stale-admission"
+        if MUTATION != "independent-goals":
+            if g == 0:
+                require confirmed[0] and confirmed[1]
+            else:
+                require confirmed[2]
+        # This action writes ONLY the selected goal, never reservation records.
+        published[g] = True
+
+atomic action Dispatch:
+    any g in [0, 1]:
+        require not executed[g] and not dead[g]
+        require published[g] or (MUTATION == "pending-dispatch" and records[1] == [0, 10, 1] and g == 0)
+        executed[g] = True
+
+atomic action TimeoutRelease:
+    require MUTATION == "timeout-release" and dead[0] and records[1] != []
+    records[1] = []
+
+always assertion NoDuplicateOwner:
+    return OTHER_WORKSPACE or not (published[0] and published[1])
+
+always assertion ExactReconciliation:
+    # Independent of mutation flags: every granted confirmation names durable bytes.
+    k = 2 if OTHER_WORKSPACE else 0
+    return (not confirmed[0] or accepted[0] == records[0]) and (not confirmed[1] or accepted[1] == records[1]) and (not confirmed[2] or accepted[2] == records[k])
+
+always assertion PublishedOwnsAll:
+    a = not published[0] or (records[0] == [0, 10, 1] and records[1] == [0, 10, 1])
+    k = 2 if OTHER_WORKSPACE else 0
+    b = not published[1] or records[k] == [1, 11, 2 if OTHER_REVISION else 1]
+    return a and b
+
+always assertion PublishedBeforeExecution:
+    return all([not executed[g] or published[g] for g in [0, 1]])
+
+always assertion FreshAdmission:
+    return all([not published[g] or snapshot[g] == plan[g] for g in [0, 1]])
+
+always assertion ImmutableReservations:
+    return all([first[k] == [] or records[k] == first[k] for k in [0, 1, 2]])
+
+exists assertion Completion:
+    return executed[0] and reconciled
+
+exists assertion RecoveryCompletion:
+    return recovered and executed[0]
+
+exists assertion ExactRetrySuccess:
+    return confirmed[0] and accepted[0] == [0, 10, 1] and accepted[0] == records[0]
+
+exists assertion ConflictingRetryRejected:
+    return conflictingRejected and records[0] == [0, 10, 1] and not confirmed[0] and accepted[0] == []
+
+exists assertion PartialUnavailable:
+    return dead[0] and records[1] != [] and records[0] == [] and not published[0] and not executed[0]
+
+exists assertion Competition:
+    return OTHER_WORKSPACE or (competingBlocked and (published[0] or published[1]))
+
+exists assertion StaleBlocked:
+    return plan[0] == 2 and snapshot[0] == 1 and confirmed[0] and confirmed[1] and not published[0]
+
+exists assertion WorkspaceIndependence:
+    return not OTHER_WORKSPACE or (executed[0] and executed[1])
