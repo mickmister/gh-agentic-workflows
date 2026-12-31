@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -73,6 +73,113 @@ test('compiled npm package works outside the checkout through a bin symlink', as
 
     assert.equal(malformedDevelop.status, 1);
     assert.match(malformedDevelop.stderr, /Usage: alohak run develop/);
+    // Trusted application imports the compiled route; block PGlite resolution to
+    // prove develop never loads the legacy local storage/runtime closure.
+    const loader = join(temp, 'deny-storage.mjs');
+    const launcher = join(temp, 'trusted-launch.mjs');
+
+    await writeFile(loader, `export async function resolve(specifier, context, next) {
+      if (specifier.includes('pglite')) throw Error('PGlite forbidden in develop route');
+      return next(specifier, context);
+    }`);
+    await writeFile(launcher, `import assert from 'node:assert/strict';
+      import { runCli } from './node_modules/alohak/lib/cli.js';
+      const mode = process.argv[2];
+      let calls = 0;
+      const ids = [];
+      const host = async input => {
+        calls++;
+        ids.push(input.runId);
+        assert.equal(input.workspace, process.cwd());
+        assert.equal(input.task, 'Controlled task');
+        assert.match(input.runId, /^[0-9a-f-]{36}$/);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        if (mode === 'throw') throw Error('PRIVATE_HOST_DIAGNOSTICS');
+        if (mode === 'invalid') return { runId: input.runId, status: 'integrated', commit: 'not-a-sha' };
+        if (mode === 'wrong-id') return { runId: 'another-run', status: 'integrated', commit: '3'.repeat(40) };
+        if (mode === 'private') return { runId: input.runId, status: 'integrated', commit: '3'.repeat(40), interviews: 'PRIVATE_INTERVIEW' };
+        return { runId: input.runId, status: mode === 'success' ? 'integrated' : mode,
+          ...(mode === 'success' ? { commit: '3'.repeat(40) } : {}) };
+      };
+      const args = ['run', 'develop', '--workspace', '.', '--task', 'Controlled task'];
+      if (mode === 'syntax') args.push('--workspace', '.');
+      const code = await runCli(args, { developHost: host });
+      assert.equal(calls, mode === 'syntax' ? 0 : 1);
+      if (mode === 'success') {
+        assert.equal(await runCli(args, { developHost: host }), 0);
+        assert.equal(calls, 2);
+        assert.notEqual(ids[0], ids[1]);
+      }
+      process.exitCode = code;
+    `);
+    for (const mode of ['success', 'blocked', 'unknown', 'invalid', 'wrong-id', 'private', 'throw', 'syntax']) {
+      const result = spawnSync(process.execPath, ['--no-warnings', '--experimental-loader', loader, launcher, mode], { cwd: temp, env, encoding: 'utf8' });
+
+      assert.equal(result.status, mode === 'success' ? 0 : 1, result.stderr);
+      assert.doesNotMatch(result.stdout + result.stderr, /PRIVATE_|PGlite forbidden/);
+      if (mode === 'syntax') {
+        assert.equal(result.stdout, '');
+        assert.match(result.stderr, /Usage:/);
+      } else {
+        assert.equal(result.stderr, '');
+        const outputs = result.stdout.trim().split('\n').map(line => JSON.parse(line));
+
+        assert.equal(outputs.length, mode === 'success' ? 2 : 1);
+        for (const output of outputs) {
+          assert.match(output.runId, /^[0-9a-f-]{36}$/);
+          assert.equal(output.status, mode === 'success' ? 'integrated' : mode === 'blocked' ? 'blocked' : 'unknown');
+          assert.deepEqual(Object.keys(output).sort(), mode === 'success' ? ['commit', 'runId', 'status'] : ['runId', 'status']);
+        }
+      }
+      await assert.rejects(lstat(env.ALOHAK_HOME), { code: 'ENOENT' });
+    }
+    // Independent import counterexamples: argv[1] is '-' for stdin and 'run'
+    // for eval. Neither is an existing script. Import itself must stay silent.
+    const importProbe = `import assert from 'node:assert/strict';
+      const logs = [];
+      const errors = [];
+      const log = console.log;
+      const error = console.error;
+      console.log = (...args) => logs.push(args);
+      console.error = (...args) => errors.push(args);
+      const { runCli } = await import('./node_modules/alohak/lib/cli.js');
+      assert.deepEqual(logs, []);
+      assert.deepEqual(errors, []);
+      assert.equal(process.exitCode, undefined);
+      let calls = 0;
+      const code = await runCli(['run', 'develop', '--workspace', '.', '--task', 'Import probe'], {
+        developHost: async input => {
+          calls++;
+          assert.equal(input.workspace, process.cwd());
+          assert.equal(input.task, 'Import probe');
+          return { runId: input.runId, status: 'integrated', commit: '4'.repeat(40) };
+        }
+      });
+      assert.equal(code, 0);
+      assert.equal(calls, 1);
+      assert.deepEqual(errors, []);
+      assert.equal(logs.length, 1);
+      const output = JSON.parse(logs[0][0]);
+      assert.equal(output.status, 'integrated');
+      assert.equal(output.commit, '4'.repeat(40));
+      assert.match(output.runId, /^[0-9a-f-]{36}$/);
+      console.log = log;
+      console.error = error;
+      console.log('explicit-host-once');
+    `;
+    for (const kind of ['stdin', 'eval']) {
+      const args = ['--no-warnings', '--experimental-loader', loader, '--input-type=module',
+        ...(kind === 'stdin' ? ['-'] : ['--eval', importProbe]),
+        'run', 'develop', '--workspace', '.', '--task', 'Must not execute implicitly'];
+      const result = spawnSync(process.execPath, args, {
+        cwd: temp, env, encoding: 'utf8', ...(kind === 'stdin' ? { input: importProbe } : {}),
+      });
+
+      assert.equal(result.status, 0, `${kind}: ${result.stderr}`);
+      assert.equal(result.stdout, 'explicit-host-once\n');
+      assert.equal(result.stderr, '');
+      await assert.rejects(lstat(env.ALOHAK_HOME), { code: 'ENOENT' });
+    }
     const { createDevelopWorkflow } = await import(pathToFileURL(join(target, 'lib/develop/cli.js')).href);
 
     assert.throws(() => createDevelopWorkflow(undefined), /Develop unavailable/);

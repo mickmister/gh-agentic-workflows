@@ -12,11 +12,57 @@ Compiled CLI syntax:
 alohak run develop --workspace ./my-repo --task 'Fix parser and add regression coverage'
 ```
 
-Relative paths resolve at the CLI boundary. **This command currently exits 1 with
-“Develop unavailable” and starts nothing.** There is no demo-success fallback or
+Relative source paths resolve at the CLI boundary. **The ordinary executable
+still exits 1 with “Develop unavailable” and starts nothing unless a trusted
+application supplies a host in process.** There is no demo-success fallback or
 live product host. Existing local-budget, local-release and terminal commands are
 unchanged. The compiled `lib/develop/cli.js` also exports the definition factory
 and types are available in source `contracts.ts` (the package does not emit .d.ts).
+
+## Compiled trusted application entry point
+
+Future trusted launch code imports `runCli` from the compiled package's
+`alohak/lib/cli.js` and supplies its host at startup (TypeScript contracts are in
+source `develop/cli.ts`; this package does not emit declarations):
+
+```ts
+import { runCli } from 'alohak/lib/cli.js';
+
+process.exitCode = await runCli(process.argv.slice(2), {
+  developHost: trustedSingleRunHost,
+});
+```
+
+`DevelopHost` is `(input: DevelopRequest) => Promise<DevelopOutcome>`.
+`DevelopRequest` is `{ runId, workspace, task }`, with a fresh UUID and absolute
+**source repository** path. This is not the provisioned task cwd: the trusted host
+must select the immutable source base, provision a private workspace, translate
+the input workspace to that task cwd, then admit/claim, protect and drive the
+native definition. CLI parsing occurs once and host invocation occurs exactly
+once per valid command. No retry/resend occurs on throw, invalid output or unknown
+state. No host module paths, executable paths, environment injection or backend
+selection are accepted through CLI arguments.
+
+The awaited compact result is one of `{runId,status:'integrated',commit}`,
+`{runId,status:'blocked'}` or `{runId,status:'unknown'}`. Integrated commits require
+a full SHA and the exact generated run ID. Extra fields (including interviews),
+wrong IDs and malformed results become unknown. Host exceptions also become
+unknown without printing diagnostics. Only validated compact JSON reaches stdout;
+exit is 0 for integrated, 1 for blocked/unknown. Host must project native main
+results to this compact shape and keep reasons, interviews and diagnostics private.
+An unknown result can follow side effects and is never permission to resend.
+Importing `cli.js` does not execute commands, including stdin/evaluated ESM
+launchers whose positional `argv[1]` is not a resolvable script. Entry detection
+fails closed on filesystem resolution errors; ordinary bin/symlink invocation
+continues to use the guarded default. Existing non-develop commands are unchanged.
+
+Compiled tests launch a controlled trusted application outside the checkout,
+block PGlite resolution, and verify awaited success, unique IDs, blocked/unknown,
+malformed/private/wrong-ID results, exceptions, malformed syntax, no resend and
+no runner storage creation. Stdin and evaluated ESM counterexamples with
+positional arguments also verify silent import and exactly one explicitly
+requested host invocation, while existing bin-symlink checks verify executable
+routing. These qualify routing, not a live host or S3 bridge.
 
 ## Trusted in-process assembly
 

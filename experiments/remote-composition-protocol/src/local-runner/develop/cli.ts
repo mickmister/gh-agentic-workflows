@@ -1,11 +1,26 @@
+import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
+import { z } from 'zod';
 import { inputSchema } from './contracts.js';
 
-// Public compiled host seam, not an implicit product host or an alternate drive.
 export { createDevelopWorkflow } from './workflow.js';
 export type { DevelopPorts, DevelopInput, Work, Changes, Candidate, Check, Review } from './contracts.js';
 
-export function developCommand(args: string[]): never {
+/** Source repository input, NOT the provisioned task cwd. Host provisions, claims,
+ * protects ports and drives the native workflow. One invocation; never resend.
+ */
+export type DevelopRequest = { runId: string; workspace: string; task: string };
+const identity = { runId: z.string().min(1) };
+const outcomeSchema = z.discriminatedUnion('status', [
+  z.strictObject({ ...identity, status: z.literal('integrated'), commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/) }),
+  z.strictObject({ ...identity, status: z.literal('blocked') }),
+  z.strictObject({ ...identity, status: z.literal('unknown') }),
+]);
+
+export type DevelopOutcome = z.infer<typeof outcomeSchema>;
+export type DevelopHost = (input: DevelopRequest) => Promise<DevelopOutcome>;
+
+export async function developCommand(args: string[], host?: DevelopHost): Promise<DevelopOutcome> {
   const values: Record<string, string> = {};
 
   for (let index = 0; index < args.length; index += 2) {
@@ -19,8 +34,17 @@ export function developCommand(args: string[]): never {
 
   if (!values['--workspace'] || !values['--task']) throw Error('Usage: alohak run develop --workspace <path> --task <text>');
 
-  // Resolve user paths at the CLI boundary. Run identity is supplied by the future trusted host.
-  inputSchema.pick({ workspace: true, task: true }).parse({ workspace: resolve(values['--workspace']), task: values['--task'] });
+  const source = inputSchema.pick({ workspace: true, task: true }).parse({ workspace: resolve(values['--workspace']), task: values['--task'] });
 
-  throw Error('Develop unavailable: no trusted workspace/agent host and claimed native drive wired. No task was started.');
+  if (!host) throw Error('Develop unavailable: no trusted workspace/agent host and claimed native drive wired. No task was started.');
+
+  const runId = randomUUID();
+
+  try {
+    const result = outcomeSchema.safeParse(await host({ runId, ...source }));
+
+    if (result.success && result.data.runId === runId) return result.data;
+  } catch { /* Side effects may have happened. Never resend or expose host diagnostics. */ }
+
+  return { runId, status: 'unknown' };
 }
