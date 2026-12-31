@@ -65,6 +65,11 @@ network bypass. There is no claim of sandboxing, live Claude OAuth/OpenCode comp
 provider support, restricted egress, real credentials or production readiness.
 A plain child is deliberately used instead of any agent binary.
 
+For the separate parent-only pinned Claude headless Messages fixture and its
+mandatory network-none container prerequisites, see
+[preview-varlock-messages-README.md](preview-varlock-messages-README.md). Native
+execution is not part of the ordinary probe tests and has not been observed here.
+
 ## Safety and lifecycle
 
 - Exact package metadata must identify installed `varlock` 1.26.0. CLI path is an

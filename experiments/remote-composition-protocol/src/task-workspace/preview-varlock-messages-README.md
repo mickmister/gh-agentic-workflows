@@ -1,0 +1,110 @@
+# Parent-only pinned Claude headless / Varlock Messages fixture
+
+## Implemented, not natively qualified
+
+`probePreviewVarlock(cli, 'messages-controlled')` runs the existing controlled Node
+CONNECT/TLS client through installed public Varlock 1.26.0 against an owned HTTPS
+`/v1/messages` fixture. The rule uses strict egress and substitutes only
+`header:x-api-key` on loopback POST `/v1/messages`. Effective rule is checked before
+requesting. Disposable receiver certificate trust and explicit proxy CA verification
+remain enabled. The child gets a placeholder; the receiver accepts only the fixed
+synthetic key, fixed harmless user prompt and absent/empty tools. It replies with
+`PREVIEW_OFFLINE_OK`, JSON or Messages SSE. Headers/bodies are not logged or retained.
+
+`probePreviewVarlock(cli, 'messages-native')` is **parent-only**. No native client or
+Docker execution was performed in this lane. It requires external network-none
+Linux container enforcement, checks `/.dockerenv` and absence of nonloopback route
+entries, verifies `/opt/claude/claude --version` matches **2.1.237**, then invokes
+public headless CLI with fixed prompt, `--tools ''`, empty strict MCP config,
+empty setting sources, no session persistence and text output. No repository prompt
+or task is used. Native output is compared to the fixed reply and discarded from
+returned observations; only booleans plus public proxy observations are returned.
+
+This pinned executable/version follows existing `native-bash-preflight.ts`; it is
+not assumed to equal the SDK package's bundled CLI. No SDK or private proxy API is
+added. Native mode must receive a synthetic API key placeholder from Varlock, never
+OAuth, user config, real account or any host credential. This tests local transport
+compatibility only, not legitimate provider authentication or account behavior.
+
+## Evidence integrity corrections
+
+Native success requires exactly one public proxy summary reporting one request,
+one match and zero blocks, plus exit 0, no signal, fixed reply and valid receiver
+proof. Missing, duplicate, zero-match or blocked summaries fail qualification.
+The summary is parsed before native output is discarded; only `proxyProof`
+booleans survive. Receiver authentication alone cannot establish proxy participation.
+
+Native placeholder delivery is `unobserved`, because the native client does not
+write the controlled client's proof file. A verified fixed native reply establishes
+`childExecuted: true`; otherwise execution is `unobserved`. No placeholder failure
+or success is inferred from missing controlled-client evidence.
+
+The receiver requires exactly one user message containing the exact fixed string
+or one exact text block, and absent or empty-array tools. Extra content/messages,
+malformed tools, parse errors or any additional request permanently invalidate
+qualification. Retries are not silently accepted. Report native request differences
+as compatibility blockers rather than widening this contract without parent review.
+Counterexample regressions cover missing/zero/unsuccessful proxy summaries, extra
+prompt content, malformed tools, and successful/rejected request sequences.
+
+## Exact parent prerequisites
+
+Parent must supply a prebuilt disposable container with:
+
+- **External `--network=none` enforcement**, no host network, mounted sockets,
+  credentials, host HOME, agent sessions, repository config, devices or cloud tools.
+  The environment marker and route check are additional refusal checks, not proof
+  of isolation. No Docker command is executed by this fixture or this lane.
+- Read-only experiment code and already-installed deps, Node/tsx, `/usr/bin/openssl`,
+  public Varlock **1.26.0** at a known absolute `bin/cli.js`, and the approved pinned
+  `/opt/claude/claude` **2.1.237**. No downloads/installs at runtime.
+- Fresh writable tmpfs `/tmp`, empty disposable HOME/XDG directories, minimal env,
+  and private output capture outside any workflow journal. No writable product
+  checkout. All receiver/proxy listeners remain loopback inside that one container.
+- Parent supervision/reaping of the entire container on timeout or abnormal exit.
+  Existing 20-second process-group timer is experiment supervision, not a product
+  runtime limit or sufficient descendant/container lifecycle enforcement.
+
+Inside that already-created network-none container, from the experiment directory:
+
+```sh
+env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/tmp/empty-parent-home \
+  PREVIEW_VARLOCK_NATIVE=parent-network-none \
+  ./node_modules/.bin/tsx --eval '
+import { probePreviewVarlock } from "./src/task-workspace/preview-varlock.ts";
+probePreviewVarlock("/opt/varlock/bin/cli.js", "messages-native")
+  .then(result => console.log(JSON.stringify(result)));
+' > /private-evidence/messages-native.json 2> /private-evidence/messages-native.stderr
+```
+
+Parent creates the empty home and private evidence directories beforehand; replace
+`/opt/varlock/bin/cli.js` only with the image's verified installed public entrypoint.
+Do not invoke this on the host or merely set the marker without isolation.
+
+## Observations and unresolved compatibility gates
+
+Observed locally with **controlled clients only**: real TLS/public Varlock request,
+synthetic x-api-key substitution, fixed no-tools JSON reply, strict effective rule
+and one matched request. Unit tests validate SSE text event order/end-turn and
+rejection of tool declarations, bad auth and unexpected paths. Existing placeholder
+and Authorization substitution probes remain intact.
+
+Unobserved: pinned Claude's acceptance of API-key placeholder format, proxy env/CA
+handling, base URL override, the listed public CLI switches, initial settings/auth
+behavior, Messages streaming parsing and fixed reply rendering. An unsupported
+switch, extra endpoint, tools declaration, failed auth or different output must be
+reported as a blocker, not repaired by enabling tools, weakening strict routing,
+disabling TLS verification or adding credentials. No native success is claimed.
+CLI may emit generic-placeholder format warnings; actual SDK validation is not
+qualified by controlled Node tests. OAuth/OpenCode and external provider use remain
+outside this fixture. Positive routing does not establish sandbox or direct-egress
+prevention beyond the parent's externally enforced container.
+
+Focused nonnative checks, separately:
+
+```sh
+./node_modules/.bin/tsc --noEmit
+PREVIEW_VARLOCK_CLI=/absolute/installed/varlock/bin/cli.js \
+  ./node_modules/.bin/tsx --test src/task-workspace/preview-varlock.test.ts \
+  src/task-workspace/preview-varlock-messages.test.ts
+```

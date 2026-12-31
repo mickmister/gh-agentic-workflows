@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:https';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fixturePrompt, fixtureReply, messagesHandler, requireNativeContainer, proxyProof, qualifiesMessages, type ProxyProof, type MessagesProof } from './preview-varlock-messages.js';
 
 export type VarlockObservation = {
   command: string[];
@@ -14,11 +15,14 @@ export type VarlockObservation = {
 };
 export type VarlockCompatibility = {
   version: '1.26.0';
-  placeholder: 'observed' | 'blocked';
+  placeholder: 'observed' | 'blocked' | 'unobserved';
   substitution: 'not-attempted' | 'observed' | 'blocked';
   blocker?: string;
+  messagesProof?: MessagesProof;
+  nativeReplyObserved?: boolean;
+  proxyProof?: ProxyProof;
   receiverProof?: { received: boolean; authorizationMatches: boolean; requestMatches: boolean };
-  childExecuted: boolean;
+  childExecuted: boolean | 'unobserved';
   childProof?: { executed: boolean; hasValue: boolean; rawValueReceived: boolean; publicLabelMatches: boolean; ambientAbsent: boolean };
   observations: VarlockObservation[];
 };
@@ -27,13 +31,18 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' = 'placeholder'): Promise<VarlockCompatibility> {
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-native' = 'placeholder'): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as { name: string; version: string };
 
   if (metadata.name !== 'varlock' || metadata.version !== '1.26.0') throw Error('This probe qualifies only installed Varlock 1.26.0');
+
+  const native = mode === 'messages-native';
+  const messages = native || mode === 'messages-controlled';
+
+  if (native) await requireNativeContainer();
 
   const root = await mkdtemp(join(tmpdir(), 'preview-varlock-'));
   const home = join(root, 'home');
@@ -48,6 +57,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   let receiver: Server | undefined;
   const receiverProof = { received: false, authorizationMatches: false, requestMatches: false };
   const synthetic = 'synthetic-fixture-value-not-auth';
+  const messagesProof: MessagesProof = { received: false, authenticationMatches: false, requestAccepted: false, replySent: false };
 
   async function run(args: string[]): Promise<VarlockObservation> {
     const command = [process.execPath, cli, ...args];
@@ -93,7 +103,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
 }));
 `);
 
-    if (mode === 'substitution') {
+    if (mode !== 'placeholder') {
       const key = join(root, 'receiver-key.pem');
       const certificate = join(root, 'receiver-cert.pem');
 
@@ -101,7 +111,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, messages ? messagesHandler(messagesProof, synthetic) : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
@@ -147,19 +157,45 @@ connect.on('connect',(response,socket,head)=>{
 `);
     }
 
-    const rules = await run(['proxy', 'rules', '--path', schema]);
+    if (messages) {
+      const address = receiver!.address();
 
-    if (mode === 'substitution' && (!/egress mode: strict/.test(rules.stdout) || !/Rules \(1\)/.test(rules.stdout) ||
-      !rules.stdout.includes('127.0.0.1') || !rules.stdout.includes('/preview') || !rules.stdout.includes('[POST]') || !rules.stdout.includes('→ inject PREVIEW_SYNTHETIC_SECRET'))) {
-      return { version: '1.26.0', placeholder: 'blocked', substitution: 'blocked', blocker: 'Installed effective rule did not confirm strict loopback POST routing to the synthetic item; request not sent', childExecuted: false, receiverProof, observations };
+      if (!address || typeof address === 'string') throw Error('No Messages receiver');
+
+      await writeFile(schema, `# @proxyConfig={egress="strict"}\n# ---\n\n# @sensitive\n# @proxy(domain="127.0.0.1", path="/v1/messages", method=[POST], substituteIn=["header:x-api-key"])\nANTHROPIC_API_KEY=${synthetic}\n\n# @public\nANTHROPIC_BASE_URL=https://127.0.0.1:${address.port}\n\n# @public\nPREVIEW_PUBLIC_LABEL=offline-fixture\n`);
+
+      if (!native) {
+        const client = await readFile(child, 'utf8');
+
+        await writeFile(child, client.replaceAll('process.env.PREVIEW_SYNTHETIC_SECRET', 'process.env.ANTHROPIC_API_KEY')
+          .replaceAll("path:'/preview'", "path:'/v1/messages'")
+          .replace("authorization:'Bearer '+value", "'x-api-key':value,'content-type':'application/json'")
+          .replace("body!=='{\"ok\":true}'", `!body.includes('${fixtureReply}')`)
+          .replace('request.end();', `request.end(JSON.stringify({model:'claude-sonnet-4-6',max_tokens:32,messages:[{role:'user',content:${JSON.stringify(fixturePrompt)}}],tools:[]}));`));
+      } else {
+        // Guard ran before any fixture/native work. Public pinned executable only.
+        const version = await promisify(execFile)('/opt/claude/claude', ['--version'], { cwd: fixture, env });
+
+        if (!/^2\.1\.237(?:\s|$)/.test(version.stdout)) throw Error('Pinned Claude 2.1.237 required');
+
+        Object.assign(env, { CLAUDE_CONFIG_DIR: join(home, 'claude'), CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' });
+      }
     }
 
-    if (rules.exit !== 0 || rules.signal) return { version: '1.26.0', placeholder: 'blocked', substitution: 'not-attempted', childExecuted: false, observations };
+    const rules = await run(['proxy', 'rules', '--path', schema]);
+
+    if (mode !== 'placeholder' && (!/egress mode: strict/.test(rules.stdout) || !/Rules \(1\)/.test(rules.stdout) ||
+      !rules.stdout.includes('127.0.0.1') || !rules.stdout.includes(messages ? '/v1/messages' : '/preview') || !rules.stdout.includes('[POST]') || !rules.stdout.includes(messages ? '→ inject ANTHROPIC_API_KEY' : '→ inject PREVIEW_SYNTHETIC_SECRET'))) {
+      return { version: '1.26.0', placeholder: native ? 'unobserved' : 'blocked', substitution: 'blocked', blocker: 'Installed effective rule did not confirm strict loopback POST routing to the synthetic item; request not sent', childExecuted: false, receiverProof, observations };
+    }
+
+    if (rules.exit !== 0 || rules.signal) return { version: '1.26.0', placeholder: native ? 'unobserved' : 'blocked', substitution: 'not-attempted', childExecuted: false, observations };
 
     // Public CLI defaults loopback. No --expose, remote broker, persistent CA,
     // sandbox, trust-store install, or child request. Explicit path avoids repo discovery.
     const execution = await run(['proxy', 'run', '--new', '--no-allow-reload', '--path', schema,
-      '--cert-dir', certs, '--inject', 'vars', '--', process.execPath, child]);
+      '--cert-dir', certs, '--inject', 'vars', '--', ...(native ? ['/opt/claude/claude', '-p', fixturePrompt,
+        '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'] : [process.execPath, child])]);
     let delivered: { executed: boolean; hasValue: boolean; rawValueReceived: boolean; publicLabelMatches: boolean; ambientAbsent: boolean } | undefined;
 
     try {
@@ -170,12 +206,24 @@ connect.on('connect',(response,socket,head)=>{
 
     const observed = execution.exit === 0 && !execution.signal && delivered?.executed && delivered.hasValue && !delivered.rawValueReceived && delivered.publicLabelMatches && delivered.ambientAbsent;
 
-    const substituted = observed && receiverProof.received && receiverProof.authorizationMatches && receiverProof.requestMatches;
+    const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === fixtureReply;
 
-    return { version: '1.26.0', placeholder: observed ? 'observed' : 'blocked',
+    const participation = proxyProof(execution.stderr);
+
+    // Do not return native output/session payloads even from the synthetic run.
+    if (native) {
+      execution.stdout = '';
+      execution.stderr = '';
+    }
+
+    const substituted = messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, native ? nativeReplyObserved : observed === true) :
+      observed && receiverProof.received && receiverProof.authorizationMatches && receiverProof.requestMatches;
+
+    return { version: '1.26.0', placeholder: native ? 'unobserved' : observed ? 'observed' : 'blocked',
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
-      ...(mode === 'substitution' ? { receiverProof, ...(substituted ? {} : { blocker: 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),
-      childExecuted: delivered?.executed === true, childProof: delivered, observations };
+      ...(messages ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
+      ...(mode !== 'placeholder' ? { receiverProof, ...(substituted ? {} : { blocker: 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),
+      childExecuted: native ? nativeReplyObserved ? true : 'unobserved' : delivered?.executed === true, childProof: delivered, observations };
   } finally {
     if (receiver) {
       receiver.closeAllConnections();

@@ -69,6 +69,34 @@ test('installed strict public proxy substitutes only synthetic authorization ove
   }
 });
 
+test('controlled client uses real TLS and public proxy to obtain a fixed Messages reply with no tools', async t => {
+  const cli = process.env.PREVIEW_VARLOCK_CLI;
+
+  if (!cli) {
+    t.skip('Explicit installed Varlock CLI required');
+
+    return;
+  }
+
+  const result = await probePreviewVarlock(cli, 'messages-controlled');
+
+  assert.equal(result.substitution, 'observed', result.blocker);
+  assert.equal(result.childProof?.rawValueReceived, false);
+  assert.deepEqual(result.messagesProof, { received: true, authenticationMatches: true, requestAccepted: true, replySent: true });
+  assert.equal(result.nativeReplyObserved, false);
+  assert.match(result.observations[0].stdout, /127\.0\.0\.1 \/v1\/messages \[POST\]/);
+  assert.match(result.observations[1].stderr, /req=1 matched=1 blocked=0/);
+});
+
+test('native mode fails closed outside parent network-none execution without launching client', async () => {
+  const { requireNativeContainer } = await import('./preview-varlock-messages.js');
+
+  // Normal focused test environment is deliberately not a native qualification run.
+  if (process.env.PREVIEW_VARLOCK_NATIVE === 'parent-network-none') return;
+
+  await assert.rejects(requireNativeContainer(), /Parent network-none container required/);
+});
+
 test('probe refuses implicit CLI lookup before touching a fixture or host schema', async () => {
   await assert.rejects(probePreviewVarlock('varlock'), /Absolute installed CLI path required/);
 });
