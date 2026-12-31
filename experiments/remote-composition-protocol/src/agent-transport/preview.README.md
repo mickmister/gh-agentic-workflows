@@ -12,7 +12,7 @@ Provide `PreviewProvision` explicitly, after isolation is established:
 - Trusted absolute task `cwd`; all operations must use the same Work and run.
 - `implementer`: original Claude Code first-party SDK session ID, exact model,
   provisioned SDK `query` and isolated `Options`. The wrapper forces trusted cwd,
-  resume ID/model, cancellation and public SDK MCP submission server. It adds
+  conversation ID/model, cancellation and public SDK MCP submission server. It adds
   `mcp__preview__submit_implementation` to the explicit allow-list. The worker
   supplies approved coding capabilities, permissions, environment and runtime.
 - `reviewer`: independent original session ID, exact model identity, provisioned
@@ -69,12 +69,52 @@ prior ordered commit prefix. Workspace code remains responsible for Git ancestry
 cleanliness, candidate materialization and checked-tree identity; this module
 does not create, squash or integrate commits.
 
+## Claude first turn and continuation
+
+For a **new** conversation, provision a trusted fresh UUID and set
+`implementer.start: 'new'`. The first successful turn uses native SDK
+`sessionId: uuid` (not `resume`); repairs use `resume: uuid` only after the
+previous stream has settled successfully. An uncertain/failed creation stops
+execution; it is never retried automatically. Omitted `start` or `'existing'`
+preserves the externally created session contract used by existing host callers.
+Set `interviews.implementerStart: 'new'` with a different fresh UUID to create the
+separate tool-free interview rather than resume nonexistent interview history.
+
+The public `previewClaudeConversationOptions` routing helper rejects conflicting
+SDK session/resume/continue/fork flags, session-related `extraArgs`, and disabled
+persistence. Typed `fallbackModel` and model-related `extraArgs` (including
+`model` and `fallback-model`, even null-valued flags) are rejected before either
+main or interview dispatch. The installed SDK appends extra arguments after its
+typed model arguments, so preserving those overrides would defeat explicit model
+selection and the no-fallback contract. It does not launch or establish containment. SDK environment input
+is copied because the installed SDK mutates that object; trusted host launch
+cwd/environment still originate exclusively in `host.ts` and are not inferred
+from ambient environment. Supply credentials-free isolated runtime options and
+external trusted isolation evidence before enabling any native execution. This
+increment does not provide that evidence, provision credentials, or certify a
+spawn boundary.
+
+OpenCode gap: the installed TanStack adapter treats a supplied session ID as
+`resumeSessionId`; its server calls `client.session.get`, and on absent history
+calls `client.session.create({ body: {} })`, obtaining a server-chosen ID. There
+is no caller-chosen new-ID option at that public adapter seam. This wrapper
+therefore still requires externally created exact reviewer **and interview**
+sessions in the same provisioned directory/server. Substituting a new ID is
+rejected by the existing binding. Full offline-to-live provisioning needs a
+trusted worker to create both sessions via the native public server API and
+pass the returned IDs, model, isolated server/config, directory and permissions;
+that creation and native permissions are not qualified here. No fabricated ID,
+engine selector, private adapter patch or fallback is introduced.
+
 ## Main outcome versus interviews
 
 The workflow owns its main implement/check/review/integrate result. Call
 `interview` later, at most once per role, in separate no-tools sessions. Interview
 text is retrospective only, never a replacement for Review or a main gate.
-Interview errors do not rewrite a previously returned main result.
+Interview errors do not rewrite a previously returned main result. A new
+interview receives the run ID and role, not the original conversation history or
+recorded outcome. Substantive outcome-aware retrospection remains unqualified
+without an explicit parent-owned outcome-context handoff.
 
 ## Offline qualification
 
@@ -83,12 +123,20 @@ scripts or install required):
 
 ```sh
 ./node_modules/.bin/tsc --noEmit
-./node_modules/.bin/tsx --test src/agent-transport/preview.test.ts
+./node_modules/.bin/tsx --test src/agent-transport/preview*.test.ts src/local-runner/develop/host.test.ts
 ```
 
 Tests dispatch actual public SDK MCP tools through its resolved MCP client and
 in-memory transport, and actual TanStack tools through `createToolBridgeCore`.
-Only native query and Harness session/turn seams are doubled. They exercise a
+The submission tests double native query and Harness session/turn seams.
+`preview-route.test.ts` additionally drives the **installed SDK query** with
+memory-only child streams and inspects actual `--session-id` versus `--resume`
+launch arguments, without starting any executable. It checks conflict rejection;
+controlled-spawn tripwires verify model/fallback overrides cannot reach SDK
+spawn or factory query dispatch for main and interview identities, while accepted
+turns emit exactly one explicit model and no fallback. Preview repair tests check new creation, exact continuation, independent new
+interview and no replay after failed creation. These do not prove native CLI
+persistence or server-side resume. They exercise a
 repair cycle, independent review, separate interview, stale operation/session,
 wrong candidate, strict inputs, duplicate calls, text-only output, failed and
 unsettled turns, discarded repair history, cancellation and absent provisioning.

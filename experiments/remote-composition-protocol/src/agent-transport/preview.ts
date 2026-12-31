@@ -162,12 +162,32 @@ export type PreviewProvision = {
    * This declaration is an admission contract, not an isolation implementation. */
   isolation: 'established';
   cwd: string;
-  implementer: { sessionId: string; model: string; query: SdkQuery; options: Options };
+  implementer: { sessionId: string; model: string; query: SdkQuery; options: Options;
+    /** Explicit first-run route. Omitted means an externally existing session. */
+    start?: 'new' | 'existing'; };
   reviewer: { sessionId: string; model: string; adapter: AnyTextAdapter; host: Pick<HarnessHost, 'open'> };
   /** Separate provisioned native sessions; host tools are removed for interviews.
    * Worker must also deny native tools in the reviewer sandbox/configuration. */
-  interviews: { implementerSessionId: string; reviewerSessionId: string };
+  interviews: { implementerSessionId: string; reviewerSessionId: string; implementerStart?: 'new' | 'existing' };
 };
+
+/** Native SDK distinguishes creation with a caller-chosen UUID from resume.
+ * This does not allocate isolation, credentials or a native process. Existing
+ * sessions remain an explicit external provisioning responsibility. */
+export function previewClaudeConversationOptions(options: Options, sessionId: string, start: 'new' | 'existing' = 'existing'): Options {
+  if (!sessionId || !['new', 'existing'].includes(start) || (start === 'new' && !z.uuid().safeParse(sessionId).success)
+    || options.sessionId !== undefined || options.resume !== undefined || options.continue !== undefined
+    || options.forkSession !== undefined || options.resumeSessionAt !== undefined || options.persistSession === false
+    || options.fallbackModel !== undefined
+    // SDK appends extraArgs after typed options; these must not override the
+    // trusted model or enable a fallback on either main or interview turns.
+    || Object.keys(options.extraArgs ?? {}).some(key => /session|resume|continue|fork|model/i.test(key))) throw Error('Conflicting Claude conversation provisioning');
+
+  // SDK mutates its env input; never give it the frozen host.ts launch binding.
+  return { ...options, ...(options.env ? { env: { ...options.env } } : {}), persistSession: true,
+    ...(start === 'new' ? { sessionId } : { resume: sessionId }),
+  };
+}
 
 async function sdkTurn(stream: AsyncIterable<unknown>, boundary: PreviewSubmission, signal: AbortSignal) {
   let terminal = false;
@@ -204,6 +224,10 @@ export function createPreviewAgents(provision: PreviewProvision) {
     || new Set([provision.implementer.sessionId, provision.reviewer.sessionId, provision.interviews.implementerSessionId,
       provision.interviews.reviewerSessionId]).size !== 4) throw Error('Explicit isolated native provisioning required');
 
+  // Validate routes before dispatch. No automatic fallback from missing history.
+  previewClaudeConversationOptions(provision.implementer.options, provision.implementer.sessionId, provision.implementer.start);
+  previewClaudeConversationOptions(provision.implementer.options, provision.interviews.implementerSessionId, provision.interviews.implementerStart);
+  let implementerStarted = false;
   const used = new Set<string>();
   const previous = new Map<PreviewRole, number>();
   let busy = false;
@@ -246,11 +270,17 @@ export function createPreviewAgents(provision: PreviewProvision) {
         try {
           signal.throwIfAborted();
 
-          return await sdkTurn(provision.implementer.query({ prompt, options: { ...provision.implementer.options,
-            cwd: work.cwd, model: provision.implementer.model, resume: binding.sessionId, abortController,
+          const conversation = previewClaudeConversationOptions(provision.implementer.options, binding.sessionId,
+            implementerStarted ? 'existing' : provision.implementer.start);
+          const result = await sdkTurn(provision.implementer.query({ prompt, options: { ...conversation,
+            cwd: work.cwd, model: provision.implementer.model, abortController,
             allowedTools: [...(provision.implementer.options.allowedTools ?? []), 'mcp__preview__submit_implementation'],
             mcpServers: { ...provision.implementer.options.mcpServers, preview: server },
           } }), boundary, signal);
+
+          implementerStarted = true;
+
+          return result;
         } finally {
           signal.removeEventListener('abort', cancel);
           await server.instance.close();
@@ -355,8 +385,9 @@ export function createPreviewAgents(provision: PreviewProvision) {
           let response: string | undefined;
           let observed = false;
           const session = provision.interviews.implementerSessionId;
-          const stream = provision.implementer.query({ prompt, options: { ...provision.implementer.options,
-            cwd: input.cwd, model: provision.implementer.model, resume: session, abortController,
+          const conversation = previewClaudeConversationOptions(provision.implementer.options, session, provision.interviews.implementerStart);
+          const stream = provision.implementer.query({ prompt, options: { ...conversation,
+            cwd: input.cwd, model: provision.implementer.model, abortController,
             tools: [], allowedTools: [], mcpServers: {}, canUseTool: async () => ({ behavior: 'deny', message: 'No interview tools' }),
           } });
 

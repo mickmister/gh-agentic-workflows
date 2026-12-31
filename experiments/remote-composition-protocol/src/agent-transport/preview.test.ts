@@ -17,33 +17,46 @@ const work: Work = { runId: 'local-task', cwd: '/trusted/repo', repo: 'owner/rep
 const changes = (commits = [first]) => ({ taskId: work.runId, changes: [{ repo: work.repo, base, commits }] });
 const signal = () => new AbortController().signal;
 
-function fixture(options: { status?: string; wrongSession?: boolean; noTool?: boolean; duplicate?: boolean; discard?: boolean; sdkFailure?: boolean; malformed?: 'before' | 'after' } = {}) {
+function fixture(options: { status?: string; wrongSession?: boolean; noTool?: boolean; duplicate?: boolean; discard?: boolean; sdkFailure?: boolean; malformed?: 'before' | 'after'; fresh?: boolean } = {}) {
   const calls = { sdk: 0, open: 0, send: 0, interviews: 0, nativeIds: [] as string[] };
   const provision: PreviewProvision = {
     isolation: 'established', cwd: work.cwd,
-    implementer: { sessionId: 'claude-original', model: 'explicit-claude-model', options: { tools: [], settingSources: [] },
+    implementer: { sessionId: options.fresh ? '94e6b65a-1369-442b-8998-a298343ca791' : 'claude-original', ...(options.fresh ? { start: 'new' as const } : {}), model: 'explicit-claude-model', options: { tools: [], settingSources: [] },
       async *query({ options: sdkOptions, prompt }) {
         calls.sdk++;
 
-        if (sdkOptions.resume === 'claude-interview') {
+        if (sdkOptions.resume === 'claude-interview' || sdkOptions.sessionId === '275516b5-9073-4ddc-875b-840ea5bedb4a') {
+          const interviewId = sdkOptions.sessionId ?? sdkOptions.resume;
+
+          if (options.fresh) assert.equal(sdkOptions.resume, undefined);
+
           assert.deepEqual(sdkOptions.tools, []);
           assert.deepEqual(sdkOptions.allowedTools, []);
           assert.deepEqual(sdkOptions.mcpServers, {});
           assert.equal(sdkOptions.fallbackModel, undefined);
           assert.equal((await sdkOptions.canUseTool!('Bash', { command: 'forbidden' }, {} as never)).behavior, 'deny');
 
-          yield { type: 'system', subtype: 'init', session_id: 'claude-interview' };
-          yield { type: 'result', subtype: 'success', is_error: false, session_id: 'claude-interview', result: 'Claude retrospective only' };
+          yield { type: 'system', subtype: 'init', session_id: interviewId };
+          yield { type: 'result', subtype: 'success', is_error: false, session_id: interviewId, result: 'Claude retrospective only' };
 
           return;
         }
 
-        assert.equal(sdkOptions.resume, 'claude-original');
+        const expectedSession = provision.implementer.sessionId;
+
+        if (options.fresh && calls.sdk === 1) {
+          assert.equal(sdkOptions.sessionId, expectedSession);
+          assert.equal(sdkOptions.resume, undefined);
+        } else {
+          assert.equal(sdkOptions.resume, expectedSession);
+          assert.equal(sdkOptions.sessionId, undefined);
+        }
+
         assert.equal(sdkOptions.cwd, work.cwd);
         assert.equal(sdkOptions.model, 'explicit-claude-model');
         const binding = JSON.parse(prompt.split('Trusted admission: ')[1].split('\n')[0]);
 
-        yield { type: 'system', subtype: 'init', session_id: options.wrongSession ? 'replacement' : 'claude-original' };
+        yield { type: 'system', subtype: 'init', session_id: options.wrongSession ? 'replacement' : expectedSession };
         const server = sdkOptions.mcpServers!.preview as { instance: { connect: (transport: unknown) => Promise<void> } };
         const client = new Client({ name: 'offline-test', version: '1' });
         const [a, b] = InMemoryTransport.createLinkedPair();
@@ -67,7 +80,7 @@ function fixture(options: { status?: string; wrongSession?: boolean; noTool?: bo
           await client.close();
         }
 
-        yield { type: 'result', subtype: options.sdkFailure ? 'error_during_execution' : 'success', is_error: !!options.sdkFailure, session_id: 'claude-original', result: 'APPROVED (ignored)' };
+        yield { type: 'result', subtype: options.sdkFailure ? 'error_during_execution' : 'success', is_error: !!options.sdkFailure, session_id: expectedSession, result: 'APPROVED (ignored)' };
       } },
     reviewer: { sessionId: 'opencode-original', model: 'explicit-opencode-model', adapter: opencodeText('explicit-opencode-model', { directory: work.cwd }),
       host: { async open(harness: any) {
@@ -129,7 +142,7 @@ function fixture(options: { status?: string; wrongSession?: boolean; noTool?: bo
           return Object.assign(operation, { id: nativeId, status: () => options.status ?? 'completed', cancel: async () => {} });
         } };
       } } as unknown as Pick<HarnessHost, 'open'> },
-    interviews: { implementerSessionId: 'claude-interview', reviewerSessionId: 'review-interview' },
+    interviews: { implementerSessionId: options.fresh ? '275516b5-9073-4ddc-875b-840ea5bedb4a' : 'claude-interview', reviewerSessionId: 'review-interview', ...(options.fresh ? { implementerStart: 'new' as const } : {}) },
   };
 
   return { agents: createPreviewAgents(provision), calls, provision };
@@ -152,6 +165,20 @@ test('usable host path: SDK MCP implementation, independent Harness bridge revie
   assert.equal(calls.send, 2);
   assert.equal(calls.sdk, 2);
   assert.equal(await agents.interview({ runId: work.runId, role: 'implementer', cwd: work.cwd }, signal()), 'Claude retrospective only');
+});
+
+test('new Claude conversation creates the known UUID, then repairs resume that exact successful conversation', async () => {
+  const { agents, calls } = fixture({ fresh: true });
+
+  assert.deepEqual(await agents.implement(implementation(0), signal()), changes());
+  assert.deepEqual(await agents.implement(implementation(1), signal()), changes([first, second]));
+  assert.equal(calls.sdk, 2);
+  assert.equal(await agents.interview({ runId: work.runId, role: 'implementer', cwd: work.cwd }, signal()), 'Claude retrospective only');
+  const failed = fixture({ fresh: true, sdkFailure: true });
+
+  await assert.rejects(failed.agents.implement(implementation(0), signal()));
+  await assert.rejects(failed.agents.implement(implementation(1), signal()));
+  assert.equal(failed.calls.sdk, 1, 'uncertain first creation is never replayed or resumed');
 });
 
 test('malformed then valid and valid then malformed poison both production native paths', async () => {
