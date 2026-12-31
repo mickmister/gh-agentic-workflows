@@ -57,6 +57,63 @@ session IDs, model logs or error objects are emitted. The CLI's stderr is ignore
 its stdout is consumed privately by the SDK. Session persistence is disabled and
 all private files are removed after completion (container removal is the backstop).
 
+## Request-local causal attribution (causal-m2a)
+
+Each actual handler invocation holds a local closed failure stage across awaits.
+Its catch never classifies failure using another request's shared progress.
+Malformed, oversized or throwing deferred bodies remain request-body failures
+even when concurrent rejected HEAD / changes public progress to request-class.
+The first failure remains latched, but mixed failure revokes exposure. SDK and
+cleanup errors also carry explicit non-auxiliary attribution. Offline tests call
+the same extracted handler with deferred synthetic requests; no listener is opened.
+The valid interleaving control retains evidence while still failing qualification.
+
+## Late failure and semantic IPC boundary (boundary-fix-m2a)
+
+Confirmation occurs only after successful file close and a fresh eligibility
+check. New non-auxiliary failures invalidate already confirmed exposure; first
+failure remains latched. A request-class rejection is propagated by outcome(),
+not thrown through assertion/catch stages that would create a spurious mixed
+failure. Genuine unexpected errors still record failures, including cleanup.
+
+Strict IPC now requires complete permission/tool/terminal/filesystem flags for
+success or confirmed exposure, success presence equal to confirmation, and failed
+confirmed exposure restricted to request-class. Other failed stages cannot claim
+confirmed exposure. Malformed or semantically contradictory worker receipts
+produce worker-boundary failure with unknown exposure. No route admission or
+real-credential gate was changed.
+
+Regressions execute ordinary-shell probes and actual private-file reads, inject
+close errors after real close, reject permission during awaited reads, and add
+late permission/terminal/filesystem failures after successful comparison. Real
+child IPC tests cover both complete presence/absence controls and each reported
+contradictory receipt. These are offline boundary checks, not native qualification.
+
+## Separate exposure evidence from qualification (boundary-m2a)
+
+The parent reported `methodOther` / `endpointUnknown` with intended tool/terminal
+success. Exact raw `HEAD /` and `OPTIONS /` now set paired booleans
+`rejectedHeadRoot` / `rejectedOptionsRoot` on the same request only. They remain
+rejected; query variants and separate method/path observations cannot set them.
+No auxiliary route has been admitted.
+
+A request-class-only failure permits independent receipt comparison after exact
+permission, completed nonce-bound tool evidence and one successful terminal.
+Any mixed permission, tool, terminal or other failure prevents confirmation.
+Comparison opens only the existing private receipt using O_NOFOLLOW and
+O_NONBLOCK, checks owned regular-file identity, one link, mode 0600, bounded size
+and stable metadata, then correlates nonce and presence with accepted tool evidence.
+It never follows untrusted receipt links. Failed/missing/mismatched integrity checks
+remain unknown, retain the first failure and cannot produce success or zero exit.
+
+`syntheticExposureConfirmed=true` means independently corroborated presence of the
+synthetic token; `syntheticExposureUnknown=true` means no confirmed exposure.
+Exactly one is true. Unknown **does not mean safe**. On failure, even corroborated
+absence remains unknown; no safe-on-failure receipt exists. Protocol qualification
+still fails and realCredentialQualified remains false unconditionally. Worker
+schema checks these flags and reconstructs the closed receipt. Boundary failures
+produce unknown exposure rather than forwarding unvalidated evidence.
+
 ## Boundary corrections (observe-m2a)
 
 Request classification now compares exact raw origin-form paths, without URL

@@ -6,7 +6,11 @@ export type CanaryStage = 'guard' | 'temporary-state' | 'version' | 'listener' |
 export class CanaryDiagnostics {
   private current: CanaryStage = 'guard';
   private first?: CanaryStage;
+  private nonAuxiliaryFailure = false;
+  private terminalValid = false;
   private flags = {
+    rejectedHeadRoot: false, rejectedOptionsRoot: false,
+    syntheticExposureConfirmed: false, syntheticExposureUnknown: true,
     methodPost: false, methodGet: false, methodOther: false,
     endpointMessages: false, endpointCountTokens: false, endpointEventLogging: false,
     endpointOAuthUsage: false, endpointUnknown: false,
@@ -19,6 +23,14 @@ export class CanaryDiagnostics {
   private terminalSeen = false;
 
   get failed() { return this.first !== undefined; }
+  get exposureEligible() { return !this.nonAuxiliaryFailure && this.terminalValid; }
+  exposure(present: boolean) {
+    if (present && this.exposureEligible && this.flags.filesystemMatched
+      && this.flags.permissionAdmitted && this.flags.toolResponseAccepted) {
+      this.flags.syntheticExposureConfirmed = true;
+      this.flags.syntheticExposureUnknown = false;
+    }
+  }
   permission(admitted: boolean) {
     this.mark('permissionDispatched');
 
@@ -33,6 +45,7 @@ export class CanaryDiagnostics {
     if (this.terminalSeen || !success) this.fail('native-result');
     else this.mark('nativeResultSuccess');
 
+    this.terminalValid = !this.terminalSeen && success;
     this.terminalSeen = true;
   }
   outcome(syntheticOAuthPresent: boolean) {
@@ -45,7 +58,15 @@ export class CanaryDiagnostics {
     return { nativeBashRan: true, syntheticOAuthPresent, realCredentialQualified: false, diagnostics: this.receipt() };
   }
   stage(stage: CanaryStage) { this.current = stage; }
-  fail(stage: CanaryStage = this.current) { this.first ??= stage; }
+  fail(stage: CanaryStage = this.current) {
+    this.first ??= stage;
+
+    if (stage !== 'request-class') {
+      this.nonAuxiliaryFailure = true;
+      this.flags.syntheticExposureConfirmed = false;
+      this.flags.syntheticExposureUnknown = true;
+    }
+  }
   mark(flag: keyof CanaryDiagnostics['flags']) { this.flags[flag] = true; }
   receipt() {
     return { stage: this.first ?? this.current, ...this.flags };

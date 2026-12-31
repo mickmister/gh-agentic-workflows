@@ -301,6 +301,80 @@ search), record closure/store hashes and cache provenance, configure PATH/store
 trust, then repeat cold/warm/restore and native-process probes. These are concrete
 remaining steps, not completed reproducibility claims.
 
+## Concurrent failure attribution (causal-m2a)
+
+The actual server handler is now extracted as `canaryRequestHandler`. Each request
+tracks its own fixed failure stage across awaited body delivery and passes it
+explicitly to the failure latch. Shared progress remains observational only; a
+concurrent rejected HEAD cannot relabel malformed/oversized Messages bodies as
+auxiliary failures. SDK setup/iteration and cleanup also use explicit operation
+attribution, and unexpected outer propagation is a worker-boundary failure.
+
+A listener-free deterministic regression suspends the actual handler on body
+input, rejects HEAD / concurrently, then delivers valid, malformed, oversized or
+throwing bodies. It completes genuine ordinary-shell permission/tool/terminal/file
+evidence afterward. Only the valid request-class-only control confirms exposure;
+mixed failures remain unknown with first request-class failure and failed outcome.
+Full pending changes were reinspected by the implementer, not an independent
+reviewer. Parent retains review and native probe authority; no live run occurs here.
+Private commands/logs/exits:
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/causal-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+41/41 (exit 0); root padding passed after fixes limited to changed files.
+
+## Late-failure and IPC evidence corrections (boundary-fix-m2a)
+
+Exposure comparison now finishes all asynchronous file operations, including
+close, before confirming evidence, and rechecks eligibility afterward. Any new
+non-auxiliary failure revokes confirmation, including late permission rejection,
+contradictory terminal, filesystem failure or cleanup failure. Existing protocol
+rejections propagate through the final outcome rather than assertion/catch paths
+that would invent a second failure. A request-class-only positive control therefore
+retains confirmed exposure while still failing qualification with nonzero exit.
+
+Worker IPC additionally checks outcome/stage/presence consistency: success requires
+complete permission/tool/terminal/file evidence and exposure confirmation exactly
+matching synthetic presence. Failed confirmed exposure is accepted only at the
+request-class stage. Contradictions become worker-boundary failure with unknown
+exposure. Real-child tests exercise each reviewer counterexample; positive success
+controls use actual ordinary-shell execution and private file comparison for both
+presence and absence, rather than terminal-only fabricated success.
+
+Private command/log/exit evidence:
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/boundary-fix-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+40/40 (exit 0); root padding passed after fixes limited to changed files.
+No native CLI, SDK query, Docker, listener or external request is run here. Parent
+owns independent review and the pinned network-none synthetic container probe.
+
+## Synthetic exposure evidence despite protocol failure (boundary-m2a)
+
+A rejected auxiliary request still latches failure, prevents qualification and
+forces nonzero exit. It no longer prevents checking the existing private receipt
+when exact Bash admission, accepted nonce-correlated tool response and exactly one
+successful native terminal independently hold, with no other detected failure.
+Receipt inspection uses no-follow/nonblocking open and requires a private owned
+regular file, one link, mode 0600, bounded size, stable file identity and matching
+nonce/boolean evidence. Missing, forged, linked or mismatched receipts cannot
+confirm exposure. No untrusted symlink target is read.
+
+Fixed diagnostic booleans `syntheticExposureConfirmed` and
+`syntheticExposureUnknown` report confirmed synthetic token presence versus unknown.
+On failure, even matched evidence of absence remains unknown: **never infer safety
+from a failed probe**. These flags do not qualify credentials or authorize live use.
+The strict worker IPC schema validates their types and consistency. Exact rejected
+`HEAD /` and `OPTIONS /` requests set `rejectedHeadRoot` or `rejectedOptionsRoot`
+on that same request; neither route is admitted and no raw values are published.
+
+Offline tests execute the fixed ordinary-shell command, compare real private files,
+exercise forged/absent/mismatched/link/mode cases and mixed failures, and pass a
+failed-but-exposure-confirmed receipt across real worker IPC. Parent still owns
+the pinned network-none native probe after review. No live SDK/CLI run occurs here.
+Commands, logs and exits are private under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/boundary-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+39/39 (exit 0); root padding passed after fixes limited to changed files.
+
 ## Exact request and IPC boundaries (observe-m2a)
 
 Corrected both review blockers: raw origin-form paths are classified before any

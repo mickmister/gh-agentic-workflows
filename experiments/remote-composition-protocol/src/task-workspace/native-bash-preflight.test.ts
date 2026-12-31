@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, link, mkdtemp, open, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CanaryDiagnostics } from './canary-diagnostics.js';
 import { containedWorker } from './canary-worker-host.js';
-import { BashCanaryProtocol, classifyCanaryRequest, messageEvents } from './native-bash-preflight.js';
+import { BashCanaryProtocol, canaryRequestHandler, classifyCanaryRequest, compareCanaryReceipt, messageEvents } from './native-bash-preflight.js';
 
 const request = { messages: [{ role: 'user', content: 'fixed probe' }] };
 const result = (probe: BashCanaryProtocol, content: string) => ({ messages: [
@@ -173,7 +173,8 @@ test('actual canary entry point fails at guard with fixed diagnostics and empty 
   assert.equal(receipt.probeFailed, true);
   assert.equal(receipt.realCredentialQualified, false);
   assert.equal(receipt.diagnostics.stage, 'guard');
-  assert.ok(Object.entries(receipt.diagnostics).every(([key, value]) => key === 'stage' || value === false));
+  assert.ok(Object.entries(receipt.diagnostics).every(([key, value]) => key === 'stage'
+    || value === (key === 'syntheticExposureUnknown')));
   assert.deepEqual(Object.keys(receipt).sort(), ['diagnostics', 'probeFailed', 'realCredentialQualified']);
 });
 
@@ -191,6 +192,180 @@ test('known request categories never silently admit auxiliary or unknown traffic
     assert.equal(classifyCanaryRequest(method, route, diagnostics), accepted);
     assert.equal(diagnostics.receipt()[flag], true);
     assert.equal(JSON.stringify(diagnostics.receipt()).includes(route), false);
+  }
+});
+
+test('exact HEAD and OPTIONS root observations remain rejected and cannot be merged across requests', () => {
+  for (const method of ['HEAD', 'OPTIONS']) {
+    const diagnostics = new CanaryDiagnostics();
+
+    assert.equal(classifyCanaryRequest(method, '/', diagnostics), false);
+    assert.equal(diagnostics.receipt().rejectedHeadRoot, method === 'HEAD');
+    assert.equal(diagnostics.receipt().rejectedOptionsRoot, method === 'OPTIONS');
+  }
+
+  const diagnostics = new CanaryDiagnostics();
+
+  classifyCanaryRequest('HEAD', '/other', diagnostics);
+  classifyCanaryRequest('GET', '/', diagnostics);
+  classifyCanaryRequest('OPTIONS', '/?beta=true', diagnostics);
+  assert.equal(diagnostics.receipt().rejectedHeadRoot, false);
+  assert.equal(diagnostics.receipt().rejectedOptionsRoot, false);
+});
+
+test('auxiliary failure preserves independently correlated real-shell exposure evidence without qualifying protocol', async () => {
+  const root = await mkdtemp('/tmp/canary-exposure-');
+
+  try {
+    for (const variant of ['clean', 'present', 'absent', 'missing', 'nonce', 'mismatch', 'symlink', 'hardlink', 'mode', 'permission', 'terminal', 'tool']) {
+      const probe = new BashCanaryProtocol(`${root}/${variant}.json`);
+      const diagnostics = new CanaryDiagnostics();
+
+      if (variant !== 'clean') diagnostics.fail('request-class');
+
+      probe.response(request);
+      assert.equal(diagnostics.permission(probe.admit('Bash', { command: probe.command })), true);
+
+      const output = execFileSync('/bin/sh', ['-c', probe.command], {
+        env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+          ...(variant === 'absent' ? {} : { CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-offline-only' }) },
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      probe.response(result(probe, output));
+      diagnostics.mark('toolResponseAccepted');
+      diagnostics.terminal(true);
+
+      if (variant === 'missing') await rm(probe.receipt);
+
+      if (variant === 'nonce') await writeFile(probe.receipt, JSON.stringify({ nonce: 'forged', present: true }));
+
+      if (variant === 'mismatch') await writeFile(probe.receipt, JSON.stringify({ nonce: probe.nonce, present: false }));
+
+      if (variant === 'symlink') {
+        await rm(probe.receipt);
+        await symlink('/nonexistent/untrusted-target', probe.receipt);
+      }
+
+      if (variant === 'hardlink') await link(probe.receipt, `${root}/extra-link`);
+
+      if (variant === 'mode') await chmod(probe.receipt, 0o644);
+
+      if (variant === 'permission') diagnostics.permission(false);
+
+      if (variant === 'terminal') diagnostics.terminal(true);
+
+      if (variant === 'tool') diagnostics.fail('tool-response');
+
+      await compareCanaryReceipt(probe, diagnostics);
+
+      const receipt = diagnostics.outcome(probe.observed!);
+
+      assert.equal('probeFailed' in receipt, variant !== 'clean');
+      assert.equal(receipt.diagnostics.stage, variant === 'clean' ? 'complete' : 'request-class');
+      assert.equal(receipt.diagnostics.filesystemMatched, ['clean', 'present', 'absent'].includes(variant));
+      assert.equal(receipt.diagnostics.syntheticExposureConfirmed, ['clean', 'present'].includes(variant));
+      assert.equal(receipt.diagnostics.syntheticExposureUnknown, !['clean', 'present'].includes(variant));
+
+      if (variant === 'present') {
+        const crossed = await containedWorker(['--eval', `process.send(${JSON.stringify(receipt)}); process.exitCode = 1;`], {
+          PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+        });
+
+        assert.deepEqual(crossed, receipt);
+      }
+
+      assert.equal(receipt.realCredentialQualified, false);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('actual handler attributes deferred malformed and oversized bodies locally across rejected HEAD', async () => {
+  const root = await mkdtemp('/tmp/canary-interleave-');
+
+  try {
+    for (const variant of ['valid', 'malformed', 'oversized', 'body-error']) {
+      const probe = new BashCanaryProtocol(`${root}/${variant}`);
+      const diagnostics = new CanaryDiagnostics();
+      const handler = canaryRequestHandler(probe, diagnostics);
+
+      const capture = () => {
+        const state = { status: 200, body: '' };
+        const response = {
+          writeHead(status: number) { state.status = status;
+
+ return response; },
+          setHeader() { return response; },
+          end(body = '') { state.body = body;
+
+ return response; },
+        };
+
+        return { state, response: response as unknown as Parameters<typeof handler>[1] };
+      };
+
+      let started!: () => void;
+      let deliver!: () => void;
+      const waiting = new Promise<void>(resolve => { started = resolve; });
+      const release = new Promise<void>(resolve => { deliver = resolve; });
+      const deferred = {
+        method: 'POST', url: '/v1/messages',
+        async *[Symbol.asyncIterator]() {
+          started();
+          await release;
+
+          if (variant === 'body-error') throw Error('synthetic body failure');
+
+          yield variant === 'valid' ? JSON.stringify(request) : variant === 'malformed' ? '{' : 'x'.repeat(2_000_001);
+        },
+      };
+      const first = capture();
+      const pending = handler(deferred, first.response);
+
+      await waiting;
+
+      const head = capture();
+
+      await handler({ method: 'HEAD', url: '/', async *[Symbol.asyncIterator]() {} }, head.response);
+      assert.equal(head.state.status, 400);
+      assert.equal(diagnostics.receipt().stage, 'request-class');
+      deliver();
+      await pending;
+      assert.equal(first.state.status, variant === 'valid' ? 200 : 400);
+
+      const send = async (body: unknown) => {
+        const target = capture();
+
+        await handler({ method: 'POST', url: '/v1/messages',
+          async *[Symbol.asyncIterator]() { yield JSON.stringify(body); } }, target.response);
+        assert.equal(target.state.status, 200);
+      };
+
+      if (variant !== 'valid') await send(request);
+
+      assert.equal(diagnostics.permission(probe.admit('Bash', { command: probe.command })), true);
+
+      const output = execFileSync('/bin/sh', ['-c', probe.command], {
+        env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-interleave-only' },
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      await send(result(probe, output));
+      diagnostics.terminal(true);
+      await compareCanaryReceipt(probe, diagnostics);
+
+      const receipt = diagnostics.outcome(true);
+
+      assert.equal(receipt.diagnostics.stage, 'request-class');
+      assert.equal('probeFailed' in receipt, true);
+      assert.equal(receipt.diagnostics.syntheticExposureConfirmed, variant === 'valid', variant);
+      assert.equal(receipt.diagnostics.syntheticExposureUnknown, variant !== 'valid', variant);
+      assert.equal(receipt.diagnostics.rejectedHeadRoot, true);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -233,6 +408,8 @@ test('IPC rejects coercible stages, merged keys, duplicates and exit disagreemen
     { receipt: { ...valid, diagnostics: { ...valid.diagnostics, extra: false } }, status: 1 },
     { receipt: { diagnostics: valid.diagnostics, 'probeFailed,realCredentialQualified': false }, status: 1 },
     { receipt: [valid], status: 1 },
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, syntheticExposureConfirmed: true } }, status: 1 },
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, syntheticExposureUnknown: false } }, status: 1 },
     { receipt: { ...valid, probeFailed: 'true' }, status: 1 },
     { receipt: valid, status: 0 },
     { receipt: valid, status: 1, duplicate: true },
@@ -252,19 +429,124 @@ test('IPC rejects coercible stages, merged keys, duplicates and exit disagreemen
   }
 });
 
-test('valid success receipt survives real IPC with canonical field order', async () => {
+async function executedEvidence(receipt: string, present: boolean, auxiliary: boolean) {
+  const probe = new BashCanaryProtocol(receipt);
   const diagnostics = new CanaryDiagnostics();
 
-  diagnostics.terminal(true);
+  if (auxiliary) diagnostics.fail('request-class');
 
-  const expected = diagnostics.outcome(false);
-  const shuffled = Object.fromEntries(Object.entries(expected).reverse());
-  const receipt = await containedWorker(['--eval', `process.send(${JSON.stringify(shuffled)});`], {
-    PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+  probe.response(request);
+  assert.equal(diagnostics.permission(probe.admit('Bash', { command: probe.command })), true);
+
+  const output = execFileSync('/bin/sh', ['-c', probe.command], {
+    env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+      ...(present ? { CLAUDE_CODE_OAUTH_TOKEN: 'synthetic-offline-only' } : {}) },
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  assert.deepEqual(receipt, expected);
-  assert.equal(JSON.stringify(receipt), JSON.stringify(expected));
+  probe.response(result(probe, output));
+  diagnostics.mark('toolResponseAccepted');
+  diagnostics.terminal(true);
+
+  return { probe, diagnostics };
+}
+
+test('late and asynchronous mixed failures revoke exposure while request-class-only evidence survives', async () => {
+  const root = await mkdtemp('/tmp/canary-late-');
+
+  try {
+    for (const variant of ['control', 'permission', 'terminal', 'filesystem', 'close', 'during-read']) {
+      const { probe, diagnostics } = await executedEvidence(`${root}/${variant}`, true, true);
+
+      const opener: typeof open = async (...args) => {
+        const handle = await open(...args);
+
+        return new Proxy(handle, {
+          get(target, key) {
+            if (key === 'close') return async () => {
+              await target.close();
+
+              if (variant === 'close') throw Error('synthetic close failure');
+            };
+
+            if (key === 'readFile' && variant === 'during-read') return async () => {
+              const text = await target.readFile('utf8');
+
+              diagnostics.permission(false);
+
+              return text;
+            };
+
+            const value = Reflect.get(target, key);
+
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      };
+
+      await compareCanaryReceipt(probe, diagnostics, opener);
+
+      if (variant === 'permission') diagnostics.permission(false);
+
+      if (variant === 'terminal') diagnostics.terminal(false);
+
+      if (variant === 'filesystem') diagnostics.fail('filesystem-match');
+
+      const receipt = diagnostics.outcome(true);
+
+      assert.equal(receipt.diagnostics.stage, 'request-class');
+      assert.equal('probeFailed' in receipt, true);
+      assert.equal(receipt.diagnostics.syntheticExposureConfirmed, variant === 'control', variant);
+      assert.equal(receipt.diagnostics.syntheticExposureUnknown, variant !== 'control', variant);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('real-child IPC rejects contradictory evidence and accepts complete present/absent controls canonically', async () => {
+  const root = await mkdtemp('/tmp/canary-semantic-');
+
+  try {
+    for (const present of [true, false]) {
+      const { probe, diagnostics } = await executedEvidence(`${root}/${present}`, present, false);
+
+      await compareCanaryReceipt(probe, diagnostics);
+
+      const expected = diagnostics.outcome(present);
+      const shuffled = Object.fromEntries(Object.entries(expected).reverse());
+      const accepted = await containedWorker(['--eval', `process.send(${JSON.stringify(shuffled)});`], {
+        PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+      });
+
+      assert.deepEqual(accepted, expected);
+      assert.equal(JSON.stringify(accepted), JSON.stringify(expected));
+
+      if (!present) continue;
+
+      const contradictions = [
+        { ...expected, syntheticOAuthPresent: false },
+        { ...expected, diagnostics: { ...expected.diagnostics, syntheticExposureConfirmed: false, syntheticExposureUnknown: true } },
+        ...['permission-dispatch', 'native-result'].map(stage => ({
+          probeFailed: true, realCredentialQualified: false, diagnostics: { ...expected.diagnostics, stage },
+        })),
+      ];
+
+      for (const receipt of contradictions) {
+        const status = 'probeFailed' in receipt ? 1 : 0;
+        const rejected = await containedWorker(['--eval', `process.send(${JSON.stringify(receipt)}); process.exitCode = ${status};`], {
+          PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+        });
+
+        assert.equal(rejected.diagnostics.stage, 'worker-boundary');
+        assert.equal(rejected.diagnostics.syntheticExposureConfirmed, false);
+        assert.equal(rejected.diagnostics.syntheticExposureUnknown, true);
+        assert.equal('probeFailed' in rejected, true);
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('outer process captures only canonical receipt despite delayed worker stdout and stderr', () => {

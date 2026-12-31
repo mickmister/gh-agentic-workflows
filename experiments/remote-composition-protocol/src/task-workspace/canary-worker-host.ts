@@ -51,6 +51,12 @@ export async function containedWorker(args: string[], env: NodeJS.ProcessEnv) {
 
   if (!exactKeys(receipt, expected) || !exactKeys(diagnostics, Object.keys(template))
     || typeof diagnostics.stage !== 'string' || !stages.includes(diagnostics.stage) || receipt.realCredentialQualified !== false
+    || diagnostics.syntheticExposureConfirmed === diagnostics.syntheticExposureUnknown
+    || ((success || diagnostics.syntheticExposureConfirmed === true) && ['filesystemMatched',
+      'permissionDispatched', 'permissionAdmitted', 'toolResponseAccepted', 'nativeResultSeen', 'nativeResultSuccess']
+      .some(key => diagnostics[key] !== true))
+    || (success && diagnostics.syntheticExposureConfirmed !== receipt.syntheticOAuthPresent)
+    || (!success && diagnostics.syntheticExposureConfirmed === true && diagnostics.stage !== 'request-class')
     || Object.entries(diagnostics).some(([key, value]) => key !== 'stage' && typeof value !== 'boolean')
     || (success ? status !== 0 || typeof receipt.syntheticOAuthPresent !== 'boolean' || diagnostics.stage !== 'complete'
       : status !== 1 || receipt.probeFailed !== true)) return failure();
@@ -58,10 +64,16 @@ export async function containedWorker(args: string[], env: NodeJS.ProcessEnv) {
   // Reconstruct rather than forwarding the IPC object, even after validation.
   const canonicalDiagnostics = Object.fromEntries(Object.keys(template).map(key => [key, diagnostics[key]]));
 
-  return success
-    ? { nativeBashRan: true, syntheticOAuthPresent: receipt.syntheticOAuthPresent as boolean,
-      realCredentialQualified: false, diagnostics: canonicalDiagnostics }
-    : { probeFailed: true, realCredentialQualified: false, diagnostics: canonicalDiagnostics };
+  if (success) {
+    return {
+      nativeBashRan: true,
+      syntheticOAuthPresent: receipt.syntheticOAuthPresent as boolean,
+      realCredentialQualified: false,
+      diagnostics: canonicalDiagnostics,
+    };
+  }
+
+  return { probeFailed: true, realCredentialQualified: false, diagnostics: canonicalDiagnostics };
 }
 
 export async function launchCanaryWorker() {
