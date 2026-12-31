@@ -301,6 +301,39 @@ search), record closure/store hashes and cache provenance, configure PATH/store
 trust, then repeat cold/warm/restore and native-process probes. These are concrete
 remaining steps, not completed reproducibility claims.
 
+## Irreversible canary outcomes (tighten-m2a)
+
+Any latched diagnostic failure now forces a failed final receipt and nonzero
+entrypoint exit, even after later valid evidence. Exactly one successful terminal
+is required; missing, duplicate, failed and contradictory results are rejected.
+Offline tests exercise rejected admission followed by real ordinary-shell nonce
+and filesystem evidence plus terminal success; the failure remains latched. A
+sanitized subprocess also verifies nonzero exit for rejected-then-admitted state.
+The unobservable stderr flag was removed: custom isolated spawn discards native
+stderr. SDK native/JS selection is filename-extension based, not binary validation.
+No command, nonce, admission, isolation or credential-gate relaxation was made.
+
+Commands, logs and exits are retained privately under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/tighten-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+31/31 (exit 0); root padding recheck passed (exit 0), with fixes limited to
+changed canary files. No native CLI, SDK query, listener or Docker ran here.
+
+## Native canary fixed diagnostics (next-m2a)
+
+The parent reported a generic failure from its isolated network-none container;
+that report does not establish the failing phase. The canary now emits a closed
+stage/boolean `diagnostics` object on success and failure, without paths, IDs,
+headers, bodies, logs or errors. [NATIVE-CANARY.md](NATIVE-CANARY.md) documents
+interpretation and inspected SDK compatibility boundaries. Exact command admission,
+nonce correlation and the real-credential gate are unchanged. Workers ran only
+offline regressions; parent owns the next native container attempt.
+
+Commands/logs/exits are retained privately under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/next-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+29/29 (exit 0); root padding passed after fixes limited to changed canary files.
+
 ## Separate native Bash canary scaffolding
 
 Trace increment verification is retained privately under

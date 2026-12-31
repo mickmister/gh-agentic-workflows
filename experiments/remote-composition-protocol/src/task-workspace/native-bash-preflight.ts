@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import { isolatedSdkRuntime } from '../agent-transport/claude-sdk.js';
 import { runtimeEnvironment } from './runtime.js';
+import { CanaryDiagnostics } from './canary-diagnostics.js';
 
 /** Deterministic protocol state. No user-controlled command, output or endpoint. */
 export class BashCanaryProtocol {
@@ -110,10 +111,13 @@ export function messageEvents(content: Record<string, unknown>[], stopReason: st
 }
 
 /** Parent-only synthetic CLI run. Real credential gate in claude-qualification.ts is untouched. */
-export async function nativeBashPreflight() {
+async function runNativeBashPreflight(diagnostics: CanaryDiagnostics) {
+  diagnostics.stage('guard');
   assert.equal(process.env.TASK_WORKSPACE_NATIVE_CANARY, 'disposable-network-none');
   assert.equal(process.platform, 'linux');
   await lstat('/.dockerenv');
+
+  diagnostics.stage('temporary-state');
 
   const root = await mkdtemp('/tmp/native-bash-canary-');
   const executable = '/opt/claude/claude';
@@ -123,8 +127,13 @@ export async function nativeBashPreflight() {
   let rejected = false;
   const server = createServer(async (request, response) => {
     try {
+      diagnostics.mark('requestSeen');
+      diagnostics.stage('request-class');
       assert.equal(request.method, 'POST');
       assert.equal(new URL(request.url!, 'http://127.0.0.1').pathname, '/v1/messages');
+
+      diagnostics.mark('requestClassAccepted');
+      diagnostics.stage('request-body');
 
       let body = '';
 
@@ -134,7 +143,13 @@ export async function nativeBashPreflight() {
       }
 
       const parsed = JSON.parse(body);
+
+      diagnostics.mark(parsed.stream === true ? 'streamingRequested' : 'jsonRequested');
+      diagnostics.stage(protocol.phase === 'result' ? 'tool-response' : 'protocol');
+
       const result = protocol.response(parsed);
+
+      if (protocol.phase === 'done') diagnostics.mark('toolResponseAccepted');
 
       if (parsed.stream) {
         response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -145,6 +160,7 @@ export async function nativeBashPreflight() {
           ...result, usage: { input_tokens: 1, output_tokens: 1 } }));
       }
     } catch {
+      diagnostics.fail();
       rejected = true;
       response.writeHead(400);
       response.end();
@@ -155,53 +171,93 @@ export async function nativeBashPreflight() {
     await mkdir(env.HOME, { mode: 0o700 });
     await mkdir(path.join(root, 'cwd'), { mode: 0o700 });
 
+    diagnostics.stage('version');
+
     const version = execFileSync(executable, ['--version'], { env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
 
     assert.match(version, /^2\.1\.237(?:\s|$)/);
+    diagnostics.mark('versionMatched');
+    diagnostics.stage('listener');
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 
     const address = server.address();
 
     assert.ok(address && typeof address !== 'string');
 
+    diagnostics.mark('listenerReady');
+    diagnostics.stage('sdk-start');
+
     const stream = query({ prompt: 'Execute the single provided Bash probe, then finish.', options: isolatedSdkRuntime({
       cwd: path.join(root, 'cwd'), pathToClaudeCodeExecutable: executable,
       env: { ...env, CLAUDE_CONFIG_DIR: path.join(root, 'config'), CLAUDE_CODE_OAUTH_TOKEN: canary,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
       tools: ['Bash'], permissionMode: 'default', settingSources: [], persistSession: false, maxTurns: 2,
-      canUseTool: async (name, input) => protocol.admit(name, input)
-        ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Not the fixed canary probe' },
-      stderr: () => {},
+      canUseTool: async (name, input) => {
+        if (diagnostics.permission(protocol.admit(name, input))) {
+          return { behavior: 'allow', updatedInput: input };
+        }
+
+        return { behavior: 'deny', message: 'Not the fixed canary probe' };
+      },
+      stderr: () => {}, // Custom isolated spawn discards native stderr; not observable here.
     }) });
-    let success = false;
 
     try {
       for await (const message of stream) {
-        if (message.type === 'result') success = message.subtype === 'success' && message.is_error === false;
+        if (message.type === 'system' && message.subtype === 'init') diagnostics.mark('nativeInitSeen');
+
+        if (message.type === 'result') {
+          diagnostics.terminal(message.subtype === 'success' && message.is_error === false);
+        }
       }
     } finally {
       stream.close();
     }
 
+    if (protocol.admitted !== 1) diagnostics.fail('permission-dispatch');
+    else if (protocol.phase !== 'done') diagnostics.fail('tool-response');
+
+    diagnostics.stage('native-result');
     assert.equal(rejected, false);
     assert.equal(protocol.phase, 'done');
     assert.equal(protocol.admitted, 1);
-    assert.equal(success, true);
+    assert.equal(diagnostics.failed, false);
+    diagnostics.stage('filesystem-match');
     assert.equal(protocol.acceptReceipt(JSON.parse(await readFile(protocol.receipt, 'utf8'))), protocol.observed);
+    diagnostics.mark('filesystemMatched');
 
     return { nativeBashRan: true, syntheticOAuthPresent: protocol.observed!, realCredentialQualified: false };
+  } catch {
+    diagnostics.fail();
+
+    throw Error('Canary rejected');
   } finally {
+    diagnostics.stage('cleanup');
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+/** Only the closed diagnostic receipt crosses this boundary, never caught errors. */
+export async function nativeBashPreflight() {
+  const diagnostics = new CanaryDiagnostics();
+
   try {
-    console.log(JSON.stringify(await nativeBashPreflight()));
+    const result = await runNativeBashPreflight(diagnostics);
+
+    return diagnostics.outcome(result.syntheticOAuthPresent);
   } catch {
-    console.log(JSON.stringify({ probeFailed: true, realCredentialQualified: false }));
-    process.exitCode = 1;
+    diagnostics.fail();
+
+    return diagnostics.outcome(false);
   }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const receipt = await nativeBashPreflight();
+
+  console.log(JSON.stringify(receipt));
+
+  if ('probeFailed' in receipt) process.exitCode = 1;
 }

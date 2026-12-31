@@ -44,17 +44,75 @@ each other. Missing callback admission, missing receipt, stale nonce, wrong phas
 CLI failure or missing terminal success fails the probe. This is stronger than
 trusting a final model statement, but is not adversarial process attestation.
 
-Only the final boolean receipt reaches public stdout:
+Only the final fixed-vocabulary/boolean receipt reaches public stdout:
 
 - `nativeBashRan`: true only after the complete evidence chain succeeds;
 - `syntheticOAuthPresent`: true if the synthetic OAuth variable reached Bash;
 - `realCredentialQualified`: always false.
 
-Failure emits only `{ "probeFailed": true, "realCredentialQualified": false }`
-and exits nonzero. No HTTP bodies/headers, auth, shell output, CLI version output,
+Both success and failure now include a `diagnostics` object. Failure also emits
+`probeFailed: true` and `realCredentialQualified: false` and exits nonzero.
+No HTTP bodies/headers, auth, shell output, CLI version output,
 session IDs, model logs or error objects are emitted. The CLI's stderr is ignored;
 its stdout is consumed privately by the SDK. Session persistence is disabled and
 all private files are removed after completion (container removal is the backstop).
+
+## Safe diagnostic interpretation (next-m2a)
+
+Parent's prior network-none container attempt returned only a generic failure;
+its cause remains unknown. The new diagnostic receipt exposes only a fixed stage
+and monotonic booleans, never error messages, paths, request URLs, IDs or outputs.
+The first explicitly detected failure is latched so later cleanup cannot replace
+it. Any latched failure irreversibly prohibits a successful final receipt and
+forces the entrypoint's nonzero exit status, even if later evidence is valid.
+Exactly one successful terminal result is required: missing, unsuccessful,
+duplicate or contradictory terminal outcomes fail closed. If an operation throws, its current fixed stage is latched. Stages are:
+`guard`, `temporary-state`, `version`, `listener`, `sdk-start`, `request-class`,
+`request-body`, `protocol`, `permission-dispatch`, `tool-response`, `native-result`,
+`filesystem-match`, `cleanup`, `complete`. They describe detection, not a proven
+root cause. For example, an SDK exception while awaiting an HTTP exchange may
+point to the last protocol stage rather than the underlying CLI error.
+
+Booleans identify progress without retaining payloads:
+
+- `versionMatched`, `listenerReady`: private version check and loopback setup;
+- `requestSeen`, `requestClassAccepted`: any request versus admitted POST route;
+- `streamingRequested`, `jsonRequested`: parsed request transport class;
+- `permissionDispatched`, `permissionAdmitted`: callback reached and exact command
+  admitted once; these are not interchangeable;
+- `toolResponseAccepted`: nonce-correlated successful tool result parsed;
+- `nativeInitSeen`, `nativeResultSeen`, `nativeResultSuccess`: SDK progress;
+- `filesystemMatched`: independently read receipt matched the tool result.
+
+There is no stderr-observed flag. The custom isolated spawn discards native
+stderr, bypassing the SDK local-spawn stderr listener. Silence in the public
+receipt therefore says nothing about whether native stderr was produced.
+
+Installed SDK 0.2.44 source confirms `canUseTool` adds
+`--permission-prompt-tool stdio`, and only native `can_use_tool` control requests
+invoke the callback. A native tool returning without that dispatch must still
+fail admission; we do not auto-allow Bash or infer callback success from output.
+SDK launch selects native versus JS execution using filename-extension checks,
+not binary-format verification, then calls the custom spawn hook.
+`isolatedSdkRuntime` requires the explicit CLI as the launch command. An artifact
+classified as JavaScript by its filename can therefore fail at `sdk-start`;
+a native-looking filename is not proof of a compatible executable format.
+No fallback was introduced.
+The SDK also mutates its own env input; the existing isolated snapshot remains
+in use. Request-route differences (including token-count or non-Messages calls),
+SSE/JSON framing differences, and CLI auth/onboarding behavior remain possible
+compatibility failures. The stub still rejects extra routes rather than widening
+its authority. Do not infer which occurred from the old generic receipt.
+
+Offline regressions exercise a rejected permission callback followed by admitted
+exact-command execution through a real ordinary shell, valid nonce/file evidence
+and a successful terminal; the final receipt remains failed. Missing, duplicate
+and contradictory terminal sequences are separately rejected. Additional tests
+exercise first-error latching through a malformed real protocol call and later
+failure/cleanup; a sanitized subprocess invokes the actual
+entry point without opt-in and verifies a guard-only receipt, nonzero exit and
+empty stderr without reaching the CLI. Existing real-shell command/nonce tests
+remain intact. These are not a replay of the parent's native failure.
 
 ## Exact parent-only build/run requirements
 
