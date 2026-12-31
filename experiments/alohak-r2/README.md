@@ -182,6 +182,140 @@ no install, network beyond loopback, provider, CLI/adapter/UI changes or commits
 The model's exact-version Accept fence is now also reflected in reconciliation;
 all previously documented qualification limits remain in force.
 
+## Immutable cross-goal reservations (offline application protocol)
+
+`src/reservations.ts` implements the ownership protocol in
+`../remote-composition-protocol/model/goal/Reservations.fizz` and its README.
+The SQL comparison is `grouped-goal/store.ts`: `gg_bindings` has primary key
+`(workspace,task)`, and `accept()` reads each inserted binding back and compares
+**goal, unit and task revision**. This implementation uses no SQL and imports no
+legacy executor. It is coordination metadata, not another workflow history.
+Native TanStack remains the product; the parent owns review/planning and Spec Kit
+owns bootstrap scheduling. No provider, UI or adapter change is involved.
+
+### Storage and runnable API
+
+Construct `ReservationStore(loopbackEndpoint, 'bucket', sharedHostPrefix)` and
+close it when finished. It uses the already installed S3 SDK **3.1075.0**, fixed
+dummy credentials, `maxAttempts: 1`, no region redirects and HTTP `127.0.0.1` only.
+All competing goals MUST share the same host-owned bucket/prefix coordination
+domain; choosing a different prefix is not workspace exclusion. No credentials,
+provider config, endpoint fallback, retries, transfer, expiry, delete, list,
+timeout release, cleanup or dispatch API exists.
+
+An immutable record contains exactly `format`, `workspace`, `task`, `goal`, `unit`
+and `taskRevision`. Keys are
+`<prefix>application-reservations/<hex-workspace>/<hex-task>.json`; lowercase UTF-8
+hex is injective for the validated nonempty ASCII identifier strings. **Revision,
+goal and unit are excluded from the key**: changing any cannot evade ownership.
+No Unicode/case folding is applied. The trusted host supplies canonical IDs.
+
+* `reserve(identity)` sends one If-None-Match `*` PUT. Success confirms that exact
+  identity. HTTP 412 always means `conflict`, even for identical bytes, and cannot
+  become confirmation through readback. Use explicit `reconcile()` after an
+  earlier attempt, not another create. There is no automatic PUT retry.
+* A lost/nondefinitive response triggers one readback. Only exact equality across
+  the entire stored identity confirms; different identities conflict. Absent or
+  unavailable readback after an uncertain write remains `unknown`.
+* `reconcile(identity)` is a GET-only decision: `confirmed`, `conflict`, `absent`
+  or `unknown`. Its returned object is **not** a publication capability.
+* `createGoal(workspace, goal, plan)` conditionally creates an unpublished plan
+  with revision 1. Plans contain nonempty units/task sets, exact task revisions,
+  unique units and unique task coverage. No arbitrary count/size limits are
+  introduced; safe integer and host/SDK/service constraints still apply.
+* `readGoal()` captures the exact goal, workspace, plan revision, required set and
+  opaque ETag privately. Caller edits, copied objects and another client's
+  observations cannot supply publication authority. One transition consumes a
+  captured observation.
+* `changePlan(observation, plan)` conditionally advances an unpublished plan's
+  revision, invalidating previous snapshots. It never changes reservations.
+* `publishGoal(observation)` accepts **no confirmations argument**. It rereads
+  every exact binding required by the privately captured plan. Missing entries
+  return `incomplete`; conflicts/unknown reads cannot publish. Only then does one
+  If-Match PUT publish that goal with its exact originating ETag, plan revision
+  and complete binding set. Intervening goal changes reject with `conflict`.
+  Lost publication ACK requires exact goal bytes on readback; failure remains
+  `unknown`. No resends. A published plan is immutable through this API.
+
+Reservation-plan goal objects occupy the separate
+`application-reservation-goals/<hex-workspace>/<hex-goal>.json` namespace. This is
+a narrow goal admission projection for the reservation experiment, **not a second
+copy of `SingleGoal` state**: it contains only plan intent/revision/publication
+metadata, not workflow/result/wake history. Existing `src/goal.ts` and its tests
+remain unchanged. No bridge composes the reservation gate with `SingleGoal` or a
+native dispatch path yet; neither that API nor CLI acquires new authority here.
+A host must not treat a partial reservation or a local `confirmed` result as an
+accepted plan or permission to dispatch. No execution is performed in this API.
+
+### Model correspondence, witnesses and availability
+
+`readGoal`, `reserve`, `reconcile`, `changePlan` and `publishGoal` correspond to
+ReadPlan, Reserve, Reconcile, ChangePlan and PublishGoal. Process exit/restart
+loses all in-memory observations, as DieBeforePublish/Recover lose confirmations.
+Reserve returns normal ACKs when available rather than always losing them as the
+model does; fault injection tests exercise the model's lost-response path. Exact
+ownership GETs are safe to perform sequentially only because records cannot
+transfer/delete, assuming linearizable durable storage and no outside writers.
+The goal CAS separately enforces snapshot freshness. Reservation writes and goal
+publication are deliberately not a multi-key transaction.
+
+Tests concretely exercise the native witnesses ExactRetrySuccess (GET-only exact
+reconciliation), ConflictingRetryRejected (same goal but changed unit/revision),
+Competition, StaleBlocked, PartialUnavailable, WorkspaceIndependence and recovery
+through publication. They compare actual stored bytes/ETags and SDK request counts,
+not a handwritten copy of model transitions. Unlike the native model's Completion
+and RecoveryCompletion witnesses, **execution is not implemented or claimed**:
+our recovery witness ends at published metadata, not Dispatch. No model checker
+was rerun and there is no composed proof with the earlier wake model.
+
+Partial acquisition is intentionally not SQL rollback-equivalent. An owner can
+exit with only an extra task reserved, leave the shared task absent and remain
+unpublished. That immutable partial record still blocks competitors indefinitely.
+Two owners may strand disjoint sets. Recovery can reconcile the exact original
+identity and acquire missing tasks, but there is no fairness/progress guarantee.
+Failure, cancellation and elapsed time do not release anything. Revisions do not
+create a new owner. Safe release/migration/reclamation needs a separate reviewed
+protocol; no automatic cleanup or lease is provided.
+
+This assumes a trusted shared coordination domain with linearizable writes,
+immutable/non-torn reservation objects, non-ABA opaque versions and trusted
+canonical plan identities. Schema/shape does not establish user authorization,
+source/catalog validity, fresh external task revisions or provider qualification.
+Reads buffer complete objects. No discovery index, hostile-response bounds,
+external effects, terminal lifecycle, actual crash/power-loss durability or real
+R2 behavior is qualified. The previous live application host/cleanup gaps remain
+blocked. A published record is metadata only, not a deployable execution feature.
+
+### Reproduce with installed dependencies (no install or scripts)
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+# Separate command:
+./node_modules/.bin/tsc -p tsconfig.json
+node --test --test-concurrency=1 dist/test/reservations.test.js dist/test/reservation-failures.test.js dist/test/goal.test.js dist/test/receipt.test.js dist/test/goal-bounds.test.js
+```
+
+The new tests use actual independent SDK clients and a held HTTP PUT to force a
+conditional-create race. They check changed goal/unit/revision conflicts, exact
+lost-ACK recovery, unavailable reads, no retries, partial/forged confirmations,
+correct goal/workspace/version capture, stale publication, lost publication
+response, different workspaces and immutable ownership bytes. Two separately
+forked offline test processes demonstrate acquisition followed by exit before
+publication and fresh-process exact reconciliation/completion, with empty child
+environments, dummy credentials and IPC-only synthetic configuration. No model
+or agent is launched. A test supervision timer is not a product lease or release.
+Final results: separate installed strict typecheck **exit 0**; serial focused
+suite **17 passed, 0 failed, 0 skipped**, exit 0, **12.349 seconds**. Root padding
+fix/final check and `git diff --check` exit 0. The initial run passed 16/17; its
+failure used an asynchronous rejection assertion for a synchronous immutable-plan
+error. Correcting that assertion left production behavior unchanged; the failed
+run remains retained. The longer application/CLI/recovery suites were not rerun;
+the focused run includes all existing single-goal, receipt and bounds regressions.
+No installs, providers, credentials, external network, Docker, agents, commits or
+other-worktree changes occurred.
+Private commands, logs and exit records are under assigned `wave3/reserve-r2/`;
+main verification is separate from later interviews.
+
 ## Reproduce (Node 22.23+, machine pnpm 10.33.2)
 
 From this directory, supply a read-only local Git checkout containing the exact
