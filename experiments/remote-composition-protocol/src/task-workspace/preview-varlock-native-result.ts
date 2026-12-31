@@ -36,6 +36,18 @@ export function projectNativeResult(input: VarlockCompatibility): VarlockCompati
     ...(input.proxyProof ? { proxyProof: { summaryObserved: input.proxyProof.summaryObserved === true,
       singleMatchedRequest: input.proxyProof.singleMatchedRequest === true } } : {}),
     ...(input.nativeDiagnostics ? { nativeDiagnostics: diagnostics(input.nativeDiagnostics) } : {}),
+    ...(input.bindingProof ? { bindingProof: {
+      inheritedProxyLoopback: input.bindingProof.inheritedProxyLoopback === true,
+      inheritedNodeTrustsProxy: input.bindingProof.inheritedNodeTrustsProxy === true,
+      inheritedNodeTrustsReceiver: input.bindingProof.inheritedNodeTrustsReceiver === true,
+      inheritedBypassesLoopback: input.bindingProof.inheritedBypassesLoopback === true,
+      proxyCaAvailable: input.bindingProof.proxyCaAvailable === true,
+      separateTrust: input.bindingProof.separateTrust === true,
+      childTrustsProxyOnly: input.bindingProof.childTrustsProxyOnly === true,
+      childBypassEmpty: input.bindingProof.childBypassEmpty === true,
+      placeholderPresent: input.bindingProof.placeholderPresent === true,
+      placeholderIsRaw: input.bindingProof.placeholderIsRaw === true,
+    } } : {}),
     observations: [],
     nativeStages: input.observations.map((observation, index) => ({
       stage: index === 0 ? 'rules' : 'execution',

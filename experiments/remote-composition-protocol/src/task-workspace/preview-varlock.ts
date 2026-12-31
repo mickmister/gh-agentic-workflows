@@ -8,6 +8,7 @@ import { fixturePrompt, fixtureReply, messagesHandler, requireNativeContainer, p
 
 import { classifyNativeDiagnostics, type NativeDiagnostics } from './preview-varlock-diagnostics.js';
 import { projectNativeResult } from './preview-varlock-native-result.js';
+import { bindingChild, type BindingProof } from './preview-varlock-binding.js';
 
 export type VarlockObservation = {
   command: string[];
@@ -25,6 +26,7 @@ export type VarlockCompatibility = {
   messagesProof?: MessagesProof;
   nativeReplyObserved?: boolean;
   nativeDiagnostics?: NativeDiagnostics;
+  bindingProof?: BindingProof;
   proxyProof?: ProxyProof;
   receiverProof?: { received: boolean; authorizationMatches: boolean; requestMatches: boolean };
   childExecuted: boolean | 'unobserved';
@@ -37,7 +39,7 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-native' = 'placeholder'): Promise<VarlockCompatibility> {
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' = 'placeholder'): Promise<VarlockCompatibility> {
   if (mode !== 'messages-native') return runPreviewVarlock(cli, mode);
 
   try {
@@ -48,7 +50,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   }
 }
 
-async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-native'): Promise<VarlockCompatibility> {
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native'): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -57,7 +59,10 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   if (metadata.name !== 'varlock' || metadata.version !== '1.26.0') throw Error('This probe qualifies only installed Varlock 1.26.0');
 
   const native = mode === 'messages-native';
-  const messages = native || mode === 'messages-controlled';
+  const messages = native || mode === 'messages-controlled' || mode === 'messages-standard' || mode === 'messages-wrong-ca';
+  const binding = native || mode === 'messages-standard' || mode === 'messages-wrong-ca';
+  const nativeArgs = ['-p', fixturePrompt, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'];
 
   if (native) await requireNativeContainer();
 
@@ -202,6 +207,9 @@ connect.on('connect',(response,socket,head)=>{
       }
     }
 
+    if (binding) await writeFile(child, bindingChild({ proof: join(root, 'binding-proof.json'),
+      proxyCa: join(certs, 'ca-cert.pem'), receiverCa: join(root, 'receiver-cert.pem'), native, nativeArgs, wrongClientCa: mode === 'messages-wrong-ca' }));
+
     const rules = await run(['proxy', 'rules', '--path', schema]);
 
     if (mode !== 'placeholder' && (!/egress mode: strict/.test(rules.stdout) || !/Rules \(1\)/.test(rules.stdout) ||
@@ -214,8 +222,13 @@ connect.on('connect',(response,socket,head)=>{
     // Public CLI defaults loopback. No --expose, remote broker, persistent CA,
     // sandbox, trust-store install, or child request. Explicit path avoids repo discovery.
     const execution = await run(['proxy', 'run', '--new', '--no-allow-reload', '--path', schema,
-      '--cert-dir', certs, '--inject', 'vars', '--', ...(native ? ['/opt/claude/claude', '-p', fixturePrompt,
-        '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'] : [process.execPath, child])]);
+      '--cert-dir', certs, '--inject', 'vars', '--', process.execPath, child]);
+    let bindingProof: BindingProof | undefined;
+
+    if (binding) {
+      try { bindingProof = JSON.parse(await readFile(join(root, 'binding-proof.json'), 'utf8')) as BindingProof; } catch { /* No child proof: qualification stays closed. */ }
+    }
+
     let delivered: { executed: boolean; hasValue: boolean; rawValueReceived: boolean; publicLabelMatches: boolean; ambientAbsent: boolean } | undefined;
 
     try {
@@ -237,15 +250,16 @@ connect.on('connect',(response,socket,head)=>{
       execution.stderr = '';
     }
 
-    const substituted = messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, native ? nativeReplyObserved : observed === true) :
+    const substituted = messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, binding ? !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw && (native ? nativeReplyObserved : true) : observed === true) :
       observed && receiverProof.received && receiverProof.authorizationMatches && receiverProof.requestMatches;
 
-    return { version: '1.26.0', placeholder: native ? 'unobserved' : observed ? 'observed' : 'blocked',
+    return { version: '1.26.0', placeholder: native ? 'unobserved' : binding ? bindingProof?.placeholderPresent && !bindingProof.placeholderIsRaw ? 'observed' : 'blocked' : observed ? 'observed' : 'blocked',
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
       ...(messages ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
       ...(native ? { nativeDiagnostics } : {}),
+      ...(binding ? { bindingProof } : {}),
       ...(mode !== 'placeholder' ? { receiverProof, ...(substituted ? {} : { blocker: native ? 'Native qualification blocked; structured diagnostic hints are not proof of root cause' : 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),
-      childExecuted: native ? nativeReplyObserved ? true : 'unobserved' : delivered?.executed === true, childProof: delivered, observations };
+      childExecuted: native ? nativeReplyObserved ? true : 'unobserved' : binding ? !!bindingProof : delivered?.executed === true, childProof: delivered, observations };
   } finally {
     if (receiver) {
       receiver.closeAllConnections();

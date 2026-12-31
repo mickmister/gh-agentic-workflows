@@ -17,7 +17,11 @@ for (const [name, observations] of Object.entries({ missingRule: [rule], failedR
       messagesProof: { received: false, authenticationMatches: false, requestAccepted: false, replySent: false } };
 
     // Simulate extra future/untrusted fields at several levels: never use spreads.
-    Object.assign(input, { raw: taint });
+    Object.assign(input, { raw: taint, bindingProof: {
+      inheritedProxyLoopback: true, inheritedNodeTrustsProxy: true, inheritedNodeTrustsReceiver: false,
+      inheritedBypassesLoopback: true, proxyCaAvailable: true, separateTrust: true, childTrustsProxyOnly: true,
+      childBypassEmpty: true, placeholderPresent: true, placeholderIsRaw: false, raw: taint,
+    } });
     Object.assign(input.messagesProof!, { raw: taint });
     Object.assign(input.nativeDiagnostics!, { raw: taint });
     input.nativeDiagnostics!.categories.push(taint as never);
@@ -31,6 +35,7 @@ for (const [name, observations] of Object.entries({ missingRule: [rule], failedR
     assert.deepEqual(result.observations, []);
     assert.equal(result.placeholder, 'unobserved');
     assert.equal(result.nativeStages?.length, observations.length);
+    assert.equal(result.bindingProof?.childTrustsProxyOnly, true);
     assert.deepEqual(result.nativeDiagnostics?.categories, ['connectivity']);
     assert.equal(result.nativeDiagnostics?.summary.requests, 0);
     assert.equal(input.observations[0].stdout, taint, 'projection must not erase controlled observation data');

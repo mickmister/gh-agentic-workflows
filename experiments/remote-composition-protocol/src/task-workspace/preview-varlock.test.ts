@@ -88,6 +88,34 @@ test('controlled client uses real TLS and public proxy to obtain a fixed Message
   assert.match(result.observations[1].stderr, /req=1 matched=1 blocked=0/);
 });
 
+test('standard verified HTTPS client routes loopback through public proxy with separate trust; wrong CA fails', async t => {
+  const cli = process.env.PREVIEW_VARLOCK_CLI;
+
+  if (!cli) {
+    t.skip('Explicit installed Varlock CLI required');
+
+    return;
+  }
+
+  const good = await probePreviewVarlock(cli, 'messages-standard');
+
+  assert.equal(good.substitution, 'observed');
+  assert.equal(good.placeholder, 'observed');
+  assert.equal(good.childExecuted, true);
+  assert.deepEqual(good.bindingProof, { inheritedProxyLoopback: true, inheritedNodeTrustsProxy: true,
+    inheritedNodeTrustsReceiver: false, inheritedBypassesLoopback: true, proxyCaAvailable: true, separateTrust: true,
+    childTrustsProxyOnly: true, childBypassEmpty: true, placeholderPresent: true, placeholderIsRaw: false });
+  assert.equal(good.messagesProof?.replySent, true);
+  assert.equal(good.proxyProof?.singleMatchedRequest, true);
+
+  const bad = await probePreviewVarlock(cli, 'messages-wrong-ca');
+
+  assert.equal(bad.substitution, 'blocked');
+  assert.equal(bad.bindingProof?.childTrustsProxyOnly, false);
+  assert.equal(bad.messagesProof?.received, false, 'receiver CA alone must not trust proxy TLS');
+  assert.notEqual(bad.observations[1].exit, 0);
+});
+
 test('native mode fails closed outside parent network-none execution without launching client', async () => {
   const { requireNativeContainer } = await import('./preview-varlock-messages.js');
 

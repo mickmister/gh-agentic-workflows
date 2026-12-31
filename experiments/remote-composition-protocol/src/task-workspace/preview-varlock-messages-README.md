@@ -27,6 +27,47 @@ added. Native mode must receive a synthetic API key placeholder from Varlock, ne
 OAuth, user config, real account or any host credential. This tests local transport
 compatibility only, not legitimate provider authentication or account behavior.
 
+## Process-local trust and routing binding correction
+
+Parent reports native 2.1.237 emitted a TLS hint with zero proxy requests and no
+receiver request. This does not establish root cause. A new `messages-standard`
+mode launches a controlled child that records only booleans, then uses installed
+`/usr/bin/curl` with standard HTTPS_PROXY/NO_PROXY/CA environment handling (no
+manual CONNECT, --proxy, --insecure, redirects or external destination).
+
+Observed with installed Varlock 1.26: child inherits loopback HTTPS proxy and
+NODE_EXTRA_CA_CERTS pointing to the proxy CA, not the receiver CA. It also inherits
+a no-proxy value covering loopback. Thus absence of proxy CA was **not** observed
+in this controlled Node child; loopback bypass is a concrete configuration issue,
+not proof that it caused Claude's TLS failure.
+
+The generated child-only launcher now explicitly clears both NO_PROXY/no_proxy
+and sets NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and CURL_CA_BUNDLE to the disposable
+proxy CA before spawning curl or the parent-only native executable. Varlock itself
+continues to receive only the disposable receiver certificate through its own
+NODE_EXTRA_CA_CERTS. No global trust changes or verification bypass occur. These
+are separate processes and separate trust legs. Native arguments and network-none
+guards are unchanged. Native execution uses this launcher so trust variables are
+present before the native process starts. Booleans are projected explicitly into
+the path-free native result; native placeholder classification remains unobserved.
+
+Observed standard curl Messages request succeeded with one matched proxy request
+and fixed reply. A negative receiver-only child CA case fails TLS before reaching
+the receiver. `messages-wrong-ca` is controlled test-only behavior, not a native
+fallback. The original manual CONNECT tests remain for comparison. The parent
+image additionally needs `/usr/bin/curl` for `messages-standard`; no installation
+is performed here. Parent should run `messages-standard` then `messages-native`
+using the precise container prerequisites and command below, replacing only the
+mode string for the control. No Docker or native execution was performed here.
+
+Review checkpoints: receiver trust is only on the proxy process; child trust is
+only the proxy CA; loopback bypass is explicitly empty; TLS verification remains
+on; strict rule, fixed request, single-match requirement and all safe return
+projections remain closed. Curl success does not prove Claude/Bun honors these
+variables or accepts the fixed request. An independent parent/reviewer should
+check those trust boundaries and the next isolated native evidence; no delegated
+review or native success is claimed by this lane.
+
 ## Minimal native diagnostic hints (next parent run)
 
 Parent reports the compiled controlled mode passed in a fresh network-none
