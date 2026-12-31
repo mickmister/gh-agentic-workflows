@@ -64,6 +64,66 @@ positional arguments also verify silent import and exactly one explicitly
 requested host invocation, while existing bin-symlink checks verify executable
 routing. These qualify routing, not a live host or S3 bridge.
 
+## Reusable single-run pilot host
+
+`createPreviewDevelopHost` in `pilot.ts` implements the typed startup `DevelopHost`.
+It is source-only (not added to the lightweight compiled package dependency
+closure). A trusted application can link this module at build time and pass its
+returned function to the compiled `runCli` above:
+
+```ts
+const developHost = createPreviewDevelopHost({
+  setup: pinnedProvisioningSetup, // PreviewProvisionInput without runId
+  agents: provisionTrustedRoles, // receives the actual provisioned workspace
+  worker: admittedNativeWorker, // injected, no default or alternate engine
+});
+process.exitCode = await runCli(process.argv.slice(2), { developHost });
+```
+
+Startup setup pins canonical source, immutable base, private runsRoot, repo,
+tool environment, checks and independent review authority. The host snapshots
+mutable setup data and captures dependencies. It accepts one request only, checks
+the source identity, provisions with the CLI-generated runId, binds roles through
+`createPreviewPorts`, and issues one worker call with `{ workflowId: 'develop',
+runId, input, ports }`. Input workspace is rewritten to the private task cwd.
+The injected worker must admit/claim, protect ports, construct the existing native
+definition once and return the native start/drive result. No worker is launched
+implicitly. Host reuse, exceptions or uncertain state return unknown, never retry.
+
+Run, task cwd, launch environment and staging destination are captured before
+awaiting role provisioning or worker execution; later callback mutations cannot
+redirect final verification. Integration attempts are tracked separately from
+successful receipts. A caught integration failure is unknown unless independent
+authority explicitly denied it and the original direct staging ref remains at
+base. Lost publication acknowledgement is never treated as a clean rejection.
+
+Success requires native `kind: 'completed'`, matching run/workflow IDs, native
+`status: 'finished'`, an integrated main matching this invocation's successful
+bound integration receipt, and the exact private staging ref still pointing to
+that commit as a **direct ref** (exact refname/object ID and empty symbolic target).
+A symbolic substitution resolving to the same approved SHA is unknown. Thus a worker's completion flag or fabricated output alone cannot
+produce success. Blocked output is projected only without an integration receipt;
+a contradictory blocked-after-integration result is unknown. Parent output
+contains only runId/status/commit, never interviews or worker diagnostics.
+
+Focused tests import the actual compiled route and connect this source host to
+the real provisioner, native runtime and existing controlled MCP/Harness
+transports. They perform two ordinary implementation commits, rejection/repair,
+checks, independent exact squash approval and private publication; source bytes
+stay unchanged. Tests corrupt native run/workflow identity, terminal status,
+result kind, main commit and main status, and simulate a post-effect worker throw;
+all remain unknown without resend. Independent authority denial projects blocked
+without publication. Additional regressions throw after real Git publication
+inside native integration (the workflow catches and journals blocked), substitute
+a symbolic staging ref at the unchanged approved SHA, and mutate provisioning
+identity during worker completion. Uncertain publication/substitution stays
+unknown; original captured identity remains authoritative and no retry occurs. Existing completed-step replay tests remain in the suite.
+This qualifies the in-process handoff, not a deployed launcher, S3 admission,
+durable claims, crash reconciliation, live agents or OS isolation. An integrated
+receipt is invocation-local: recovering a prior run needs authenticated durable
+outcome inspection, not reuse of this host. Provisioned failed roots are not
+cleaned/reset by this host; the trusted owner reconciles them.
+
 ## Trusted in-process assembly
 
 `createPreviewPorts({ workspace, agents })` in `host.ts` binds the result of

@@ -17,6 +17,8 @@ import { provisionPreviewWorkspace } from '../../task-workspace/preview-provisio
 import type { Candidate, DevelopPorts, Review } from './contracts.js';
 import { createPreviewDevelop, createPreviewPorts } from './host.js';
 import { createDevelopWorkflow } from './workflow.js';
+import { createPreviewDevelopHost, type PreviewWorker } from './pilot.js';
+import type { DevelopHost } from './cli.js';
 
 // Same public MCP client + bridge dispatch seams as agent-transport/preview.test.ts.
 // Only conversation responses are controlled. No SDK query or provider is launched.
@@ -41,7 +43,7 @@ async function files(root: string, prefix = ''): Promise<Record<string, string>>
   return result;
 }
 
-async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false, omitSdkEnv = false, protection?: { available: boolean; calls: string[] }) {
+async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false, omitSdkEnv = false, protection?: { available: boolean; calls: string[] }, pilot?: { runCli: (args: string[], startup: { developHost: DevelopHost }) => Promise<number>; mutate?: (result: any) => any; fault?: 'lost-ack' | 'symbolic' | 'identity' }) {
   const root = await mkdtemp(join(process.env.WIRE_EVIDENCE ?? tmpdir(), 'wire-develop-git-'));
   const source = join(root, 'source');
   const runsRoot = join(root, 'runs');
@@ -72,10 +74,10 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
   const receipts = new Map<string, { candidate: Candidate; review: Review }>();
   const events: string[] = [];
   let mainRecorded = false;
-  const workspace = await provisionPreviewWorkspace({
-    runId, source, runsRoot, base, repo: 'local/combined', tools: toolEnv, localCredentialFree: true,
+  const setup = {
+    source, runsRoot, base, repo: 'local/combined', tools: toolEnv, localCredentialFree: true as const,
     checks: [{ program: process.execPath, args: ['check.cjs'] }],
-    async verifyReview(candidate, review) {
+    async verifyReview(candidate: Candidate, review: Review) {
       calls.verify++;
       events.push('verify-review');
       const receipt = receipts.get(candidate.commit);
@@ -86,10 +88,41 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
       return !denyAuthority;
     },
+  };
+  let releaseAgents!: (value: PreviewProvision) => void;
+  let releaseWorker!: (value: PreviewWorker) => void;
+  let supplyWorkspace!: (value: Awaited<ReturnType<typeof provisionPreviewWorkspace>>) => void;
+  const agentReady = new Promise<PreviewProvision>(resolve => { releaseAgents = resolve; });
+  const workerReady = new Promise<PreviewWorker>(resolve => { releaseWorker = resolve; });
+  const workspaceReady = new Promise<Awaited<ReturnType<typeof provisionPreviewWorkspace>>>(resolve => { supplyWorkspace = resolve; });
+  let starts = 0;
+  const host = createPreviewDevelopHost({ setup,
+    agents: async value => {
+      supplyWorkspace(value);
+      const roles = await agentReady;
+
+      if (pilot?.fault === 'lost-ack') {
+        const integrate = value.workspace.integrate;
+
+        value.workspace.integrate = async (...args) => {
+          await integrate(...args);
+          assert.equal(await git('rev-parse', value.destination), candidates[1]);
+
+          throw Error('Publication acknowledgement lost');
+        };
+      }
+
+      return roles;
+    },
+    worker: async request => { starts++;
+
+ return (await workerReady)(request); },
   });
+  const cliResult = pilot?.runCli(['run', 'develop', '--workspace', source, '--task', 'Pilot addition'], { developHost: host });
+  const workspace = pilot ? await workspaceReady : await provisionPreviewWorkspace({ ...setup, runId });
 
   cwd = workspace.cwd;
-  const input = { runId, workspace: cwd, task: 'Implement addition for positive and negative integers, with regression coverage' };
+  const input = { runId: workspace.pin.runId, workspace: cwd, task: 'Implement addition for positive and negative integers, with regression coverage' };
   const workerGit = async (env: Record<string, string>, ...args: string[]) => (await exec('/usr/bin/git', args, { cwd, env })).stdout.trim();
   const expectedImplementerEnv = structuredClone(workspace.launches.implementer.env);
   const provision: PreviewProvision = {
@@ -272,8 +305,156 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
     } }) },
   } });
 
-  return { root, source, sourceBefore, cwd, git, base, input, runtime, commits, candidates, calls, events, sessionIds, workspace, provision };
+  if (pilot) {
+    releaseAgents(provision);
+    releaseWorker(async request => {
+      assert.equal(request.runId, workspace.pin.runId);
+      assert.equal(request.workflowId, 'develop');
+      assert.equal(request.input.workspace, cwd);
+      assert.notEqual(request.input.workspace, source);
+
+      const definition = createDevelopWorkflow(request.ports);
+      const native = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false,
+        workflows: { develop: { version: 'v1', load: async () => ({ ...definition, handler: async ctx => {
+          const observed: Ctx['step'] = async (id, fn, options) => {
+            const value = await ctx.step(id, fn, options);
+
+            if (id === 'record-main') mainRecorded = true;
+
+            return value;
+          };
+
+          return definition.handler({ ...ctx, step: observed });
+        } }) } } });
+      const result = await native.startRun({ workflowId: request.workflowId, runId: request.runId, input: request.input });
+
+      if (pilot.fault === 'lost-ack') {
+        assert.equal(result.kind, 'completed');
+        assert.equal((result.run!.output as { main: { status: string } }).main.status, 'blocked', 'native workflow journals caught integration exception');
+      }
+
+      if (pilot.fault === 'identity') {
+        workspace.cwd = '/wrong/cwd';
+        workspace.destination = 'refs/heads/wrong';
+        workspace.pin.runId = 'wrong-run';
+        request.input.runId = 'wrong-input';
+      }
+
+      if (pilot.fault === 'symbolic') {
+        await git('update-ref', 'refs/heads/substitute', candidates[1]);
+        await git('symbolic-ref', `refs/heads/preview-staging/${request.runId}`, 'refs/heads/substitute');
+        assert.equal(await git('rev-parse', `refs/heads/preview-staging/${request.runId}`), candidates[1]);
+      }
+
+      return pilot.mutate ? pilot.mutate(result) : result;
+    });
+  }
+
+  return { root, source, sourceBefore, cwd, git, base, input, runtime, commits, candidates, calls, events, sessionIds, workspace, provision, cliResult, host, starts: () => starts };
 }
+
+test('compiled CLI pilot provisions generated identity and validates real approved staging outcome without interview disclosure', async t => {
+  const compiled = new URL('../../../dist/alohak/lib/cli.js', import.meta.url).href;
+  const { runCli } = await import(compiled);
+  const mutations = [
+    undefined,
+    (result: any) => ({ ...result, run: { ...result.run, runId: 'wrong-run' } }),
+    (result: any) => ({ ...result, run: { ...result.run, workflowId: 'wrong-workflow' } }),
+    (result: any) => ({ ...result, kind: 'paused' }),
+    (result: any) => ({ ...result, run: { ...result.run, status: 'running' } }),
+    (result: any) => ({ ...result, run: { ...result.run, output: { main: { status: 'integrated', commit: '9'.repeat(40) } } } }),
+    (result: any) => ({ ...result, run: { ...result.run, output: { main: { status: 'blocked' } } } }),
+    () => { throw Error('private uncertain worker failure'); },
+  ];
+
+  for (const [index, mutate] of mutations.entries()) {
+    const lines: string[] = [];
+    const log = console.log;
+
+    console.log = value => { lines.push(String(value)); };
+
+    let f: Awaited<ReturnType<typeof fixture>>;
+
+    try {
+      f = await fixture(t, false, true, undefined, { runCli, mutate });
+      assert.equal(await f.cliResult, index === 0 ? 0 : 1);
+    } finally {
+      console.log = log;
+    }
+
+    assert.equal(f!.starts(), 1);
+    assert.equal(lines.length, 1);
+    const result = JSON.parse(lines[0]);
+
+    assert.deepEqual(result, index === 0 ? { runId: f!.workspace.pin.runId, status: 'integrated', commit: f!.candidates[1] } : { runId: f!.workspace.pin.runId, status: 'unknown' });
+    assert.equal(f!.calls.verify, 1);
+    assert.equal(f!.calls.review, 2);
+    assert.equal(f!.calls.interview, 2);
+    assert.equal(await f!.git('rev-parse', f!.workspace.destination), f!.candidates[1]);
+    assert.deepEqual(await files(f!.source), f!.sourceBefore);
+    const before = await files(f!.root);
+
+    assert.deepEqual(await f!.host({ runId: 'repeat', workspace: f!.source, task: 'do not resend' }), { runId: 'repeat', status: 'unknown' });
+    assert.equal(f!.starts(), 1);
+    assert.deepEqual(await files(f!.root), before);
+  }
+});
+
+test('compiled pilot preserves original identity and refuses lost publication acknowledgement or symbolic staging substitution', async t => {
+  const { runCli } = await import(new URL('../../../dist/alohak/lib/cli.js', import.meta.url).href);
+
+  for (const fault of ['lost-ack', 'symbolic', 'identity'] as const) {
+    const lines: string[] = [];
+    const log = console.log;
+
+    console.log = value => { lines.push(String(value)); };
+
+    let f: Awaited<ReturnType<typeof fixture>>;
+
+    try {
+      f = await fixture(t, false, true, undefined, { runCli, fault });
+      assert.equal(await f.cliResult, fault === 'identity' ? 0 : 1);
+    } finally {
+      console.log = log;
+    }
+
+    const result = JSON.parse(lines[0]);
+
+    assert.equal(result.status, fault === 'identity' ? 'integrated' : 'unknown');
+    assert.equal(result.runId, f!.input.runId);
+    assert.equal(f!.starts(), 1);
+    assert.equal(f!.calls.verify, 1);
+    assert.equal(await f!.git('rev-parse', `refs/heads/preview-staging/${result.runId}`), f!.candidates[1]);
+    assert.deepEqual(await files(f!.source), f!.sourceBefore);
+    const before = await files(f!.root);
+
+    assert.equal((await f!.host({ runId: 'retry-denied', workspace: f!.source, task: 'no retry' })).status, 'unknown');
+    assert.equal(f!.starts(), 1);
+    assert.deepEqual(await files(f!.root), before);
+  }
+});
+
+test('compiled CLI pilot projects native blocked outcome without publication', async t => {
+  const { runCli } = await import(new URL('../../../dist/alohak/lib/cli.js', import.meta.url).href);
+  const lines: string[] = [];
+  const log = console.log;
+
+  console.log = value => { lines.push(String(value)); };
+
+  let f: Awaited<ReturnType<typeof fixture>>;
+
+  try {
+    f = await fixture(t, true, true, undefined, { runCli });
+    assert.equal(await f.cliResult, 1);
+  } finally {
+    console.log = log;
+  }
+
+  assert.deepEqual(JSON.parse(lines[0]), { runId: f!.workspace.pin.runId, status: 'blocked' });
+  assert.equal(f!.starts(), 1);
+  assert.equal(await f!.git('rev-parse', f!.workspace.destination), f!.base);
+  assert.deepEqual(await files(f!.source), f!.sourceBefore);
+});
 
 test('combined native preview: real Git repair, typed submissions, exact squash fast-forward, separate interviews and effect-free replay', async t => {
   const f = await fixture(t);
