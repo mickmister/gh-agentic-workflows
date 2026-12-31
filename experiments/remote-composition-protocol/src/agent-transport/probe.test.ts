@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AcpJsonRpcStream, AcpSessionTransport } from '@tanstack/ai-acp';
 import { openProbe, ProbeError } from './probe.ts';
+import type { ProbeDiagnostic } from './diagnostics.js';
 
 type Message = AcpJsonRpcStream['writable'] extends WritableStream<infer T> ? T : never;
 
@@ -66,7 +67,7 @@ function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: bool
         for (let i = 0; i < count; i++) {
           await send({ jsonrpc: '2.0', method: 'session/update', params: {
             sessionId: 'fixture-only',
-            update: { sessionUpdate: 'tool_call', toolCallId: String(i), title: 'fixture tool', status: 'pending' },
+            update: { sessionUpdate: 'tool_call', toolCallId: String(i), title: 'SECRET_TOOL_TITLE', status: 'pending' },
           } });
         }
 
@@ -89,6 +90,25 @@ function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: bool
 }
 
 const isCode = (code: string) => (error: unknown) => error instanceof ProbeError && error.code === code;
+
+test('Claude-compatible ACP stage diagnostics exclude provider errors and tool titles', async () => {
+  const events: ProbeDiagnostic[] = [];
+  const healthy = fixture();
+  const probe = await openProbe({ transport: healthy.transport, cwd: '/tmp', diagnostic: event => events.push(event) });
+
+  await probe.prompt('PRIVATE_PROMPT');
+  await probe.dispose();
+  assert.ok(events.some(event => event.stage === 'tool-observed' && event.tool === 'unknown'));
+  assert.deepEqual(events.map(event => event.stage), ['session-start', 'session-ready', 'prompt-start', 'tool-observed', 'prompt-completed', 'dispose']);
+  const failed = fixture({ fail: true });
+  const failureProbe = await openProbe({ transport: failed.transport, cwd: '/tmp', diagnostic: event => events.push(event) });
+
+  await assert.rejects(failureProbe.prompt('PRIVATE_PROMPT'));
+  const evidence = JSON.stringify(events);
+
+  assert.ok(evidence.includes('prompt-failed'));
+  assert.ok(!/PRIVATE_PROMPT|SECRET_TOOL_TITLE|SECRET_PROVIDER_TEXT|fixture-only/.test(evidence));
+});
 
 test('real TanStack client handshakes, sends prompt/cancel; tool update is only an observation', async () => {
   const f = fixture();

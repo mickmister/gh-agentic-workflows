@@ -1,5 +1,6 @@
 import { startAcpSession } from '@tanstack/ai-acp';
 import type { AcpSessionTransport, AcpSessionUpdate } from '@tanstack/ai-acp';
+import { toolIdentity, type ProbeDiagnostic } from './diagnostics.js';
 
 export const pins = {
   '@tanstack/ai': '1.16.0',
@@ -51,6 +52,7 @@ export interface ProbeOptions {
   deadlineMs?: number;
   cleanupMs?: number;
   maxUpdates?: number;
+  diagnostic?: (event: ProbeDiagnostic) => void;
 }
 
 /** No spawn, auth lookup, filesystem access, inferred native catalog, or vendor extension. */
@@ -64,6 +66,8 @@ export async function openProbe(options: ProbeOptions) {
       throw new RangeError('Probe bounds must be integers in [1, 120000]');
     }
   }
+
+  const diagnostic = (event: ProbeDiagnostic) => { options.diagnostic?.(event); };
 
   let closed = false;
   let busy = false;
@@ -79,6 +83,8 @@ export async function openProbe(options: ProbeOptions) {
   void failed.catch(() => undefined);
 
   const dispose = () => {
+    if (!closed) diagnostic({ stage: 'dispose' });
+
     closed = true;
     cleanup ??= bounded(Promise.resolve().then(() => options.transport.kind === 'stream'
       ? options.transport.dispose()
@@ -94,17 +100,27 @@ export async function openProbe(options: ProbeOptions) {
 
   let session;
 
+  diagnostic({ stage: 'session-start' });
+
   try {
     session = await bounded(Promise.race([startAcpSession({
       transport,
       cwd: options.cwd,
-      onPermissionRequest: () => ({ outcome: 'cancelled' }),
+      onPermissionRequest: () => {
+        diagnostic({ stage: 'permission-denied' });
+
+        return { outcome: 'cancelled' };
+      },
       onUpdate: (update: AcpSessionUpdate) => {
         if (closed) return;
 
         updates++;
 
-        if (update.sessionUpdate === 'tool_call') toolCalls++;
+        if (update.sessionUpdate === 'tool_call') {
+          toolCalls++;
+          // ACP title/kind are not reliable native identities; do not retain them.
+          diagnostic({ stage: 'tool-observed', tool: toolIdentity(undefined) });
+        }
 
         if (update.sessionUpdate === 'tool_call_update') toolUpdates++;
 
@@ -115,7 +131,9 @@ export async function openProbe(options: ProbeOptions) {
         }
       },
     }), failed]), deadlineMs);
+    diagnostic({ stage: 'session-ready' });
   } catch (error) {
+    diagnostic({ stage: 'session-failed' });
     await dispose().catch(() => undefined);
 
     throw error instanceof ProbeError && error.code === 'update-limit' ? error : new ProbeError('transport');
@@ -134,12 +152,16 @@ export async function openProbe(options: ProbeOptions) {
       if (updates > maxUpdates) throw new ProbeError('update-limit');
 
       busy = true;
+      diagnostic({ stage: 'prompt-start' });
 
       try {
         const result = await bounded(Promise.race([session.prompt(text), failed]), deadlineMs);
 
+        diagnostic({ stage: 'prompt-completed' });
+
         return { stopReason: result.stopReason, updates, toolCalls, toolUpdates };
       } catch (error) {
+        diagnostic({ stage: 'prompt-failed' });
         await dispose().catch(() => undefined);
 
         // Do not leak provider errors, stderr, prompts, tokens or tool arguments.
@@ -152,6 +174,8 @@ export async function openProbe(options: ProbeOptions) {
       if (failure) throw failure;
 
       if (closed) throw new ProbeError('closed');
+
+      diagnostic({ stage: 'cancel-start' });
 
       try {
         await bounded(Promise.race([session.cancel(), failed]), deadlineMs);

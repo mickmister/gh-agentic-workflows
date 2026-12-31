@@ -55,7 +55,7 @@ test('original session survives failed turn; stale operations, replacement and w
 
   boundary.accept('op-2', 'auditor', 'submit_auditor', { phase: 'resume', marker: 'BETA' });
   boundary.finish('op-2', true);
-  assert.deepEqual(boundary.events.filter(event => event.operationId === 'op-2').map(event => event.kind), ['admitted', 'native-session', 'typed-tool-receipt', 'completed']);
+  assert.deepEqual(boundary.events.filter(event => event.operationId === 'op-2').map(event => event.kind), ['admitted', 'native-session', 'bridge-execute', 'reject-operation', 'bridge-execute', 'reject-role-tool', 'bridge-execute', 'reject-role-tool', 'bridge-execute', 'reject-marker', 'bridge-execute', 'typed-tool-receipt', 'completed']);
   assert.equal(boundary.sessionId, 'original');
 });
 

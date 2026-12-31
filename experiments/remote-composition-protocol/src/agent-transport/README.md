@@ -181,13 +181,101 @@ Existing process.ts allowlists direct OAuth/HOME/config/PATH; no API key replace
 Run only on a disposable runner without ambient auth mounts. No live models were
 launched for implementation or repair; do not run develop.example.ts.
 
+## Diagnostic repair (M1a)
+
+The parent's OpenCode 1.19.6 observation (completed turn, zero host receipts) is
+**not** a successful qualification and does not identify the observed tool.
+Installed source inspection found a concrete context gap: AI 1.16.0 constructs
+adapter stream options with `capabilities` but without `context`; OpenCode 1.2.1
+passes `options.context` to its MCP provisioner. A valid bridged call can therefore
+fail before the old host validator accesses `ctx.context.run.runId`.
+`boundBridge` now captures trusted per-turn middleware context during setup and
+injects it through the public `ToolBridgeProvisionerCapability`. It does not trust
+model-supplied IDs. A real Harness turn with simulated native stream and actual MCP
+core verifies `operation.id === middleware/context.run.runId`, error dispatch,
+completed receipt and original-session continuation. This is not a live adapter proof.
+
+Native MCP names are `tanstack_submit_author` / `tanstack_submit_auditor`; installed
+translation strips that prefix only for registered tools. Permissions now allow
+those exact names, not a wildcard, and native read only for `/workspace/AGENTS.md`
+(or its relative spelling); all other native operations remain denied. The custom
+permission handler preserves that narrow policy and records only allow/deny and a
+fixed-allowlist tool identity. This fixes the previous blanket denial of native
+reads without enabling shell, network, arbitrary file access or writes. OpenCode
+1.19.6 effective path matching and automatic AGENTS loading still need a parent
+rerun; do not weaken permissions based on an unknown tool event.
+
+`INFERENCE_BASE_URL=https://host/prefix/chat/completions` (also with trailing slash)
+is normalized to `https://host/prefix`. Supply the API base, not a completion path,
+when possible. Existing URL validation, explicit auth and isolated HOME remain.
+
+Evidence adds stage-only `TOOL_CALL_START`, `RUN_ERROR`, bridge-execute and fixed
+validation-rejection categories. Tool names are exact allowlist matches (including
+known MCP spellings), otherwise `unknown`. Unknown IDs, model/provider text,
+arguments, permission titles and header values are never copied into diagnostics.
+Successful receipts retain their existing private host-bound evidence. The Claude
+ACP CLI now emits sanitized session/prompt/permission/cancel/dispose stages and
+unknown tool observations, including startup failure before a probe exists. ACP
+titles are not reliable tool identities and remain discarded. These stages do not
+implement Claude host tools or qualify direct SDK behavior.
+
+For the verified local OpenCode 1.19.6 runtime, parent must still check its standalone
+binary/library compatibility, writable isolated HOME/config, `serve` startup,
+4096 routing and provider bootstrap on the disposable image. No runtime execution,
+Docker, provider calls or credentials were used for this increment. Two native
+RUN_STARTED events are not two host receipts; RUN_FINISHED alone is not admission.
+Main immutable evidence remains separate from later interviews.
+
+## Sanitization blocker repair
+
+The ACP CLI now runs SDK/session work in `probe-worker.ts`, supervised by
+`containment.ts`. Dependency stdout and stderr are connected to ignored OS streams,
+not forwarded or retained. Only reconstructed fixed-allowlist stage/tool IPC events
+cross into the host; exceptions and success/failure payloads do not. No global
+console monkey-patches are used. The worker uses the installed `tsx/esm` loader
+(Node strip-only mode cannot parse existing parameter properties), an explicit
+environment, and an owned Linux process group. The agent shares that group so
+signal/deadline supervision can kill the tree. The 45-second supervisor deadline
+is a smoke-command bound, not a product capability limit. Direct callers of
+`openProbe` are low-level and **not** an output-containment boundary; use the CLI
+for parent-admitted live smoke runs. Dependency debug text is intentionally lost.
+
+`containment.test.ts` uses actual installed ACP SDK transport handling, not mocked
+loggers: synthetic unknown response IDs and malformed notifications/messages reach
+stdout/stderr in an uncontained control; the same fixture behind the supervisor
+produces safe stages with no sentinel in captured stdout/stderr. Neither path
+launches an agent. A worker loader failure also returns only a fixed failure result.
+
+OpenCode result diagnostics record `tool-result-success`, `tool-result-error`,
+`tool-result-interrupted` or `tool-result-indeterminate` from actual
+`TOOL_CALL_RESULT` chunks. Installed translation marks failures with
+`state: 'output-error'`. Its `synthesizeUnresolvedResults()` also emits the exact
+content `{"status":"interrupted"}` without state on both completion and exception
+paths. That exact marker is recognized transiently and never classified as success;
+no content is retained or parsed. A native output identical to the marker is
+conservatively labeled interrupted too. Unexpected states are indeterminate,
+not success. Ordinary state-less non-marker results retain the adapter's normal
+success classification; none of these labels proves semantic tool success. An ephemeral per-operation call-ID map correlates allowlisted identities
+from starts; unmatched, conflicting or previous-operation IDs cannot gain an
+identity. Raw call IDs never enter diagnostic evidence and maps are discarded at
+turn completion. The real Harness regression streams ordinary success/error and
+the exact synthesized interruption shape for read, submission and unknown tools,
+plus indeterminate states, unmatched results and cross-operation stale IDs. It checks
+safe identity/category evidence and absence of synthetic payloads/IDs. Result
+success is not a host receipt or proof that a qualification turn succeeded.
+
+These repairs preserve file-only markers, host authority, original-session checks,
+immutable main snapshots and independent cleanup. Actual OpenCode 1.19.6 runtime,
+permission matching, endpoint compatibility and Claude native SDK remain pending
+parent review and separately approved live execution. No live execution was used.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:
 
 ```sh
 ./node_modules/.bin/tsc --noEmit
-./node_modules/.bin/tsx --test src/agent-transport/qualification*.test.ts
+./node_modules/.bin/tsx --test src/agent-transport/diagnostics.test.ts src/agent-transport/qualification*.test.ts
 ./node_modules/.bin/tsx --test src/agent-transport/*.test.ts
 # Repository root:
 pnpm run lint:unstaged
@@ -197,7 +285,7 @@ Tests exercise actual MCP dispatch, payload/schema/host binding, final-text
 non-submission, session lifecycle, secret-reference config, advertised schema
 non-disclosure, immutable private file persistence, independent cleanup failures,
 key/routing behavior and installed Docker argv-vs-Env boundaries. No test establishes
-live endpoint compatibility, skill loading, Harness/OpenCode resume or active-turn
-ordering. Root padding lint is narrow and can report zero active rules; it is not
+live endpoint compatibility, skill loading, actual OpenCode resume or live active-turn
+ordering (simulated Harness continuation is covered). Root padding lint is narrow and can report zero active rules; it is not
 general correctness lint. No dependency/lock changes. Parent owns live admission,
 review, cleanup verification and integration.

@@ -38,9 +38,9 @@ export function agentEnvironment(agent: 'claude' | 'pi', source: NodeJS.ProcessE
 }
 
 /** Owned Linux process group. No shell and no inherited environment. */
-export function spawnStdio(entry: string, args: string[], cwd: string, env: Record<string, string>): SpawnHandle {
+export function spawnStdio(entry: string, args: string[], cwd: string, env: Record<string, string>, detached = true): SpawnHandle {
   const child = spawn(process.execPath, ['--experimental-strip-types', entry, ...args], {
-    cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd, env, detached, stdio: ['pipe', 'pipe', 'pipe'],
   });
 
   child.stdout.setEncoding('utf8');
@@ -56,7 +56,7 @@ export function spawnStdio(entry: string, args: string[], cwd: string, env: Reco
     cleanup ??= (async () => {
       if (child.pid) {
         try {
-          process.kill(-child.pid, 'SIGKILL');
+          process.kill(detached ? -child.pid : child.pid, 'SIGKILL');
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
         }
