@@ -402,6 +402,130 @@ OAuth, runtime launch, sandbox enforcement and native continuation remain live
 qualification gaps. A newer direct SDK pin is a separate future decision, not a
 silent substitution. The demonstrated bundled-CLI failure does not prove its cause.
 
+## Active-turn control increment (separate from completed-turn qualification)
+
+The parent reports successful OpenCode **1.19.6** author/auditor qualification and
+successful direct Claude SDK **0.2.44** with explicitly selected native CLI
+**2.1.237**. Those existing probes are unchanged. They do not establish active-turn
+control. `control-live.ts` is a separate parent-only executable; no live attempt
+was made for this increment and there is no fallback/provider substitution.
+
+Installed public capability inspection:
+
+* `@tanstack/ai-harness/src/types.ts` documents `BusyPolicy` queue (new turn after
+  settlement), steer (join at next model call), reject, and `AgentRun.send`.
+  A Harness input acceptance or steer label is not evidence that a remote native
+  agent received input during its current model/tool loop.
+* `@tanstack/ai-opencode/src/process/server.ts` exposes `prompt`, `abort`,
+  `dispose`, sessionId and resumed. Its `prompt` calls SDK `session.prompt`, then
+  waits for idle **or a two-second fallback**. Abort catches native errors.
+  `adapters/text.ts` wires AbortSignal to this best-effort abort. The installed
+  `@opencode-ai/sdk` **1.19.6** `dist/gen/sdk.gen.d.ts` also exposes `promptAsync`
+  (POST prompt, immediate return), not an acknowledged mid-turn steer control.
+  Concurrent POST/queue semantics, native idle after abort and fresh original-session
+  receipt remain unqualified. No OpenCode control attempt is silently emulated.
+* Claude SDK `sdk.d.ts:Query` exposes `interrupt()` (streaming input/output),
+  `streamInput(AsyncIterable<SDKUserMessage>)`; `query` accepts an async iterable.
+  This probe uses that supported streaming input form on **one query**, not a
+  second query/resume or unstable v2 API. There is no invented steer method.
+
+`control-probe.ts` registers harmless TanStack host tools through the public SDK
+MCP server: `hold_active` and strict typed `acknowledge_control`. One host-bound
+initial operation enters a barrier only after native init. The controller observes
+active, sends interrupt, awaits its control acknowledgement, then releases the
+barrier. It requires an explicit result in the original session **before** sending
+continuation. No sleeps, polling-based admission, replay, automatic retry or
+re-execution of uncertain tool effects. Terminal-before-control-ack races fail
+closed, rather than being reinterpreted as success. If the native runtime waits
+for a host tool before acknowledging interrupt, this probe may stall and fail its
+outer supervision; that is an unresolved runtime capability, not queue success.
+
+The continuation alone receives a fresh random non-secret marker. Qualification
+requires **all three independent observations**: a strict typed host receipt;
+an original-session, top-level native assistant `tool_use` named exactly
+`mcp__control__acknowledge_control` containing that marker after continuation;
+and an original-session native user `tool_result` referencing that fresh call ID,
+observed **after both** the assistant call and the successful host receipt, without
+an error flag and with the exact response returned by the host. The host returns
+`accepted:<fresh marker>` through MCP. Native content must be that exact string or
+exactly one strict text block containing it; absent, rejected, altered, extra or
+ambiguous content fails closed. This response is transient, never diagnostic output. Only then can a new successful terminal with exact
+CONTROL_OK qualify. The MCP callback's hard-coded operation label is admission
+context, **not proof of native origin**. Receipt and assistant observation may
+arrive in either order; neither alone qualifies. A premature native result
+irreversibly invalidates the attempt; a later host receipt cannot repair it. Missing native evidence leaves the attempt unqualified.
+
+Every observed SDK message must carry the original session ID, including unused
+intermediate variants. Assistant/user messages must explicitly have null
+`parent_tool_use_id` (no subagent), a matching message role and content array.
+Acknowledgement calls and results require nonempty native message UUIDs; repeated
+message UUIDs or tool call IDs from either turn fail. Every tool-result reference
+in either operation must match an already observed assistant call and occur only
+once. Orphaned, duplicate or reused result identities fail immediately, including
+initial-operation results that previously could seed a stale continuation call. Native identity/evidence
+violations irreversibly invalidate the attempt, so later original-session traffic
+cannot repair a mixed-session exchange. IDs and transient parsed marker comparisons
+stay in memory, never diagnostic evidence. Replacement sessions, duplicate init,
+old terminal UUID, initial-operation acknowledgements, extra fields, duplicate or
+premature receipts and final-text-only success cannot qualify. Ordered fixed IPC
+stages are `active`, `interrupt-sent`, `interrupt-ack`, `terminal`, `continued`,
+`fresh-ack`, `qualified`. Only reconstructed labels cross the supervisor; raw SDK
+messages, arguments, native IDs, marker and exception payloads are never logged.
+A nonzero exit invalidates even an earlier qualified stage.
+
+**Interpretation limit:** SDK 0.2.44 has no dedicated interrupted-result subtype.
+The first terminal may be success or error_during_execution; both require explicit
+boolean is_error and original identity. Together with interrupt control ack this
+establishes observed delivery order, not independent proof of remote quiescence,
+rollback, cancellation causality or native mid-turn steering. The candidate
+capability is **interrupt then same-conversation continuation**, not true steer
+and not queue. Qualification is not production control infrastructure or a
+TanStack Claude adapter. Main outcome has no later interviews in this executable;
+existing main/interview evidence paths remain separate and unchanged.
+
+### Exact parent command (not run here)
+
+Use the same audited isolated runtime/environment admission as `claude-sdk-live.ts`:
+empty owned HOME/config/cwd, explicit PATH, direct OAuth injected securely into
+environment, no ambient auth mounts, explicit audited executable. Do not dump env,
+config or sessions. Parent selects a new private attempt directory under its
+approved evidence root; never overwrite a prior attempt. From experiment directory:
+
+```sh
+set +x
+umask 077
+# Parent has securely injected HOME, PATH, CLAUDE_CONFIG_DIR,
+# CLAUDE_SDK_CWD, CLAUDE_NATIVE_EXECUTABLE and CLAUDE_CODE_OAUTH_TOKEN.
+# ATTEMPT is a fresh existing private directory, not a credential value.
+./node_modules/.bin/tsx src/agent-transport/control-live.ts --parent-approved-live \
+  > "$ATTEMPT/control-stages.jsonl" 2> "$ATTEMPT/control-status.stderr"
+control_exit=$?
+printf 'control_exit=%s\n' "$control_exit"
+```
+
+The inherited 90-second process-group supervisor is a bootstrap-command bound,
+not a product deadline. Dependency stdout/stderr are discarded; query close is
+attempted in finally and the supervisor independently kills the owned group.
+Hard termination is not graceful cleanup proof; parent verifies process/container
+removal. No credentials, Docker, external requests, executable agent or live
+models were used in offline tests. The real SDK memory-process test verifies
+interrupt wire control precedes the second user message on one query, combining
+actual MCP dispatch with native assistant/tool-result observations. Additional
+regressions reproduce replacement-session assistant acknowledgement followed by
+an original-session terminal, stale calls, subagent/missing identities and missing
+native or host evidence. Regressions also cover initial orphan result references,
+matched initial call/result reuse, premature native results before host receipt,
+and contradictory or missing native result content. Positive MCP and SDK tests
+forward the actual host MCP response into native result evidence rather than
+inventing a successful response independently. None substitutes for a native live run; the memory peer
+is not evidence of native interrupt semantics. SDK 0.2.44 declares user UUID as
+optional: this probe deliberately requires one on acknowledgement results, and
+requires explicit native tool-result output. If the selected CLI omits that UUID
+or output, transforms the successful response into an unrecognized shape, uses
+another tool spelling, or delivers the result before assistant observation or
+successful host receipt, it fails closed. Parent must report this capability unqualified, not
+weaken checks or infer identity from the MCP closure.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:

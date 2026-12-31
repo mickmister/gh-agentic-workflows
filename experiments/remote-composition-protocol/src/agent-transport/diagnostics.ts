@@ -28,5 +28,6 @@ export function toolIdentity(value: unknown): ToolIdentity {
 }
 
 export type ProbeStage = 'session-start' | 'session-ready' | 'session-failed' | 'permission-denied'
+  | import('./control-probe.js').ControlStage
   | 'tool-observed' | 'prompt-start' | 'prompt-completed' | 'prompt-failed' | 'cancel-start' | 'dispose' | 'supervisor-failed';
 export type ProbeDiagnostic = { stage: ProbeStage; tool?: ToolIdentity; failure?: import('./probe-diagnostic.js').ProbeFailure };

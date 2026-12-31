@@ -5,7 +5,8 @@ import { probeFailures } from './probe-diagnostic.js';
 import type { ProbeDiagnostic } from './diagnostics.js';
 
 const stages = new Set(['session-start', 'session-ready', 'session-failed', 'permission-denied', 'tool-observed',
-  'prompt-start', 'prompt-completed', 'prompt-failed', 'cancel-start', 'dispose']);
+  'prompt-start', 'prompt-completed', 'prompt-failed', 'cancel-start', 'dispose',
+  'active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']);
 const tools = new Set(['submit_author', 'submit_auditor', 'read', 'unknown']);
 
 /** Reconstruct a tiny IPC allowlist; never forward child objects or exceptions. */
