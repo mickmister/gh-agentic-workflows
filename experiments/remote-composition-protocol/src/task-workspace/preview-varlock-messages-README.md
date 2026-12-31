@@ -27,6 +27,49 @@ added. Native mode must receive a synthetic API key placeholder from Varlock, ne
 OAuth, user config, real account or any host credential. This tests local transport
 compatibility only, not legitimate provider authentication or account behavior.
 
+## Pinned native-only contract (parent-demonstrated, awaiting rerun)
+
+The parent demonstrated one matched synthetic request and fixed native reply in a
+temporary compiled fixture. Only its designated predicate lines were inspected;
+no raw payload or diagnostics were copied. This implementation has not launched
+Claude or Docker. Native args now start with `--bare --system-prompt 'Respond only
+to the fixed offline test.'`; all existing no-tools, strict MCP, version, TLS and
+network-none requirements remain intact.
+
+`nativeMessagesContract` is separate from the unchanged controlled predicate.
+Native requires POST **exactly** `/v1/messages?beta=true`, matching synthetic key,
+stream true, tools present as an empty array and exactly one user message with
+only role/content keys. Content must be two ordered text blocks: the pinned
+system-reminder literal containing only the current UTC date context, then the
+exact fixed prompt with only `cache_control: {type: 'ephemeral'}`. Reminder and
+prompt block keys are exact. Date capture must equal current UTC date; extra text,
+substitutions, stale dates, keys, blocks/messages, tools, query parameters and
+repeat requests are rejected. The demonstrated reminder permits whitespace and
+an optional period after the date, but no extra context. Top-level API fields
+such as model/max_tokens/system remain outside the user-envelope predicate, as in
+the designated demonstrated code; user-content/metadata keys are not wildcarded.
+
+Controlled `/v1/messages` continues to accept only its original one-text request;
+it never accepts the native reminder envelope or beta query. The native handler
+never accepts the controlled envelope. Native diagnostic prompt is `exact` only
+when the complete native envelope predicate passes. A controlled exact string or
+single exact text block sent to native mode is rejected and classified `other`,
+not `exact`. Existing `additional-text` and `block-metadata` mismatch hints remain
+available; these classifications never grant acceptance. Full native-result
+projection regressions cover both rejected controlled shapes, preserved mismatch
+hints and a valid native envelope projecting `exact`. All returned fields remain
+allowlisted and no reminder/date/user content is retained. Repeats permanently
+invalidate qualification and the proxy must still report exactly one matched
+request with zero blocks. UTC rollover during startup can fail closed; rerunning
+requires a new parent-authorized disposable run, never automatic replay.
+
+After independent review, parent uses the existing exact network-none invocation
+below with `messages-native` (source via installed tsx, or the parent's compiled
+module path). Run `messages-standard` first in a separate fresh container as the
+controlled TLS baseline. No change to the invocation's trust/isolation prerequisites
+is required. Independent review should check exact block/key matching, date capture,
+query equality and controlled/native separation; it is not claimed complete here.
+
 ## First/second request observations
 
 Parent reports that c568290 reached the receiver with two matched proxy requests;
@@ -43,8 +86,9 @@ reserved in arrival order before reading bodies. Each record contains only:
 - streaming absent/yes/no/malformed/unparsed;
 - accepted, responseSent and fixed replySent booleans.
 
-`pathMatches` compares the pathname before `?` for diagnosis only: any query still
-fails the original exact URL acceptance gate. `block-metadata` means one text block
+`pathMatches` compares the pathname before `?` for diagnosis only. In controlled
+mode any query fails the original exact URL gate; native mode requires exactly
+`?beta=true` and rejects all other query forms. `block-metadata` means one text block
 with exact prompt text but additional keys; no key names or values are retained.
 `additional-text` indicates fixed prompt plus extra text/blocks, not permission to
 accept it. Other structural mismatches remain `other`. `responseSent` means the
@@ -79,8 +123,9 @@ and sets NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and CURL_CA_BUNDLE to the disposable
 proxy CA before spawning curl or the parent-only native executable. Varlock itself
 continues to receive only the disposable receiver certificate through its own
 NODE_EXTRA_CA_CERTS. No global trust changes or verification bypass occur. These
-are separate processes and separate trust legs. Native arguments and network-none
-guards are unchanged. Native execution uses this launcher so trust variables are
+are separate processes and separate trust legs. This trust-binding correction
+left native arguments and network-none guards unchanged; the later pinned-contract
+increment above adds the demonstrated bare/system-prompt arguments. Native execution uses this launcher so trust variables are
 present before the native process starts. Booleans are projected explicitly into
 the path-free native result; native placeholder classification remains unobserved.
 
@@ -144,7 +189,8 @@ MCP options; its launcher contains all six CLI spellings used here (`--tools`,
 `--no-session-persistence`, `--output-format`). Existing pinned native canary uses
 empty setting sources and disabled persistence but enables Bash; it does not prove
 this exact no-tools direct CLI combination. Parent's pinned version success proves
-only `--version`, not every argument. Arguments and strict gates are unchanged;
+only `--version`, not every argument. This historical audit predates the bare and
+system-prompt additions described above. Strict qualification gates remain intact;
 actual pinned direct CLI acceptance remains a parent-only compatibility question.
 
 ## Evidence integrity corrections
@@ -160,10 +206,11 @@ write the controlled client's proof file. A verified fixed native reply establis
 `childExecuted: true`; otherwise execution is `unobserved`. No placeholder failure
 or success is inferred from missing controlled-client evidence.
 
-The receiver requires exactly one user message containing the exact fixed string
-or one exact text block, and absent or empty-array tools. Extra content/messages,
-malformed tools, parse errors or any additional request permanently invalidate
-qualification. Retries are not silently accepted. Report native request differences
+The controlled receiver requires exactly one user message containing the exact
+fixed string or one exact text block, and absent or empty-array tools. Native mode
+instead requires the separate two-block envelope above, streaming and empty-array
+tools. Extra content/messages, malformed tools, parse errors or any additional
+request permanently invalidate qualification in either mode. Retries are not silently accepted. Report native request differences
 as compatibility blockers rather than widening this contract without parent review.
 Counterexample regressions cover missing/zero/unsuccessful proxy summaries, extra
 prompt content, malformed tools, and successful/rejected request sequences.

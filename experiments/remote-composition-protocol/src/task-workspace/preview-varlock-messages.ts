@@ -1,3 +1,4 @@
+import { nativeMessagesContract } from './preview-varlock-native-contract.js';
 import { lstat, readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -56,7 +57,7 @@ function promptClass(messages: unknown): RequestDiagnostic['prompt'] {
 }
 
 /** No headers, bodies, prompts, or native session payloads are retained. */
-export function messagesHandler(proof: MessagesProof, synthetic: string) {
+export function messagesHandler(proof: MessagesProof, synthetic: string, contract: 'controlled' | 'native' = 'controlled') {
   return async (request: IncomingMessage, response: ServerResponse) => {
     // Reserve the single request before awaiting its body (also rejects overlap).
     const additional = proof.received;
@@ -91,10 +92,18 @@ export function messagesHandler(proof: MessagesProof, synthetic: string) {
       diagnostic.tools = input && !Object.hasOwn(input, 'tools') ? 'absent' : Array.isArray(input?.tools) ? input.tools.length === 0 ? 'empty' : 'nonempty' : 'malformed';
       diagnostic.streaming = input && !Object.hasOwn(input, 'stream') ? 'absent' : input?.stream === true ? 'yes' : input?.stream === false ? 'no' : 'malformed';
 
-      proof.requestAccepted = request.method === 'POST' && request.url === '/v1/messages' && proof.authenticationMatches &&
-        !proof.invalidated && Array.isArray(input.messages) && input.messages.length === 1 && input.messages[0]?.role === 'user' && fixedContent(input.messages[0].content) &&
+      const controlledShape = Array.isArray(input.messages) && input.messages.length === 1 && input.messages[0]?.role === 'user' && fixedContent(input.messages[0].content) &&
         (input.tools === undefined || (Array.isArray(input.tools) && input.tools.length === 0)) &&
         (input.stream === undefined || typeof input.stream === 'boolean');
+      const shape = contract === 'native' ? nativeMessagesContract(input) : controlledShape;
+      const expectedUrl = contract === 'native' ? '/v1/messages?beta=true' : '/v1/messages';
+
+      // Native exactness describes the whole pinned envelope, not merely the
+      // controlled prompt text. Keep mismatch hints, but never inherit exact.
+      if (contract === 'native') diagnostic.prompt = shape ? 'exact' : diagnostic.prompt === 'exact' ? 'other' : diagnostic.prompt;
+
+      proof.requestAccepted = request.method === 'POST' && request.url === expectedUrl && proof.authenticationMatches &&
+        !proof.invalidated && shape;
 
       diagnostic.accepted = proof.requestAccepted;
 

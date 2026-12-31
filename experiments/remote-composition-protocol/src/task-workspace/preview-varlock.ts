@@ -61,7 +61,7 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   const native = mode === 'messages-native';
   const messages = native || mode === 'messages-controlled' || mode === 'messages-standard' || mode === 'messages-wrong-ca';
   const binding = native || mode === 'messages-standard' || mode === 'messages-wrong-ca';
-  const nativeArgs = ['-p', fixturePrompt, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+  const nativeArgs = ['--bare', '--system-prompt', 'Respond only to the fixed offline test.', '-p', fixturePrompt, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'];
 
   if (native) await requireNativeContainer();
@@ -136,7 +136,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, messages ? messagesHandler(messagesProof, synthetic) : (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
