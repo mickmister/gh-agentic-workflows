@@ -1,3 +1,4 @@
+import type { RequestDiagnostic } from './preview-varlock-messages.js';
 import type { VarlockCompatibility } from './preview-varlock.js';
 import type { DiagnosticCategory, NativeDiagnostics } from './preview-varlock-diagnostics.js';
 
@@ -19,6 +20,17 @@ function diagnostics(input: NativeDiagnostics | undefined): NativeDiagnostics | 
   } };
 }
 
+function requestDiagnostic(input: RequestDiagnostic): RequestDiagnostic {
+  return {
+    authenticationMatches: input.authenticationMatches === true, methodMatches: input.methodMatches === true,
+    pathMatches: input.pathMatches === true, queryPresent: input.queryPresent === true, parsed: input.parsed === true,
+    prompt: input.prompt === 'exact' || input.prompt === 'additional-text' || input.prompt === 'block-metadata' || input.prompt === 'unparsed' ? input.prompt : 'other',
+    tools: input.tools === 'absent' || input.tools === 'empty' || input.tools === 'nonempty' || input.tools === 'unparsed' ? input.tools : 'malformed',
+    streaming: input.streaming === 'absent' || input.streaming === 'yes' || input.streaming === 'no' || input.streaming === 'unparsed' ? input.streaming : 'malformed',
+    accepted: input.accepted === true, responseSent: input.responseSent === true, replySent: input.replySent === true,
+  };
+}
+
 /** The entire native return boundary is rebuilt, not redacted or spread.
  * Controlled-mode raw observations never cross this boundary.
  */
@@ -32,7 +44,8 @@ export function projectNativeResult(input: VarlockCompatibility): VarlockCompati
     childExecuted: input.childExecuted === true ? true : input.childExecuted === false ? false : 'unobserved',
     nativeReplyObserved: input.nativeReplyObserved === true,
     ...(proof ? { messagesProof: { received: proof.received === true, authenticationMatches: proof.authenticationMatches === true,
-      requestAccepted: proof.requestAccepted === true, replySent: proof.replySent === true, invalidated: proof.invalidated === true } } : {}),
+      requestAccepted: proof.requestAccepted === true, replySent: proof.replySent === true, invalidated: proof.invalidated === true,
+      ...(proof.requests ? { requests: proof.requests.slice(0, 2).map(requestDiagnostic) } : {}) } } : {}),
     ...(input.proxyProof ? { proxyProof: { summaryObserved: input.proxyProof.summaryObserved === true,
       singleMatchedRequest: input.proxyProof.singleMatchedRequest === true } } : {}),
     ...(input.nativeDiagnostics ? { nativeDiagnostics: diagnostics(input.nativeDiagnostics) } : {}),

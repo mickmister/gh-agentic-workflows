@@ -82,7 +82,9 @@ test('controlled client uses real TLS and public proxy to obtain a fixed Message
 
   assert.equal(result.substitution, 'observed', result.blocker);
   assert.equal(result.childProof?.rawValueReceived, false);
-  assert.deepEqual(result.messagesProof, { received: true, authenticationMatches: true, requestAccepted: true, replySent: true });
+  assert.deepEqual(result.messagesProof, { received: true, authenticationMatches: true, requestAccepted: true, replySent: true,
+    requests: [{ authenticationMatches: true, methodMatches: true, pathMatches: true, queryPresent: false, parsed: true,
+      prompt: 'exact', tools: 'empty', streaming: 'absent', accepted: true, responseSent: true, replySent: true }] });
   assert.equal(result.nativeReplyObserved, false);
   assert.match(result.observations[0].stdout, /127\.0\.0\.1 \/v1\/messages \[POST\]/);
   assert.match(result.observations[1].stderr, /req=1 matched=1 blocked=0/);

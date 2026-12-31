@@ -27,6 +27,39 @@ added. Native mode must receive a synthetic API key placeholder from Varlock, ne
 OAuth, user config, real account or any host credential. This tests local transport
 compatibility only, not legitimate provider authentication or account behavior.
 
+## First/second request observations
+
+Parent reports that c568290 reached the receiver with two matched proxy requests;
+that aggregate result did not establish why the fixed contract was rejected. It
+has not been replayed with Claude here.
+
+`messagesProof.requests` now retains at most the first two request diagnostics,
+reserved in arrival order before reading bodies. Each record contains only:
+
+- independent synthetic authentication, POST method, fixed pathname match, and
+  query-presence booleans (no query/path/header values);
+- JSON parse boolean and prompt class: exact, additional-text, block-metadata,
+  other or unparsed; tools absent/empty/nonempty/malformed/unparsed;
+- streaming absent/yes/no/malformed/unparsed;
+- accepted, responseSent and fixed replySent booleans.
+
+`pathMatches` compares the pathname before `?` for diagnosis only: any query still
+fails the original exact URL acceptance gate. `block-metadata` means one text block
+with exact prompt text but additional keys; no key names or values are retained.
+`additional-text` indicates fixed prompt plus extra text/blocks, not permission to
+accept it. Other structural mismatches remain `other`. `responseSent` means the
+handler completed its response end call, not proof of delivery at the client.
+
+These records never get overwritten by later requests. Any additional request or
+rejection still permanently invalidates aggregate qualification, with no retry.
+The two-record cap is diagnostic retention only; further requests still invalidate.
+Native safe projection explicitly reconstructs each record and filters every enum;
+no raw data or arbitrary fields cross the complete result boundary. Tests cover
+success then rejection, rejection then retry, extra text/block metadata, malformed
+JSON/tools/stream, query presence and full native serialization. Existing local
+TLS tests remain intact. Independent reviewer verification and the next isolated
+parent-native observation remain outstanding; no native success is inferred.
+
 ## Process-local trust and routing binding correction
 
 Parent reports native 2.1.237 emitted a TLS hint with zero proxy requests and no

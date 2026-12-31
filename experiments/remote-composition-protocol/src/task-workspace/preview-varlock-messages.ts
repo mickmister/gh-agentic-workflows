@@ -3,7 +3,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export const fixtureReply = 'PREVIEW_OFFLINE_OK';
 export const fixturePrompt = 'Return the fixed offline fixture reply. Do not use tools.';
-export type MessagesProof = { received: boolean; authenticationMatches: boolean; requestAccepted: boolean; replySent: boolean; invalidated?: boolean };
+export type RequestDiagnostic = {
+  authenticationMatches: boolean; methodMatches: boolean; pathMatches: boolean; queryPresent: boolean;
+  parsed: boolean; prompt: 'exact' | 'additional-text' | 'block-metadata' | 'other' | 'unparsed';
+  tools: 'absent' | 'empty' | 'nonempty' | 'malformed' | 'unparsed';
+  streaming: 'absent' | 'yes' | 'no' | 'malformed' | 'unparsed';
+  accepted: boolean; responseSent: boolean; replySent: boolean;
+};
+export type MessagesProof = { received: boolean; authenticationMatches: boolean; requestAccepted: boolean; replySent: boolean; invalidated?: boolean; requests?: RequestDiagnostic[] };
 export type ProxyProof = { summaryObserved: boolean; singleMatchedRequest: boolean };
 
 /** Parse only the public CLI summary; never retain native diagnostics. */
@@ -30,11 +37,40 @@ function fixedContent(content: unknown): boolean {
     Object.keys(block).every(key => key === 'type' || key === 'text');
 }
 
+function promptClass(messages: unknown): RequestDiagnostic['prompt'] {
+  if (!Array.isArray(messages) || messages.length !== 1 || messages[0]?.role !== 'user') return 'other';
+
+  const content = messages[0].content;
+
+  if (fixedContent(content)) return 'exact';
+
+  if (typeof content === 'string') return content.includes(fixturePrompt) ? 'additional-text' : 'other';
+
+  if (!Array.isArray(content)) return 'other';
+
+  if (content.length === 1 && content[0]?.type === 'text' && content[0]?.text === fixturePrompt) return 'block-metadata';
+
+  if (content.some(block => block?.type === 'text' && typeof block.text === 'string' && block.text.includes(fixturePrompt))) return 'additional-text';
+
+  return 'other';
+}
+
 /** No headers, bodies, prompts, or native session payloads are retained. */
 export function messagesHandler(proof: MessagesProof, synthetic: string) {
   return async (request: IncomingMessage, response: ServerResponse) => {
     // Reserve the single request before awaiting its body (also rejects overlap).
     const additional = proof.received;
+    const diagnostic: RequestDiagnostic = {
+      authenticationMatches: request.headers['x-api-key'] === synthetic, methodMatches: request.method === 'POST',
+      pathMatches: request.url?.split('?')[0] === '/v1/messages', queryPresent: request.url?.includes('?') === true,
+      parsed: false, prompt: 'unparsed', tools: 'unparsed', streaming: 'unparsed', accepted: false, responseSent: false, replySent: false,
+    };
+
+    // Diagnostic retention bound only, not a product request allowance. Later
+    // requests still invalidate qualification, but retain no extra records.
+    proof.requests ??= [];
+
+    if (proof.requests.length < 2) proof.requests.push(diagnostic);
 
     proof.received = true;
 
@@ -50,15 +86,23 @@ export function messagesHandler(proof: MessagesProof, synthetic: string) {
 
       const input = JSON.parse(body) as { messages?: Array<{ role: string; content: unknown }>; tools?: unknown[]; stream?: boolean };
 
+      diagnostic.parsed = true;
+      diagnostic.prompt = promptClass(input?.messages);
+      diagnostic.tools = input && !Object.hasOwn(input, 'tools') ? 'absent' : Array.isArray(input?.tools) ? input.tools.length === 0 ? 'empty' : 'nonempty' : 'malformed';
+      diagnostic.streaming = input && !Object.hasOwn(input, 'stream') ? 'absent' : input?.stream === true ? 'yes' : input?.stream === false ? 'no' : 'malformed';
+
       proof.requestAccepted = request.method === 'POST' && request.url === '/v1/messages' && proof.authenticationMatches &&
         !proof.invalidated && Array.isArray(input.messages) && input.messages.length === 1 && input.messages[0]?.role === 'user' && fixedContent(input.messages[0].content) &&
         (input.tools === undefined || (Array.isArray(input.tools) && input.tools.length === 0)) &&
         (input.stream === undefined || typeof input.stream === 'boolean');
 
+      diagnostic.accepted = proof.requestAccepted;
+
       if (!proof.requestAccepted) {
         proof.invalidated = true;
         proof.replySent = false;
         response.writeHead(400); response.end();
+        diagnostic.responseSent = true;
 
         return;
       }
@@ -84,11 +128,15 @@ export function messagesHandler(proof: MessagesProof, synthetic: string) {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(message));
       }
+
+      diagnostic.responseSent = true;
+      diagnostic.replySent = true;
     } catch {
       proof.invalidated = true;
       proof.requestAccepted = false;
       proof.replySent = false;
       response.writeHead(400); response.end();
+      diagnostic.responseSent = true;
     }
   };
 }
