@@ -21,19 +21,38 @@ and types are available in source `contracts.ts` (the package does not emit .d.t
 ## Trusted in-process assembly
 
 `createPreviewDevelop({ workspace, agents, maxRounds? })` in `host.ts` combines
-actual `createPreviewWorkspace`, `createPreviewAgents` and `createDevelopWorkflow`.
-It returns `{ workflow }` for registration with an injected native drive. There
-are no replacement ports or offline defaults in this assembly. Matching absolute
-working directories are required before construction. No interface adjustment
-was needed: the three committed structural contracts are compatible.
+the result of `provisionPreviewWorkspace` with `createPreviewAgents` and
+`createDevelopWorkflow`. Its `workspace` parameter is the typed provisioner
+result, **not** a `PreviewHost` configuration. The assembly uses the already bound
+`workspace.workspace` directly: it never constructs an unpinned replacement or
+replaces its checks, environment or independent authority. It returns `{ workflow }`
+for registration with an injected native drive. Matching role/launch/pin working
+directories are required; input run and cwd, then prepared repo and base, are
+validated before any role turn. Provisioner results are trusted host objects,
+not serialized model inputs or a restart format.
+
+The provisioned implementer launch environment is the sole SDK environment source.
+An omitted `options.env` is populated; a supplied environment must match all keys
+and values exactly, and a supplied cwd must match. Conflicts reject at assembly,
+before role execution. The bound environment is detached and frozen, and SDK
+options are copied, so later mutation or replacement of caller options or launch
+environment cannot redirect implementation or interview launches. The external
+reviewer host's actual launch environment remains trusted provisioning's duty.
 
 ```ts
 import { createPreviewDevelop } from './host.js';
+import { provisionPreviewWorkspace } from '../../task-workspace/preview-provision.js';
 
-// Both objects come from trusted provisioning, never task/model inputs.
+// Host integration sketch: provisionTrustedRoles is supplied by deployment.
+// Trusted provisioning, never task/model inputs.
+const provisionedWorkspace = await provisionPreviewWorkspace(trustedWorkspaceInput);
+// Assembly binds SDK env/cwd from launches.implementer; supplied SDK settings
+// must match exactly (env may be omitted). Launch the external reviewer host
+// with launches.reviewer; the assembly does not spawn hosts.
+const provisionedRoles = await provisionTrustedRoles(provisionedWorkspace.launches);
 const { workflow } = createPreviewDevelop({
-  workspace: provisionedWorkspace, // PreviewHost: explicit checks, destination, verifyReview
-  agents: provisionedRoles,        // PreviewProvision: native sessions, models, query/host
+  workspace: provisionedWorkspace,
+  agents: provisionedRoles, // PreviewProvision: native sessions, models, query/host
 });
 // After claimSingleRun admission, register workflow with the caller's native drive.
 ```
@@ -41,8 +60,11 @@ const { workflow } = createPreviewDevelop({
 The workspace component verifies the complete ordered Git series, clean state,
 candidate tree, pinned base and local destination. It creates a detached squash
 with the same checked tree and publishes only to an unchecked-out destination
-branch using a locked local compare-and-swap. Worker HEAD preserves its original
-series. This is not a push, checkout of the destination, or force integration.
+private staging branch using a locked local compare-and-swap. The provisioner
+copies source objects into a private bare repository and creates a detached worker
+worktree. Worker HEAD preserves its original series. Source refs, objects, files
+and metadata remain unchanged. This is not a push, source branch update, checkout
+of the destination, or force integration.
 
 The agent component uses SDK MCP implementation submissions and independent
 Harness bridge review submissions. Role instances live across repairs; the worker,
@@ -53,7 +75,7 @@ so its existing lightweight dependency/packaging closure remains unchanged.
 
 ## Trusted-host integration still required
 
-1. Provision an exclusive credential-free local workspace, explicit checks and
+1. Call `provisionPreviewWorkspace` for an exclusive credential-free local workspace, explicit checks and
    an independent `verifyReview` authority. Do not replace authority verification
    with an agent-supplied boolean or an unconditional acceptance callback.
 2. Establish actual filesystem/process/network isolation and provision stable
@@ -119,20 +141,29 @@ integration argument/result substitution (detected after the attempted effect).
 The compiled package test runs outside the checkout through its bin symlink and
 checks fail-closed routing without creating runner storage.
 
-`host.test.ts` combines all three production components with actual disposable
-Git repos and the native runtime. Only conversation responses are controlled:
+`host.test.ts` calls the real provisioner and passes its result directly into the
+assembly, combining all production components with disposable Git repos and the
+native runtime. Ordinary implementation commits use exactly the returned SDK
+launch environment, with no fixture author identity or Git command overrides. Only conversation responses are controlled:
 implementation dispatches through a real linked MCP client/server and review
 through `createToolBridgeCore`, reusing the transport tests' public seams. No
 model/provider call is made. The first real edit passes positive-input checks;
 independent review inspects negative-input behavior and rejects it. Repair reuses
 the original role sessions, appends a commit and adds regression coverage. Exact
 squash approval is independently verified, then the local destination advances
-one commit while worker HEAD retains two. Both interviews assert that the native
+one commit on private staging while detached worker HEAD retains two; the complete
+source repository remains byte-identical. Both interviews assert that the native
 main step already completed. A second case denies independent authority and
 proves the destination stays at base despite an approving review submission.
+Mismatched role cwd, input run/workspace and provisioned base fail before roles.
+Additional regressions reject conflicting supplied SDK environments/cwd without
+any turn or Git mutation. Both omitted and matching SDK env cases execute ordinary
+commits after caller-owned launch/options mutation, with actual query options
+asserted against the original provisioned snapshot; both interviews and completed
+replay remain covered.
 
 Signal-driven reevaluation after all effectful steps proves zero new conversation
-turns/authority calls and byte-identical repo contents (including Git objects,
+turns/authority calls and byte-identical source and entire provisioned run (including Git objects,
 refs, reflogs and index). This qualifies completed-step replay, **not** recovery
 from a crash during a turn or between publication and journal persistence.
 Temporary repos are removed after each test. Set `WIRE_EVIDENCE` to an existing

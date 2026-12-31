@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ import { createToolBridgeCore } from '@tanstack/ai-sandbox';
 import { opencodeText } from '@tanstack/ai-opencode';
 import type { HarnessHost } from '@tanstack/ai-harness';
 import type { PreviewProvision } from '../../agent-transport/preview.js';
-import type { PreviewHost } from '../../task-workspace/preview.js';
+import { provisionPreviewWorkspace } from '../../task-workspace/preview-provision.js';
 import type { Candidate, Review } from './contracts.js';
 import { createPreviewDevelop } from './host.js';
 
@@ -40,10 +40,16 @@ async function files(root: string, prefix = ''): Promise<Record<string, string>>
   return result;
 }
 
-async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false) {
-  const cwd = await mkdtemp(join(process.env.WIRE_EVIDENCE ?? tmpdir(), 'wire-develop-git-'));
+async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false, omitSdkEnv = false) {
+  const root = await mkdtemp(join(process.env.WIRE_EVIDENCE ?? tmpdir(), 'wire-develop-git-'));
+  const source = join(root, 'source');
+  const runsRoot = join(root, 'runs');
 
-  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(source);
+  await mkdir(runsRoot, { mode: 0o700 });
+  let cwd = source;
+
+  t.after(() => rm(root, { recursive: true, force: true }));
   const git = async (...args: string[]) => (await exec('/usr/bin/git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', ...args], {
     cwd, env: { ...toolEnv, HOME: '/nonexistent-wire-test', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0',
       GIT_AUTHOR_NAME: 'Offline test', GIT_AUTHOR_EMAIL: 'offline@localhost', GIT_COMMITTER_NAME: 'Offline test', GIT_COMMITTER_EMAIL: 'offline@localhost' },
@@ -56,8 +62,8 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
   await git('commit', '-m', 'disposable baseline');
   const base = await git('rev-parse', 'HEAD');
 
-  await git('checkout', '-b', 'worker');
-  const input = { runId: 'combined-preview', workspace: cwd, task: 'Implement addition for positive and negative integers, with regression coverage' };
+  const sourceBefore = await files(source);
+  const runId = 'combined-preview';
   const commits: string[] = [];
   const candidates: string[] = [];
   const sessionIds: string[] = [];
@@ -65,8 +71,8 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
   const receipts = new Map<string, { candidate: Candidate; review: Review }>();
   const events: string[] = [];
   let mainRecorded = false;
-  const workspace: PreviewHost = {
-    cwd, repo: 'local/combined', destination: 'refs/heads/destination', env: toolEnv, localCredentialFree: true,
+  const workspace = await provisionPreviewWorkspace({
+    runId, source, runsRoot, base, repo: 'local/combined', tools: toolEnv, localCredentialFree: true,
     checks: [{ program: process.execPath, args: ['check.cjs'] }],
     async verifyReview(candidate, review) {
       calls.verify++;
@@ -75,18 +81,24 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
       assert.ok(receipt, 'only a completed independently dispatched approval has authority');
       assert.deepEqual(receipt, { candidate, review });
-      assert.equal(await git('rev-parse', 'destination'), base, 'no early integration');
+      assert.equal(await git('rev-parse', workspace.destination), base, 'no early integration');
 
       return !denyAuthority;
     },
-  };
+  });
+
+  cwd = workspace.cwd;
+  const input = { runId, workspace: cwd, task: 'Implement addition for positive and negative integers, with regression coverage' };
+  const workerGit = async (env: Record<string, string>, ...args: string[]) => (await exec('/usr/bin/git', args, { cwd, env })).stdout.trim();
+  const expectedImplementerEnv = structuredClone(workspace.launches.implementer.env);
   const provision: PreviewProvision = {
     isolation: 'established', cwd,
-    implementer: { sessionId: 'original-claude', model: 'explicit-offline-claude', options: { tools: [], settingSources: [] },
+    implementer: { sessionId: 'original-claude', model: 'explicit-offline-claude', options: { tools: [], settingSources: [], cwd: workspace.launches.implementer.cwd, ...(omitSdkEnv ? {} : { env: structuredClone(workspace.launches.implementer.env) }) },
       async *query({ prompt, options }) {
         sessionIds.push(options.resume!);
         assert.equal(options.cwd, cwd);
         assert.equal(options.model, 'explicit-offline-claude');
+        assert.deepEqual(options.env, expectedImplementerEnv, 'SDK environment is the captured provisioned launch, not caller options');
 
         if (options.resume === 'interview-claude') {
           assert.ok(mainRecorded);
@@ -115,8 +127,10 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
         if (calls.implement === 2) await writeFile(join(cwd, 'check.cjs'), positive + 'assert.equal(sum(-2, -3), -5);\n');
 
-        await git('add', 'sum.cjs', 'check.cjs');
-        await git('commit', '-m', `offline implementation ${calls.implement}`);
+        // Ordinary commits: exact provisioned launch environment, no identity overrides.
+        await workerGit(options.env!, 'add', 'sum.cjs', 'check.cjs');
+        await workerGit(options.env!, 'commit', '-m', `offline implementation ${calls.implement}`);
+        assert.equal(await git('show', '-s', '--format=%an <%ae>', 'HEAD'), 'Preview Implementer <preview-implementer@localhost>');
         commits.push(await git('rev-parse', 'HEAD'));
         const client = new Client({ name: 'combined-offline', version: '1' });
         const [a, b] = InMemoryTransport.createLinkedPair();
@@ -130,7 +144,7 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
           assert.equal(advertised.tools[0].name, 'submit_implementation');
           const submitted = await client.callTool({ name: 'submit_implementation', arguments: { ...binding,
-            result: { taskId: input.runId, changes: [{ repo: workspace.repo, base, commits: [...commits] }] },
+            result: { taskId: input.runId, changes: [{ repo: workspace.pin.repo, base, commits: [...commits] }] },
           }, _meta: { 'claudecode/toolUseId': `combined-${calls.implement}` } });
 
           assert.notEqual(submitted.isError, true);
@@ -140,7 +154,7 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
         yield { type: 'result', subtype: 'success', is_error: false, session_id: options.resume, result: 'Text is not the Changes result' };
       } },
-    reviewer: { sessionId: 'original-opencode', model: 'explicit-offline-opencode', adapter: opencodeText('explicit-offline-opencode', { directory: cwd }),
+    reviewer: { sessionId: 'original-opencode', model: 'explicit-offline-opencode', adapter: opencodeText('explicit-offline-opencode', { directory: workspace.launches.reviewer.cwd }),
       host: { async open(harness: any) {
         const interview = harness.name === 'preview-reviewer-interview';
 
@@ -161,7 +175,7 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
 
             if (interview) {
               assert.ok(mainRecorded);
-              assert.equal(await git('rev-parse', 'destination'), denyAuthority ? base : candidates[1]);
+              assert.equal(await git('rev-parse', workspace.destination), denyAuthority ? base : candidates[1]);
               calls.interview++;
               events.push('interview-reviewer');
 
@@ -180,10 +194,10 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
             assert.equal(await git('show', '-s', '--format=%P', candidate.commit), base);
             assert.equal(await git('rev-parse', `${candidate.commit}^{tree}`), await git('rev-parse', 'HEAD^{tree}'));
             assert.deepEqual(candidate.changes.changes[0].commits, commits);
-            assert.equal(await git('rev-parse', 'destination'), base);
+            assert.equal(await git('rev-parse', workspace.destination), base);
             candidates.push(candidate.commit);
             // Independent reviewer inspects the actual candidate behavior, not turn text.
-            const negative = (await exec(process.execPath, ['-e', "console.log(require('./sum.cjs')(-2,-3))"], { cwd, env: toolEnv })).stdout.trim();
+            const negative = (await exec(process.execPath, ['-e', "console.log(require('./sum.cjs')(-2,-3))"], { cwd: workspace.launches.reviewer.cwd, env: workspace.launches.reviewer.env })).stdout.trim();
 
             assert.equal(negative, calls.review === 1 ? '5' : '-5');
             const review: Review = { decision: calls.review === 1 ? 'revise' : 'approve', commit: candidate.commit,
@@ -228,7 +242,7 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
     } }) },
   } });
 
-  return { cwd, git, base, input, runtime, commits, candidates, calls, events, sessionIds, workspace, provision };
+  return { root, source, sourceBefore, cwd, git, base, input, runtime, commits, candidates, calls, events, sessionIds, workspace, provision };
 }
 
 test('combined native preview: real Git repair, typed submissions, exact squash fast-forward, separate interviews and effect-free replay', async t => {
@@ -244,14 +258,17 @@ test('combined native preview: real Git repair, typed submissions, exact squash 
   assert.deepEqual(f.sessionIds, ['original-claude', 'original-opencode', 'original-claude', 'original-opencode', 'interview-claude', 'interview-opencode']);
   assert.deepEqual(f.events, ['implement-1', 'review-1', 'implement-2', 'review-2', 'verify-review', 'record-main', 'interview-implementer', 'interview-reviewer']);
   assert.notEqual(f.candidates[0], f.candidates[1]);
-  assert.equal(await f.git('rev-parse', 'destination'), f.candidates[1]);
-  assert.equal(await f.git('show', '-s', '--format=%P', 'destination'), f.base);
-  assert.equal(await f.git('rev-list', '--count', `${f.base}..destination`), '1');
-  assert.equal(await f.git('rev-list', '--count', `${f.base}..worker`), '2');
-  assert.equal(await f.git('rev-parse', 'destination^{tree}'), await f.git('rev-parse', 'worker^{tree}'));
-  assert.equal(await f.git('show', 'destination:sum.cjs'), repaired.trim());
+  assert.equal(f.workspace.destination, `refs/heads/preview-staging/${f.input.runId}`);
+  assert.equal(await f.git('rev-parse', '--symbolic-full-name', 'HEAD'), 'HEAD', 'worker remains detached');
+  assert.equal(await f.git('rev-parse', f.workspace.destination), f.candidates[1]);
+  assert.equal(await f.git('show', '-s', '--format=%P', f.workspace.destination), f.base);
+  assert.equal(await f.git('rev-list', '--count', `${f.base}..${f.workspace.destination}`), '1');
+  assert.equal(await f.git('rev-list', '--count', `${f.base}..HEAD`), '2');
+  assert.equal(await f.git('rev-parse', `${f.workspace.destination}^{tree}`), await f.git('rev-parse', 'HEAD^{tree}'));
+  assert.equal(await f.git('show', `${f.workspace.destination}:sum.cjs`), repaired.trim());
   assert.equal(await f.git('status', '--porcelain'), '');
-  const beforeFiles = await files(f.cwd);
+  assert.deepEqual(await files(f.source), f.sourceBefore, 'source repo is untouched including metadata');
+  const beforeFiles = await files(f.root);
   const beforeCalls = structuredClone(f.calls);
   const beforeSessions = [...f.sessionIds];
   const resumed = await f.runtime.deliverSignal({ runId: f.input.runId, signalId: 'finish-once', name: 'finish', payload: {} });
@@ -263,17 +280,18 @@ test('combined native preview: real Git repair, typed submissions, exact squash 
   ] });
   assert.deepEqual(f.calls, beforeCalls, 'all completed native operations replay without new turns or authority calls');
   assert.deepEqual(f.sessionIds, beforeSessions);
-  assert.deepEqual(await files(f.cwd), beforeFiles, 'no worktree, ref, reflog, index or object mutations on replay');
+  assert.deepEqual(await files(f.root), beforeFiles, 'no worktree, ref, reflog, index or object mutations on replay');
 });
 
 test('combined host refuses publication without independent authority, records blocked main before interviews', async t => {
   const f = await fixture(t, true);
 
   assert.equal((await f.runtime.startRun({ workflowId: 'develop', runId: f.input.runId, input: f.input })).kind, 'paused');
-  assert.equal(await f.git('rev-parse', 'destination'), f.base);
+  assert.equal(await f.git('rev-parse', f.workspace.destination), f.base);
   assert.equal(f.calls.verify, 1);
   assert.equal(f.calls.interview, 2);
-  const before = await files(f.cwd);
+  assert.deepEqual(await files(f.source), f.sourceBefore);
+  const before = await files(f.root);
   const beforeCalls = structuredClone(f.calls);
   const resumed = await f.runtime.deliverSignal({ runId: f.input.runId, signalId: 'finish-blocked', name: 'finish', payload: {} });
   const output = resumed.run!.output as { main: { status: string; reason: string } };
@@ -282,7 +300,83 @@ test('combined host refuses publication without independent authority, records b
   assert.equal(output.main.status, 'blocked');
   assert.match(output.main.reason, /Unverified or stale review/);
   assert.deepEqual(f.calls, beforeCalls);
-  assert.deepEqual(await files(f.cwd), before);
+  assert.deepEqual(await files(f.root), before);
+});
+
+test('bound provisioning rejects changed run, workspace or base before role turns', async t => {
+  for (const mismatch of ['run', 'workspace', 'base'] as const) {
+    const f = await fixture(t);
+    const input = { ...f.input };
+
+    if (mismatch === 'run') input.runId = 'different-run';
+
+    if (mismatch === 'workspace') input.workspace = f.source;
+
+    const workspace = mismatch === 'base' ? { ...f.workspace, pin: { ...f.workspace.pin, base: '0'.repeat(40) } } : f.workspace;
+    const { workflow } = createPreviewDevelop({ workspace, agents: f.provision });
+    const runtime = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false,
+      workflows: { develop: { version: 'v1', load: async () => workflow } } });
+    const before = await files(f.root);
+    const result = await runtime.startRun({ workflowId: 'develop', runId: input.runId, input });
+    const output = result.run!.output as { main: { status: string; reason: string }; interviews: unknown[] };
+
+    assert.equal(result.kind, 'completed');
+    assert.equal(output.main.status, 'blocked');
+    assert.match(output.main.reason, /Provisioned .*mismatch/);
+    assert.deepEqual(output.interviews, []);
+    assert.equal(f.calls.implement, 0);
+    assert.equal(f.calls.openReview, 0);
+    assert.equal(f.calls.interview, 0);
+    assert.deepEqual(await files(f.root), before);
+  }
+});
+
+test('provisioned environment is captured for SDK turns and interviews even when env is omitted', async t => {
+  for (const omitSdkEnv of [false, true]) {
+    const f = await fixture(t, false, omitSdkEnv);
+
+    // Mutate both original sources after assembly: neither may alter SDK launch.
+    f.workspace.launches.implementer.env.HOME = '/different-run/home';
+    f.workspace.launches.implementer.env.TMPDIR = '/different-run/tmp';
+    f.provision.implementer.options.env = { HOME: '/caller/replacement' };
+    f.provision.implementer.options.cwd = '/caller/replacement';
+    const started = await f.runtime.startRun({ workflowId: 'develop', runId: f.input.runId, input: f.input });
+
+    assert.equal(started.kind, 'paused');
+    assert.equal(f.calls.implement, 2, 'ordinary commits succeeded using captured launch options');
+    assert.equal(f.calls.interview, 2);
+    const before = await files(f.root);
+    const calls = structuredClone(f.calls);
+    const result = await f.runtime.deliverSignal({ runId: f.input.runId, signalId: 'finish-env', name: 'finish', payload: {} });
+    const output = result.run!.output as { main: { status: string } };
+
+    assert.equal(result.kind, 'completed');
+    assert.equal(output.main.status, 'integrated');
+    assert.deepEqual(f.calls, calls);
+    assert.deepEqual(await files(f.root), before);
+    assert.deepEqual(await files(f.source), f.sourceBefore);
+  }
+});
+
+test('conflicting supplied SDK launch settings reject before roles or Git mutation', async t => {
+  const f = await fixture(t);
+  const before = await files(f.root);
+  const originalEnv = f.workspace.launches.implementer.env;
+  const options = f.provision.implementer.options;
+
+  for (const conflict of [
+    { env: { ...originalEnv, HOME: '/other-run/home' } },
+    { env: { ...originalEnv, EXTRA: 'unprovisioned' } },
+    { env: {} },
+    { cwd: '/other-run/workspace' },
+  ]) {
+    assert.throws(() => createPreviewDevelop({ workspace: f.workspace, agents: { ...f.provision,
+      implementer: { ...f.provision.implementer, options: { ...options, ...conflict } },
+    } }), /Conflicting implementer launch settings/);
+  }
+
+  assert.deepEqual(f.calls, { implement: 0, review: 0, openReview: 0, interview: 0, verify: 0 });
+  assert.deepEqual(await files(f.root), before);
 });
 
 test('assembly rejects mismatched provisioning without turns or Git effects', async t => {
@@ -291,6 +385,7 @@ test('assembly rejects mismatched provisioning without turns or Git effects', as
 
   assert.throws(() => createPreviewDevelop({ workspace: f.workspace, agents: { ...f.provision, cwd: '/different/repo' } }), /Matching trusted/);
   assert.throws(() => createPreviewDevelop(undefined as never), /Matching trusted/);
+  assert.throws(() => createPreviewDevelop({ workspace: { ...f.workspace, pin: { ...f.workspace.pin, cwd: '/different/repo' } }, agents: f.provision }), /Matching trusted/);
   assert.equal(f.calls.implement, 0);
   assert.equal(f.calls.review, 0);
   assert.deepEqual(await files(f.cwd), before);
