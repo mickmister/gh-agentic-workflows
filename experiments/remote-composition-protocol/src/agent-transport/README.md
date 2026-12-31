@@ -465,8 +465,9 @@ once. Orphaned, duplicate or reused result identities fail immediately, includin
 initial-operation results that previously could seed a stale continuation call. Native identity/evidence
 violations irreversibly invalidate the attempt, so later original-session traffic
 cannot repair a mixed-session exchange. IDs and transient parsed marker comparisons
-stay in memory, never diagnostic evidence. Replacement sessions, duplicate init,
-old terminal UUID, initial-operation acknowledgements, extra fields, duplicate or
+stay in memory, never diagnostic evidence. A second init is allowed only by the
+single continuation-boundary exception described below; it cannot qualify alone.
+All other duplicate init, replacement sessions, old terminal UUID, initial-operation acknowledgements, extra fields, duplicate or
 premature receipts and final-text-only success cannot qualify. Ordered fixed IPC
 stages are `active`, `interrupt-sent`, `interrupt-ack`, `terminal`, `continued`,
 `fresh-ack`, `qualified`. Only reconstructed labels cross the supervisor; raw SDK
@@ -531,8 +532,10 @@ weaken checks or infer identity from the MCP closure.
 Parent reports the approved SDK 0.2.44 / native CLI 2.1.237 attempt reached
 `active → interrupt-sent → interrupt-ack → terminal → continued → prompt-failed`
 with no `fresh-ack`. This establishes neither the cause nor successful continuation.
-No new live attempt was made here. Strict repeated-init, identity, freshness,
-causal receipt and exact-response checks remain unchanged; no retry or replay.
+That diagnostic increment made no live attempt. The later parent trace reached
+`control-input-sent → control-reject-repeat-init` and completed close. This now
+motivates only the narrow boundary compatibility below; identity, freshness,
+causal receipt and exact-response checks remain strict, with no retry or replay.
 
 `control-run.ts` shares the actual live control lifecycle with synthetic supervisor
 tests. `control-diagnostic.ts` owns a fixed label allowlist, reconstructed by
@@ -542,8 +545,23 @@ provider responses become diagnostic fields. Labels describe checks, not causes:
 * `control-native-init`, `control-native-ack-call`, `control-native-ack-result`
   indicate successful native observations. `control-input-sent` means the host
   input channel accepted continuation, **not** proof of native delivery.
-* `control-reject-repeat-init` identifies another system:init, including one in
-  the same session; it remains rejected, not silently treated as a new turn.
+* `control-native-reinit` identifies the single permitted second system:init:
+  it must be the next native observation after successful continuation input send,
+  have exactly the original session and a fresh valid native UUID, and precede
+  all continuation work, host dispatch or receipt. It preserves every existing
+  message/call/result ID and receipt state; it is not success or evidence of ack.
+  Re-init UUID syntax is exactly 8-4-4-4-12 hexadecimal digits with hyphens,
+  without whitespace, braces or compact alternatives (the SDK's Node crypto.UUID
+  representation). Uppercase and lowercase hex are equivalent identities: valid
+  UUIDs from every earlier observed message kind are stored canonically, not just
+  init UUIDs. Fresh valid uppercase UUIDs are accepted; case changes cannot make
+  an old UUID fresh. Other message variants retain their existing nonempty-ID
+  admission requirements, with valid UUID identities canonicalized as well.
+  The no-repeat path remains supported. `control-reject-reinit-session` identifies
+  a missing/conflicting session before boundary admission; `control-reject-reinit-uuid`
+  identifies a missing, malformed or stale UUID in an otherwise eligible window.
+  `control-reject-repeat-init` rejects premature, third or late init, even in the
+  original session. The window never reopens; input send failure never arms it.
   `control-reject-init-shape`, `control-reject-session`, `control-reject-subagent`
   and `control-reject-uuid` distinguish invalid init, identity/parent violations
   and malformed/reused UUIDs without exposing their values.
@@ -578,7 +596,13 @@ labels, not reinterpret a later cleanup result as continuation success. Runtime
 SDK failures remain generic; no exception-message matching or speculative fix.
 Raw SDK stdout/stderr remain discarded by the process-group supervisor.
 
-`control-trace.test.ts` sends synthetic repeated init, late initial result, mixed
+`control-trace.test.ts` exercises both no-repeat and valid boundary-reinit paths
+through the shared lifecycle and actual supervisor. Negative cases include missing
+or stale reinit UUID, malformed nonempty UUID, case-reused init/terminal UUID,
+mixed session, premature/third/late init, init after native
+call or host receipt, and init-only stream exhaustion. None can qualify. Probe
+regressions check input-send admission and that reinit does not reset ID history.
+The same supervisor tests also send synthetic late initial result, mixed
 session, UUID reuse, payload shape, contradictory response, iterator failure/end,
 interrupt failure and close failure through the **actual supervisor**, requiring
 fixed received labels and failed status. A successful synthetic control captures

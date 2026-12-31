@@ -6,7 +6,13 @@ import { containedProbe } from './containment.js';
 import type { ProbeDiagnostic } from './diagnostics.js';
 
 const cases = [
-  ['repeat-init', 'control-reject-repeat-init'], ['session', 'control-reject-session'],
+  ['reinit-malformed', 'control-reject-reinit-uuid'], ['reinit-case-reused', 'control-reject-reinit-uuid'],
+  ['reinit-terminal-reused', 'control-reject-reinit-uuid'],
+  ['reinit-missing', 'control-reject-reinit-uuid'], ['reinit-stale', 'control-reject-reinit-uuid'],
+  ['reinit-mixed', 'control-reject-reinit-session'], ['reinit-third', 'control-reject-repeat-init'],
+  ['reinit-late', 'control-reject-repeat-init'], ['reinit-host-first', 'control-reject-repeat-init'],
+  ['init-after-call', 'control-reject-repeat-init'], ['reinit-premature', 'control-reject-repeat-init'],
+  ['reinit-only', 'control-stream-ended'], ['session', 'control-reject-session'],
   ['uuid', 'control-reject-uuid'], ['shape', 'control-reject-message-shape'],
   ['late-result', 'control-reject-late-result'], ['response', 'control-reject-response-content'],
   ['stream-failed', 'control-stream-failed'], ['stream-ended', 'control-stream-ended'],
@@ -26,12 +32,33 @@ test('actual supervisor receives fixed invariant/lifecycle labels and preserves 
     assert.ok(!JSON.stringify(events).includes('SYNTHETIC_CONTROL_PRIVATE_SENTINEL'));
     assert.ok(events.every(event => Object.keys(event).every(key => key === 'stage' || key === 'failure')));
 
-    if (!['interrupt-failed', 'stream-failed-before-active'].includes(mode)) {
+    if (!['interrupt-failed', 'stream-failed-before-active', 'reinit-premature'].includes(mode)) {
       const stages = events.map(event => event.stage);
 
       assert.ok(stages.indexOf('terminal') < stages.indexOf('continued'));
       assert.ok(stages.indexOf('continued') < stages.indexOf('control-input-sent'));
     }
+  }
+});
+
+test('supervised continuation re-init qualifies only with all fresh acknowledgement evidence; no-repeat path preserved', async () => {
+  for (const mode of ['success', 'reinit-success']) {
+    const events: ProbeDiagnostic[] = [];
+    const success = await containedProbe(new URL('./control-trace-fixture.ts', import.meta.url), [mode], process.cwd(), {}, event => events.push(event), 10_000);
+    const stages = events.map(event => event.stage);
+
+    assert.equal(success, true, mode);
+    assert.equal(stages.filter(stage => stage === 'control-native-reinit').length, mode === 'success' ? 0 : 1);
+
+    if (mode === 'reinit-success') {
+      assert.ok(stages.indexOf('control-input-sent') < stages.indexOf('control-native-reinit'));
+      assert.ok(stages.indexOf('control-native-reinit') < stages.indexOf('control-native-ack-call'));
+    }
+
+    assert.ok(stages.includes('fresh-ack'));
+    assert.ok(stages.includes('control-native-ack-result'));
+    assert.ok(stages.includes('qualified'));
+    assert.ok(!JSON.stringify(events).includes('SYNTHETIC_CONTROL_PRIVATE_SENTINEL'));
   }
 });
 

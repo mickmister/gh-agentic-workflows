@@ -4,6 +4,10 @@ import { z } from 'zod/v3';
 import type { ControlDiagnosticStage } from './control-diagnostic.js';
 
 export type ControlStage = ControlDiagnosticStage | 'active' | 'interrupt-sent' | 'interrupt-ack' | 'terminal' | 'continued' | 'fresh-ack' | 'qualified';
+// Node crypto.UUID / SDK native representation: hyphenated 8-4-4-4-12 hex.
+const nativeUuid = (id: string) => id.length === 36 && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+// Preserve opaque legacy IDs exactly; valid UUID spellings share one identity.
+const messageIdentity = (id: string) => nativeUuid(id) ? id.toLowerCase() : id;
 const ackSchema = z.object({ marker: z.string().min(1).max(200) }).strict();
 
 /** Single-use, harmless probe. Not a general control or retry mechanism. */
@@ -12,6 +16,10 @@ export class ControlProbe {
   private phase: 'initial' | 'active' | 'interrupting' | 'acked' | 'terminal' | 'continued' | 'done' = 'initial';
   private firstResult?: string;
   private initialized = false;
+  private continuationSent = false;
+  private continuationWork = false;
+  private reinitWindow = false;
+  private reinitialized = false;
   private invalid = false;
   private readonly messageIds = new Set<string>();
   private readonly toolIds = new Set<string>();
@@ -26,7 +34,22 @@ export class ControlProbe {
   readonly active = new Promise<void>(resolve => { this.signalActive = resolve; });
   private readonly barrier = new Promise<void>(resolve => { this.releaseBarrier = resolve; });
   constructor(private marker: string, private emit: (stage: ControlStage) => void) {}
-  diagnostic(stage: ControlDiagnosticStage) { this.emit(stage); }
+  diagnostic(stage: ControlDiagnosticStage) {
+    if (stage === 'control-host-dispatch') {
+      this.reinitWindow = false;
+
+      if (this.phase === 'continued') this.continuationWork = true;
+    }
+
+    this.emit(stage);
+  }
+  continuationInputSent() {
+    if (this.invalid || this.phase !== 'continued' || this.continuationSent || this.continuationWork || this.hostReceipt || this.ackCall) this.reject('control-reject-admission');
+
+    this.continuationSent = true;
+    this.reinitWindow = true;
+    this.emit('control-input-sent');
+  }
   private reject(stage: ControlDiagnosticStage): never {
     this.emit(stage);
 
@@ -62,6 +85,7 @@ export class ControlProbe {
 
     // MCP callbacks carry no native conversation/call identity. This receipt alone
     // is insufficient: observe() independently requires the native call + result.
+    this.reinitWindow = false;
     this.hostReceipt = true;
     // This exact response is also returned through the MCP bridge. Native result
     // evidence must match it, not merely omit an error flag.
@@ -88,15 +112,29 @@ export class ControlProbe {
 
     if (this.phase === 'done') this.reject('control-reject-after-terminal');
 
-    if (m.type === 'system' && m.subtype === 'init') {
-      if (this.initialized) this.reject('control-reject-repeat-init');
+    const repeatedInit = this.initialized && m.type === 'system' && m.subtype === 'init';
 
+    if (repeatedInit) {
+      // Compare identity before boundary admission: a replacement is never a
+      // compatible re-init, even when it arrives in the eligible window.
+      if (m.session_id !== this.session) this.reject('control-reject-reinit-session');
+
+      if (this.phase !== 'continued' || !this.continuationSent || !this.reinitWindow || this.reinitialized
+        || this.hostReceipt || this.ackCall || this.ackResult) this.reject('control-reject-repeat-init');
+
+      if (typeof m.uuid !== 'string' || !nativeUuid(m.uuid) || this.messageIds.has(messageIdentity(m.uuid))) this.reject('control-reject-reinit-uuid');
+    } else if (m.type === 'system' && m.subtype === 'init') {
       if (typeof m.session_id !== 'string' || !m.session_id.trim()) this.reject('control-reject-init-shape');
 
       this.initialized = true;
       this.session = m.session_id;
       this.emit('control-native-init');
     }
+
+    // Only the very next native observation is eligible; no later reopening.
+    this.reinitWindow = false;
+
+    if (this.phase === 'continued') this.continuationWork = true;
 
     // All public SDK message variants carry session_id. Never ignore an
     // intermediate identity, even on an otherwise unused message variant.
@@ -106,9 +144,14 @@ export class ControlProbe {
       || ((m.type === 'assistant' || m.type === 'user') && m.parent_tool_use_id !== null)) this.reject('control-reject-subagent');
 
     if ('uuid' in m) {
-      if (typeof m.uuid !== 'string' || !m.uuid.trim() || this.messageIds.has(m.uuid)) this.reject('control-reject-uuid');
+      if (typeof m.uuid !== 'string' || !m.uuid.trim() || this.messageIds.has(messageIdentity(m.uuid))) this.reject('control-reject-uuid');
 
-      this.messageIds.add(m.uuid);
+      this.messageIds.add(messageIdentity(m.uuid));
+    }
+
+    if (repeatedInit) {
+      this.reinitialized = true;
+      this.emit('control-native-reinit');
     }
 
     if (m.type === 'assistant' || m.type === 'user') {

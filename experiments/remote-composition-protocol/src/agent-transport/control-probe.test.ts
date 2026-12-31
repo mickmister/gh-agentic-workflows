@@ -256,6 +256,83 @@ test('native response must match successful host acknowledgement: rejected, abse
   }
 });
 
+test('boundary re-init cannot precede input success or erase prior message/call identities', async () => {
+  const unsent = await continued();
+
+  assert.throws(() => unsent.observe({ ...init, uuid: 'boundary' }));
+  assert.throws(() => unsent.continuationInputSent());
+
+  for (const uuid of [undefined, '', ' ', 'first', 'not-a-uuid', 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\n',
+    'aaaaaaaabbbb4ccc8dddeeeeeeeeeeee', '{aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee}', 42]) {
+    const probe = await continued();
+
+    probe.continuationInputSent();
+    assert.throws(() => probe.observe({ ...init, uuid }));
+    assert.throws(() => probe.observe(final));
+  }
+
+  const observedBeforeSend = await continued();
+
+  observedBeforeSend.observe({ type: 'system', subtype: 'status', session_id: 'original', uuid: 'status' });
+  assert.throws(() => observedBeforeSend.continuationInputSent());
+  const retained = await continued();
+
+  retained.continuationInputSent();
+  retained.observe({ ...init, uuid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' });
+  assert.throws(() => retained.observe({ ...call, uuid: 'first' }));
+  assert.throws(() => retained.observe(final));
+  const dispatched = await continued();
+
+  dispatched.continuationInputSent();
+  dispatched.diagnostic('control-host-dispatch');
+  assert.throws(() => dispatched.observe({ ...init, uuid: 'boundary' }));
+});
+
+test('re-init UUID identity is case-insensitive across every earlier native message kind', async () => {
+  const priorUuid = 'abcdefab-1234-4567-89ab-abcdefabcdef';
+  const freshUuid = 'fedcbafe-4321-4765-8abc-fedcbafedcba';
+
+  for (const kind of ['init', 'status', 'assistant', 'user', 'result']) {
+    for (const priorUpper of [false, true]) {
+      const stages: string[] = [];
+      const probe = new ControlProbe('fresh', stage => stages.push(stage));
+      const uuid = priorUpper ? priorUuid.toUpperCase() : priorUuid;
+
+      probe.observe({ ...init, uuid: kind === 'init' ? uuid : 'initial' });
+
+      if (kind === 'status') probe.observe({ type: 'system', subtype: 'status', session_id: 'original', uuid });
+
+      if (kind === 'assistant' || kind === 'user') probe.observe({ type: kind, session_id: 'original', parent_tool_use_id: null,
+        uuid, message: { role: kind, content: [] } });
+
+      const holding = probe.hold('initial', {});
+
+      await probe.active;
+      probe.interruptSent();
+      probe.interruptAck();
+      await holding;
+      probe.observe({ ...result, uuid: kind === 'result' ? uuid : 'first' });
+      probe.continue();
+      probe.continuationInputSent();
+      assert.throws(() => probe.observe({ ...init, uuid: priorUpper ? priorUuid : priorUuid.toUpperCase() }));
+      assert.equal(stages.at(-1), 'control-reject-reinit-uuid', kind);
+      assert.throws(() => probe.observe({ ...init, uuid: freshUuid }));
+      assert.throws(() => probe.observe(final));
+    }
+  }
+
+  for (const uuid of [freshUuid, freshUuid.toUpperCase()]) {
+    const probe = await continued();
+
+    probe.continuationInputSent();
+    probe.observe({ ...init, uuid });
+    probe.observe(call);
+    probe.acknowledge('continuation', { marker: 'fresh' });
+    probe.observe(receipt);
+    assert.equal(probe.observe(final), 'qualified');
+  }
+});
+
 test('new IPC stages reconstruct labels only, never payloads or identities', () => {
   for (const stage of ['active', 'interrupt-sent', 'interrupt-ack', 'terminal', 'continued', 'fresh-ack', 'qualified']) {
     assert.deepEqual(safeDiagnostic({ stage, marker: 'secret', session_id: 'private', result: 'private' }), { stage });

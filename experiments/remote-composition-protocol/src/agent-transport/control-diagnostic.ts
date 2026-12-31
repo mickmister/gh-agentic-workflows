@@ -10,6 +10,7 @@ export const controlDiagnosticStages = [
   'control-reject-missing-host', 'control-reject-missing-call', 'control-reject-missing-result',
   'control-reject-final', 'control-reject-host-ack',
   'control-host-dispatch', 'control-host-tool-failed', 'control-permission-denied',
+  'control-reject-reinit-session', 'control-reject-reinit-uuid', 'control-native-reinit',
   'control-native-init', 'control-native-ack-call', 'control-native-ack-result',
   'control-input-sent', 'control-stream-ended', 'control-stream-failed',
   'control-interrupt-failed', 'control-input-failed', 'control-close-start',

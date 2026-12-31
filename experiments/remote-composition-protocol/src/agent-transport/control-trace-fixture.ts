@@ -9,7 +9,9 @@ const emit = (stage: ControlStage) => { process.send?.({ stage, raw: sentinel, s
 
 const probe = new ControlProbe(sentinel, emit);
 const input = new ControlInput();
-const initialResult = { type: 'result', subtype: 'success', is_error: false, session_id: sentinel, uuid: 'first', result: '' };
+const initUuid = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const reinitUuid = '11111111-2222-4333-8444-555555555555';
+const initialResult = { type: 'result', subtype: 'success', is_error: false, session_id: sentinel, uuid: 'abcdefab-1234-4567-89ab-abcdefabcdef', result: '' };
 let interrupted!: () => void;
 const ack = new Promise<void>(resolve => { interrupted = resolve; });
 let closed = false;
@@ -25,13 +27,17 @@ const stream = {
 
  if (mode === 'close-failed') throw Error(sentinel); },
   async *[Symbol.asyncIterator]() {
-    yield { type: 'system', subtype: 'init', session_id: sentinel };
+    yield { type: 'system', subtype: 'init', session_id: sentinel, uuid: initUuid };
 
     if (mode === 'stream-failed-before-active') throw Error(sentinel);
 
     if (mode === 'late-result') {
       yield { type: 'assistant', session_id: sentinel, parent_tool_use_id: null, uuid: 'old-call',
         message: { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'mcp__control__hold_active', input: {} }] } };
+    }
+
+    if (mode === 'reinit-premature') {
+      yield { type: 'system', subtype: 'init', session_id: sentinel, uuid: reinitUuid };
     }
 
     const holding = probe.hold('initial', {});
@@ -51,9 +57,23 @@ const stream = {
 
     if (mode === 'stream-ended' || mode === 'close-failed') return;
 
-    if (mode === 'repeat-init') { yield { type: 'system', subtype: 'init', session_id: sentinel };
+    if (mode.startsWith('reinit-') && mode !== 'reinit-premature') {
+      if (mode === 'reinit-late') yield { type: 'system', subtype: 'status', session_id: sentinel, uuid: 'status' };
 
- return; }
+      if (mode === 'reinit-host-first') probe.acknowledge('continuation', { marker: sentinel });
+
+      const uuid = mode === 'reinit-stale' ? initUuid
+        : mode === 'reinit-case-reused' ? initUuid.toUpperCase()
+        : mode === 'reinit-terminal-reused' ? initialResult.uuid.toUpperCase()
+        : mode === 'reinit-malformed' ? 'not-a-uuid' : reinitUuid;
+
+      yield { type: 'system', subtype: 'init', session_id: mode === 'reinit-mixed' ? 'replacement' : sentinel,
+        ...(mode !== 'reinit-missing' ? { uuid } : {}) };
+
+      if (mode === 'reinit-third') yield { type: 'system', subtype: 'init', session_id: sentinel, uuid: '22222222-3333-4444-8555-666666666666' };
+
+      if (mode === 'reinit-only') return;
+    }
 
     if (mode === 'session') { yield { type: 'system', subtype: 'status', session_id: 'replacement' };
 
@@ -77,6 +97,9 @@ const stream = {
 
     yield { type: 'assistant', session_id: sentinel, parent_tool_use_id: null, uuid: 'call',
       message: { role: 'assistant', content: [{ type: 'tool_use', id: 'ack', name: 'mcp__control__acknowledge_control', input: { marker: sentinel } }] } };
+
+    if (mode === 'init-after-call') yield { type: 'system', subtype: 'init', session_id: sentinel, uuid: reinitUuid };
+
     const response = probe.acknowledge('continuation', { marker: sentinel });
 
     yield { type: 'user', session_id: sentinel, parent_tool_use_id: null, uuid: 'receipt',

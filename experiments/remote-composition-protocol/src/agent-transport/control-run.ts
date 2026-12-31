@@ -60,7 +60,7 @@ export async function runControl(stream: AsyncIterable<unknown> & { interrupt():
 
         try {
           input.send(message);
-          emit('control-input-sent');
+          probe.continuationInputSent();
         } catch {
           emit('control-input-failed');
 
