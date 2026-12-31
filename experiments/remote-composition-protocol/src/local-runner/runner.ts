@@ -47,6 +47,7 @@ async function withStore<T>(home: string, action: (store: ReturnType<typeof crea
 
   try {
     await lock.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+
     if (external) {
       const pinPath = join(home, 'workflow-pin.json');
       let pin: string;
