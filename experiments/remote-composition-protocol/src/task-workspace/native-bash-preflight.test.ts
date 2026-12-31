@@ -4,7 +4,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CanaryDiagnostics } from './canary-diagnostics.js';
-import { BashCanaryProtocol, messageEvents } from './native-bash-preflight.js';
+import { containedWorker } from './canary-worker-host.js';
+import { BashCanaryProtocol, classifyCanaryRequest, messageEvents } from './native-bash-preflight.js';
 
 const request = { messages: [{ role: 'user', content: 'fixed probe' }] };
 const result = (probe: BashCanaryProtocol, content: string) => ({ messages: [
@@ -174,6 +175,141 @@ test('actual canary entry point fails at guard with fixed diagnostics and empty 
   assert.equal(receipt.diagnostics.stage, 'guard');
   assert.ok(Object.entries(receipt.diagnostics).every(([key, value]) => key === 'stage' || value === false));
   assert.deepEqual(Object.keys(receipt).sort(), ['diagnostics', 'probeFailed', 'realCredentialQualified']);
+});
+
+test('known request categories never silently admit auxiliary or unknown traffic', () => {
+  for (const [method, route, flag, accepted] of [
+    ['POST', '/v1/messages?beta=true', 'endpointMessages', true],
+    ['GET', '/v1/messages', 'endpointMessages', false],
+    ['POST', '/v1/messages/count_tokens', 'endpointCountTokens', false],
+    ['POST', '/api/event_logging/batch', 'endpointEventLogging', false],
+    ['GET', '/api/oauth/usage', 'endpointOAuthUsage', false],
+    ['DELETE', '/arbitrary-private-path', 'endpointUnknown', false],
+  ] as const) {
+    const diagnostics = new CanaryDiagnostics();
+
+    assert.equal(classifyCanaryRequest(method, route, diagnostics), accepted);
+    assert.equal(diagnostics.receipt()[flag], true);
+    assert.equal(JSON.stringify(diagnostics.receipt()).includes(route), false);
+  }
+});
+
+test('raw request targets reject normalization aliases and malformed queries', () => {
+  for (const route of [
+    '/unexpected/../v1/messages', '/aux/%2e%2e/v1/messages', '//other.invalid/v1/messages',
+    'http://other.invalid/v1/messages', '/v1/./messages', '/v1/%6dessages', '/v1/messages/',
+    '/v1/messages#fragment', '/v1/messages?bad=%', '/v1/messages?bad=%0x',
+    '/v1/messages\n', '/v1/messages?beta=true\n', '/v1/messages?bad=space here', '/v1/messages?bad=\\r\\n', '/v1/messages?bad=\\\\', '',
+  ]) {
+    const diagnostics = new CanaryDiagnostics();
+
+    assert.equal(classifyCanaryRequest('POST', route, diagnostics), false, JSON.stringify(route));
+    assert.equal(diagnostics.receipt().endpointUnknown, true);
+  }
+
+  for (const route of ['/v1/messages', '/v1/messages?', '/v1/messages?beta=true&tag=a%20b']) {
+    assert.equal(classifyCanaryRequest('POST', route, new CanaryDiagnostics()), true);
+  }
+});
+
+test('IPC rejects coercible stages, merged keys, duplicates and exit disagreement through real child processes', async () => {
+  const diagnostics = new CanaryDiagnostics();
+
+  diagnostics.fail('guard');
+
+  const valid = diagnostics.outcome(false);
+  const merged = JSON.parse(JSON.stringify(valid));
+  const keys = Object.keys(merged.diagnostics).sort().filter(key => key !== 'stage');
+
+  merged.diagnostics[`${keys[0]},${keys[1]}`] = false;
+  delete merged.diagnostics[keys[0]];
+  delete merged.diagnostics[keys[1]];
+
+  const cases = [
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, stage: ['guard'] } }, status: 1 },
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, stage: null } }, status: 1 },
+    { receipt: merged, status: 1 },
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, methodPost: 0 } }, status: 1 },
+    { receipt: { ...valid, diagnostics: { ...valid.diagnostics, extra: false } }, status: 1 },
+    { receipt: { diagnostics: valid.diagnostics, 'probeFailed,realCredentialQualified': false }, status: 1 },
+    { receipt: [valid], status: 1 },
+    { receipt: { ...valid, probeFailed: 'true' }, status: 1 },
+    { receipt: valid, status: 0 },
+    { receipt: valid, status: 1, duplicate: true },
+    { receipt: { nativeBashRan: true, syntheticOAuthPresent: false, realCredentialQualified: false,
+      diagnostics: { ...valid.diagnostics, stage: 'complete' } }, status: 1 },
+  ];
+
+  for (const entry of cases) {
+    const receipt = await containedWorker(['--eval', `
+      process.send(${JSON.stringify(entry.receipt)});
+      ${entry.duplicate ? `process.send(${JSON.stringify(entry.receipt)});` : ''}
+      process.exitCode = ${entry.status};
+    `], { PATH: '/usr/bin:/bin', HOME: '/nonexistent' });
+
+    assert.equal(receipt.diagnostics.stage, 'worker-boundary');
+    assert.equal('probeFailed' in receipt, true);
+  }
+});
+
+test('valid success receipt survives real IPC with canonical field order', async () => {
+  const diagnostics = new CanaryDiagnostics();
+
+  diagnostics.terminal(true);
+
+  const expected = diagnostics.outcome(false);
+  const shuffled = Object.fromEntries(Object.entries(expected).reverse());
+  const receipt = await containedWorker(['--eval', `process.send(${JSON.stringify(shuffled)});`], {
+    PATH: '/usr/bin:/bin', HOME: '/nonexistent',
+  });
+
+  assert.deepEqual(receipt, expected);
+  assert.equal(JSON.stringify(receipt), JSON.stringify(expected));
+});
+
+test('outer process captures only canonical receipt despite delayed worker stdout and stderr', () => {
+  const diagnostics = new CanaryDiagnostics();
+
+  diagnostics.fail('guard');
+
+  const expected = diagnostics.outcome(false);
+  const launcher = fileURLToPath(new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url));
+  const host = new URL('./canary-worker-host.ts', import.meta.url).href;
+  const worker = `process.send(${JSON.stringify(expected)}); setTimeout(() => {
+    console.log('synthetic-delayed-stdout'); console.error('synthetic-delayed-stderr'); process.exitCode = 1;
+  }, 30);`;
+  const outer = spawnSync(process.execPath, ['--import', launcher, '--input-type=module', '--eval', `
+    import { containedWorker } from ${JSON.stringify(host)};
+    const receipt = await containedWorker(['--eval', ${JSON.stringify(worker)}], { PATH: '/usr/bin:/bin', HOME: '/nonexistent' });
+    console.log(JSON.stringify(receipt));
+    process.exitCode = 'probeFailed' in receipt ? 1 : 0;
+  `], { env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+  assert.equal(outer.status, 1);
+  assert.equal(outer.stderr, '');
+  assert.deepEqual(JSON.parse(outer.stdout), expected);
+  assert.equal(outer.stdout, `${JSON.stringify(expected)}\n`);
+});
+
+test('contained worker discards real delayed stdout/stderr and rejects arbitrary IPC payloads', async () => {
+  const diagnostics = new CanaryDiagnostics();
+
+  diagnostics.fail('guard');
+
+  const expected = diagnostics.outcome(false);
+  const env = { PATH: '/usr/bin:/bin', HOME: '/nonexistent' };
+  const receipt = await containedWorker(['--eval', `
+    process.send(${JSON.stringify(expected)});
+    setTimeout(() => { console.log('synthetic-raw-output'); console.error('synthetic-delayed-stderr'); process.exitCode=1; }, 20);
+  `], env);
+
+  assert.deepEqual(receipt, expected);
+
+  const rejected = await containedWorker(['--eval', "process.send({raw:'synthetic-private-payload'});"], env);
+
+  assert.equal((rejected.diagnostics as { stage: string }).stage, 'worker-boundary');
+  assert.equal('probeFailed' in rejected, true);
+  assert.equal(JSON.stringify(rejected).includes('synthetic-private-payload'), false);
 });
 
 test('stub SSE frames reconstruct a tool command without changing shell quoting', () => {

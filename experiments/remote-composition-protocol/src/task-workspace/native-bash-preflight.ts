@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, lstat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, lstat, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { query } from '@anthropic-ai/claude-agent-sdk';
-import { isolatedSdkRuntime } from '../agent-transport/claude-sdk.js';
+import { launchCanaryWorker } from './canary-worker-host.js';
 import { runtimeEnvironment } from './runtime.js';
 import { CanaryDiagnostics } from './canary-diagnostics.js';
 
@@ -110,12 +109,40 @@ export function messageEvents(content: Record<string, unknown>[], stopReason: st
   return events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
 }
 
+/** Fixed categories only; recognizing a route does not admit it. */
+export function classifyCanaryRequest(method: string | undefined, url: string | undefined, diagnostics: CanaryDiagnostics) {
+  diagnostics.mark(method === 'POST' ? 'methodPost' : method === 'GET' ? 'methodGet' : 'methodOther');
+
+  // Inspect raw origin-form bytes: URL parsing would erase dot segments and authorities.
+  // Only an RFC 3986 query suffix (including valid percent escapes) may be discarded.
+  const target = /^(\/[^?#]*)(?:\?((?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*))?$/.exec(url ?? '');
+  const pathname = target?.[0] === url ? target?.[1] : undefined;
+  const category = pathname === '/v1/messages' ? 'endpointMessages'
+    : pathname === '/v1/messages/count_tokens' ? 'endpointCountTokens'
+    : pathname === '/api/event_logging/batch' ? 'endpointEventLogging'
+    : pathname === '/api/oauth/usage' ? 'endpointOAuthUsage' : 'endpointUnknown';
+
+  diagnostics.mark(category);
+
+  return method === 'POST' && category === 'endpointMessages';
+}
+
 /** Parent-only synthetic CLI run. Real credential gate in claude-qualification.ts is untouched. */
 async function runNativeBashPreflight(diagnostics: CanaryDiagnostics) {
   diagnostics.stage('guard');
   assert.equal(process.env.TASK_WORKSPACE_NATIVE_CANARY, 'disposable-network-none');
   assert.equal(process.platform, 'linux');
   await lstat('/.dockerenv');
+  assert.ok(process.send);
+
+  for (const key of ['HOME', 'CLAUDE_CONFIG_DIR']) {
+    const directory = process.env[key];
+
+    assert.ok(directory?.startsWith('/tmp/canary-worker-'));
+    assert.equal(await realpath(directory!), directory);
+    assert.equal((await lstat(directory!)).mode & 0o077, 0);
+    await access(directory!, 2);
+  }
 
   diagnostics.stage('temporary-state');
 
@@ -129,8 +156,7 @@ async function runNativeBashPreflight(diagnostics: CanaryDiagnostics) {
     try {
       diagnostics.mark('requestSeen');
       diagnostics.stage('request-class');
-      assert.equal(request.method, 'POST');
-      assert.equal(new URL(request.url!, 'http://127.0.0.1').pathname, '/v1/messages');
+      assert.equal(classifyCanaryRequest(request.method, request.url, diagnostics), true);
 
       diagnostics.mark('requestClassAccepted');
       diagnostics.stage('request-body');
@@ -186,6 +212,10 @@ async function runNativeBashPreflight(diagnostics: CanaryDiagnostics) {
 
     diagnostics.mark('listenerReady');
     diagnostics.stage('sdk-start');
+
+    // Worker host constructs writable private HOME/config before this import.
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    const { isolatedSdkRuntime } = await import('../agent-transport/claude-sdk.js');
 
     const stream = query({ prompt: 'Execute the single provided Bash probe, then finish.', options: isolatedSdkRuntime({
       cwd: path.join(root, 'cwd'), pathToClaudeCodeExecutable: executable,
@@ -255,9 +285,21 @@ export async function nativeBashPreflight() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const receipt = await nativeBashPreflight();
+  if (process.argv[2] === '--contained-canary-worker' && process.send) {
+    const receipt = await nativeBashPreflight();
 
-  console.log(JSON.stringify(receipt));
+    process.send(receipt, () => process.disconnect());
+    process.exitCode = 'probeFailed' in receipt ? 1 : 0;
+  } else {
+    const receipt = await launchCanaryWorker().catch(() => {
+      const diagnostics = new CanaryDiagnostics();
 
-  if ('probeFailed' in receipt) process.exitCode = 1;
+      diagnostics.fail('worker-boundary');
+
+      return diagnostics.outcome(false);
+    });
+
+    console.log(JSON.stringify(receipt));
+    process.exitCode = 'probeFailed' in receipt ? 1 : 0;
+  }
 }

@@ -1,12 +1,15 @@
 /** Closed vocabulary only: never accept runtime strings, payloads or errors. */
 export type CanaryStage = 'guard' | 'temporary-state' | 'version' | 'listener' | 'sdk-start'
   | 'request-class' | 'request-body' | 'protocol' | 'permission-dispatch' | 'tool-response'
-  | 'native-result' | 'filesystem-match' | 'cleanup' | 'complete';
+  | 'native-result' | 'filesystem-match' | 'cleanup' | 'complete' | 'worker-boundary';
 
 export class CanaryDiagnostics {
   private current: CanaryStage = 'guard';
   private first?: CanaryStage;
   private flags = {
+    methodPost: false, methodGet: false, methodOther: false,
+    endpointMessages: false, endpointCountTokens: false, endpointEventLogging: false,
+    endpointOAuthUsage: false, endpointUnknown: false,
     versionMatched: false, listenerReady: false, requestSeen: false, requestClassAccepted: false,
     streamingRequested: false, jsonRequested: false, permissionDispatched: false,
     permissionAdmitted: false, toolResponseAccepted: false, nativeInitSeen: false,

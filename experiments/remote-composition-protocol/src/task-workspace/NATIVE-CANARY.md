@@ -57,6 +57,58 @@ session IDs, model logs or error objects are emitted. The CLI's stderr is ignore
 its stdout is consumed privately by the SDK. Session persistence is disabled and
 all private files are removed after completion (container removal is the backstop).
 
+## Boundary corrections (observe-m2a)
+
+Request classification now compares exact raw origin-form paths, without URL
+normalization. Only a syntactically valid RFC 3986 query suffix may be discarded;
+fragments, invalid percent escapes, raw whitespace, authority-form targets,
+dot-segment aliases and encoded path aliases cannot become Messages traffic.
+Auxiliary categories remain rejected, and arbitrary target strings are not retained.
+
+Worker IPC validation now requires a non-array record, exact own-key counts and
+membership, primitive allowlisted string stage and primitive boolean flags.
+Receipt discriminants, credential flag and exit status must agree. Accepted data
+is reconstructed into a canonical receipt using only validated fields, never
+returned as the original IPC object. Duplicate messages remain irreversible failure.
+Tests deliver stage arrays, comma-merged keys, wrong types, extra keys, duplicate
+receipts and exit disagreement through real child IPC. A separate outer sanitized
+process captures host stdout/stderr after delayed worker output: only the canonical
+receipt appears, and stderr is empty. A valid success control also crosses real IPC.
+These tests do not run SDK queries, native CLI, listeners, Docker or network calls.
+Parent still owns independent review and the strictly isolated synthetic probe.
+
+## Contained SDK worker and request categories (route-m2a)
+
+Parent reports a request-class failure despite accepted model/tool traffic and a
+successful native terminal, plus delayed SDK debug output against read-only HOME.
+These reports do not identify the auxiliary endpoint. The entrypoint now launches
+a separate sanitized Node worker, constructing private writable mode-0700 HOME and
+CLAUDE_CONFIG_DIR before loading SDK modules. The worker verifies those directories
+before dynamic SDK import. No ambient auth, proxy, debug, loader or endpoint env
+is forwarded. Worker stdout/stderr are discarded at OS spawn, including delayed
+writes; the host waits for worker close before publishing one validated IPC receipt.
+Extra/malformed IPC, status disagreement or invalid receipt shape fails at
+`worker-boundary`. Image hygiene and network-none remain mandatory. No raw worker
+output is retained. Private worker state is deleted after worker exit.
+
+Fixed method booleans are `methodPost`, `methodGet`, `methodOther`. Fixed endpoint
+booleans are `endpointMessages`, `endpointCountTokens`, `endpointEventLogging`,
+`endpointOAuthUsage`, `endpointUnknown`. Only POST `/v1/messages` is admitted.
+Query strings are discarded for classification, never printed. Known categories
+are observations, not permission: count-token, telemetry, OAuth and unknown routes
+still fail closed. No arbitrary URL, path, method string, header or body enters
+the receipt. Multiple categories may be true when requests differ.
+
+Installed first-party CLI source contains `/v1/messages/count_tokens` (including
+beta variant), `/api/event_logging/batch` and `/api/oauth/usage`. Installed SDK
+README/types provide no auxiliary stub response contract, and no parent request
+has yet proved which category was used. Accordingly **no auxiliary handler is
+added** and no traffic is silently reclassified as model messages. Parent should
+use these categories to identify the next failure before a separately reviewed
+auxiliary implementation. Existing nonce, callback and terminal checks remain.
+Offline tests cover category rejection, delayed real child output containment,
+malformed IPC rejection and guard failure; no SDK query or listener runs in tests.
+
 ## Safe diagnostic interpretation (next-m2a)
 
 Parent's prior network-none container attempt returned only a generic failure;
@@ -69,7 +121,7 @@ Exactly one successful terminal result is required: missing, unsuccessful,
 duplicate or contradictory terminal outcomes fail closed. If an operation throws, its current fixed stage is latched. Stages are:
 `guard`, `temporary-state`, `version`, `listener`, `sdk-start`, `request-class`,
 `request-body`, `protocol`, `permission-dispatch`, `tool-response`, `native-result`,
-`filesystem-match`, `cleanup`, `complete`. They describe detection, not a proven
+`filesystem-match`, `cleanup`, `complete`, `worker-boundary`. They describe detection, not a proven
 root cause. For example, an SDK exception while awaiting an HTTP exchange may
 point to the last protocol stage rather than the underlying CLI error.
 

@@ -301,6 +301,43 @@ search), record closure/store hashes and cache provenance, configure PATH/store
 trust, then repeat cold/warm/restore and native-process probes. These are concrete
 remaining steps, not completed reproducibility claims.
 
+## Exact request and IPC boundaries (observe-m2a)
+
+Corrected both review blockers: raw origin-form paths are classified before any
+normalization, allowing only a valid query suffix; IPC requires exact key counts
+and membership plus primitive string/boolean types and reconstructs canonical
+receipts. Tests use real child IPC for malformed stage arrays, merged keys,
+duplicates and exit disagreement, and an outer sanitized subprocess captures
+streams to verify delayed worker stdout/stderr cannot escape. Unknown and
+unproven auxiliary routes remain rejected. No original command, permission,
+nonce, terminal, filesystem, isolation or real-credential safeguard was relaxed.
+
+Commands, logs and exit codes are retained privately under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/observe-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+37/37 (exit 0); root padding passed after fixes only to changed files. Initial
+failed typecheck evidence is retained. Implementer boundary reinspection is
+recorded separately; it is not independent reviewer approval.
+Native execution remains parent-owned and unqualified by these offline tests.
+
+## Contained SDK worker and route diagnosis (route-m2a)
+
+The public canary entrypoint now starts an output-contained worker with explicit
+private writable HOME/CLAUDE_CONFIG_DIR before dynamic SDK import. Worker ambient
+environment is not inherited; delayed stdout/stderr are discarded and only one
+validated closed IPC receipt is published after worker exit. Request diagnostics
+add fixed method and known-endpoint booleans. Auxiliary/unknown traffic remains
+rejected: installed source names candidate endpoints but installed documentation
+does not establish a stub contract or prove the parent's failing request category.
+See [NATIVE-CANARY.md](NATIVE-CANARY.md); the real credential gate remains closed.
+
+Commands, logs and exits are retained privately under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/route-m2a`.
+Final installed typecheck passed (exit 0); separately run focused tests passed
+33/33 (exit 0); root padding passed after fixes limited to changed files. Initial
+typecheck failure and subsequent passing result are both retained.
+No worker ran SDK query, native CLI, Docker, listeners, credentials or network calls.
+
 ## Irreversible canary outcomes (tighten-m2a)
 
 Any latched diagnostic failure now forces a failed final receipt and nonzero
