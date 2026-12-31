@@ -1,5 +1,6 @@
 import { startAcpSession } from '@tanstack/ai-acp';
 import type { AcpSessionTransport, AcpSessionUpdate } from '@tanstack/ai-acp';
+import { classifyProbeFailure, type ProbeFailure } from './probe-diagnostic.js';
 import { toolIdentity, type ProbeDiagnostic } from './diagnostics.js';
 
 export const pins = {
@@ -25,7 +26,7 @@ export const capabilities = {
 } as const;
 
 export class ProbeError extends Error {
-  constructor(readonly code: 'deadline' | 'busy' | 'closed' | 'update-limit' | 'transport') {
+  constructor(readonly code: 'deadline' | 'busy' | 'closed' | 'update-limit' | 'transport' | 'response-unverified', readonly failure: ProbeFailure = code === 'deadline' ? 'probe-deadline' : 'unknown') {
     super(`Agent transport probe: ${code}`);
   }
 }
@@ -53,6 +54,8 @@ export interface ProbeOptions {
   cleanupMs?: number;
   maxUpdates?: number;
   diagnostic?: (event: ProbeDiagnostic) => void;
+  /** Controlled smoke only: compare incrementally, never retain response text. */
+  expectedResponse?: string;
 }
 
 /** No spawn, auth lookup, filesystem access, inferred native catalog, or vendor extension. */
@@ -74,6 +77,8 @@ export async function openProbe(options: ProbeOptions) {
   let updates = 0;
   let toolCalls = 0;
   let toolUpdates = 0;
+  let responseOffset = 0;
+  let responseMismatch = false;
   let cleanup: Promise<void> | undefined;
   let failure: ProbeError | undefined;
   let rejectFailure!: (error: ProbeError) => void;
@@ -116,6 +121,17 @@ export async function openProbe(options: ProbeOptions) {
 
         updates++;
 
+        if (options.expectedResponse !== undefined && update.sessionUpdate === 'agent_message_chunk') {
+          if (update.content.type !== 'text' || typeof update.content.text !== 'string') responseMismatch = true;
+          else {
+            const text = update.content.text;
+
+            if (text !== options.expectedResponse.slice(responseOffset, responseOffset + text.length)) responseMismatch = true;
+
+            responseOffset = Math.min(options.expectedResponse.length + 1, responseOffset + text.length);
+          }
+        }
+
         if (update.sessionUpdate === 'tool_call') {
           toolCalls++;
           // ACP title/kind are not reliable native identities; do not retain them.
@@ -133,10 +149,10 @@ export async function openProbe(options: ProbeOptions) {
     }), failed]), deadlineMs);
     diagnostic({ stage: 'session-ready' });
   } catch (error) {
-    diagnostic({ stage: 'session-failed' });
+    diagnostic({ stage: 'session-failed', failure: error instanceof ProbeError ? error.failure : classifyProbeFailure(error) });
     await dispose().catch(() => undefined);
 
-    throw error instanceof ProbeError && error.code === 'update-limit' ? error : new ProbeError('transport');
+    throw error instanceof ProbeError ? error : new ProbeError('transport', classifyProbeFailure(error));
   }
 
   return {
@@ -152,20 +168,27 @@ export async function openProbe(options: ProbeOptions) {
       if (updates > maxUpdates) throw new ProbeError('update-limit');
 
       busy = true;
+      responseOffset = 0;
+      responseMismatch = false;
       diagnostic({ stage: 'prompt-start' });
 
       try {
         const result = await bounded(Promise.race([session.prompt(text), failed]), deadlineMs);
 
+        if (options.expectedResponse !== undefined && (result.stopReason !== 'end_turn' || responseMismatch
+          || responseOffset !== options.expectedResponse.length || toolCalls > 0)) {
+          throw new ProbeError('response-unverified', 'response-unverified');
+        }
+
         diagnostic({ stage: 'prompt-completed' });
 
         return { stopReason: result.stopReason, updates, toolCalls, toolUpdates };
       } catch (error) {
-        diagnostic({ stage: 'prompt-failed' });
+        diagnostic({ stage: 'prompt-failed', failure: error instanceof ProbeError ? error.failure : classifyProbeFailure(error) });
         await dispose().catch(() => undefined);
 
         // Do not leak provider errors, stderr, prompts, tokens or tool arguments.
-        throw error instanceof ProbeError ? error : new ProbeError('transport');
+        throw error instanceof ProbeError ? error : new ProbeError('transport', classifyProbeFailure(error));
       } finally {
         busy = false;
       }

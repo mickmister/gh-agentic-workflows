@@ -269,6 +269,75 @@ immutable main snapshots and independent cleanup. Actual OpenCode 1.19.6 runtime
 permission matching, endpoint compatibility and Claude native SDK remain pending
 parent review and separately approved live execution. No live execution was used.
 
+## Claude ACP failure diagnostic slice
+
+The observed `session-ready` then `prompt-failed` does not identify a provider
+cause. Installed ACP 0.16.2 `acp-agent.js` passes `executable: process.execPath` to
+SDK 0.2.44, whose default executable payload is its bundled `cli.js`. It translates
+SDK execution errors into ACP internal errors, often losing structured causes;
+`authRequired()` is ACP code -32000. It can also resolve cancelled prompts or
+non-error execution failures. Therefore transport resolution alone is not smoke
+success. The standalone first-party CLI 2.1.237 is a **comparison**, not a silent
+replacement for bundled SDK 0.2.44. Do not set CLAUDE_CODE_EXECUTABLE to a native
+binary here: the inspected adapter still invokes it through Node.
+
+The existing parent-only `cli.ts --live claude` now checks readability of bundled
+SDK cli.js and executability of Node before starting. Worker output containment
+is unchanged. Fixed failure labels are reconstructed across IPC:
+`probe-deadline` (our actual timer), `supervisor-deadline` (outer worker timer,
+reported only as independent `supervisor-failed`, never inferred `prompt-failed`),
+`local-runtime-missing` (ENOENT), `auth-rejected` (ACP -32000 or structured HTTP
+401), `rate-limited` (structured 429), `network` (specific connection/DNS errno),
+`response-unverified`, or `unknown`. No matching against arbitrary error messages,
+stderr or provider text occurs. An otherwise unexplained HTTP 403 stays `unknown`:
+forbidden can mean authorization, policy or intermediary restrictions rather than
+rejected credentials. ACP generic -32603 stays unknown even if its text
+mentions auth, timeout or network. Structured HTTP/errno classifications are only
+available when preserved by the dependency; the live path may still report unknown.
+An existing but incompatible binary, missing shared library, unwritable config or
+read-only runtime failure cannot be distinguished safely from generic SDK failure.
+No current observation establishes those causes.
+
+Smoke acceptance now requires `end_turn`, zero observed tool calls and streamed
+text exactly `PROBE_OK`. Comparison is incremental; no response text is retained.
+Cancellation, empty response and textual failure cannot be reported as successful
+smoke. Both probe startup and prompt deadlines retain their real deadline label.
+The outer supervisor spans worker loading, initialization, prompting and cleanup;
+expiry does not establish whether a prompt began or failed. Existing stage events
+remain evidence of the last observed progress. Isolated synthetic process tests
+cover expiry before prompt admission and after successful prompt completion during
+stalled cleanup, without introducing an unsupported prompt-failure transition.
+This does not qualify host tools, resume, cancellation quiescence or native SDK use.
+
+### Parent-only standalone CLI control (not executed by workers)
+
+After separate approval, inside the same disposable non-root image with **only**
+explicit PATH, writable empty HOME, CLAUDE_CONFIG_DIR and direct
+CLAUDE_CODE_OAUTH_TOKEN already injected into its environment (not shell arguments),
+use the verified absolute standalone **2.1.237** executable. No ambient auth mounts
+or API-key substitutions. Empty cwd and private evidence directory must be owned
+by the runner. First verify its version without credentials; then run this control:
+
+```sh
+# Parent substitutes audited absolute paths; existing umask/private directory.
+umask 077
+cd /owned/empty-cwd
+/verified/claude-2.1.237 -p --output-format json --tools '' \
+  --strict-mcp-config --setting-sources '' --no-session-persistence \
+  'Reply with PROBE_OK only. Do not use tools or access files.' \
+  > /private/evidence/claude-control.json 2> /private/evidence/claude-control.stderr
+control_exit=$?
+printf 'control_exit=%s\n' "$control_exit"
+```
+
+Output files are private raw evidence, never public logs. Parent must independently
+verify exit 0, JSON `type: result`, `subtype: success`, `is_error: false`, and result
+exactly `PROBE_OK`; do not publish its raw result/errors/IDs. A shell deadline or
+CLI exit alone is not successful response evidence. Do not reuse filenames across
+attempts. This control bypasses ACP and the old bundled SDK, so differences narrow
+the runtime/version surface but do not diagnose the original cause conclusively.
+A direct pinned first-party SDK qualification remains a later, separate option.
+
 ## Offline validation
 
 Installed binaries, separate commands from experiment directory:

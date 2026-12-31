@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { containedProbe, safeDiagnostic } from './containment.ts';
+import type { ProbeDiagnostic } from './diagnostics.js';
 
 const sentinel = 'SYNTHETIC_SDK_PRIVATE_SENTINEL';
 
@@ -39,6 +40,20 @@ test('actual SDK malformed input and unknown IDs leak in control but not through
   assert.ok(!/Invalid message|unknown request|Error handling notification/.test(contained.output));
   assert.deepEqual(safeDiagnostic({ stage: 'prompt-failed', raw: sentinel, tool: sentinel }), { stage: 'prompt-failed' });
   assert.equal(safeDiagnostic({ stage: sentinel }), undefined);
+});
+
+test('supervisor expiry is independent of prompt failure before admission and after completed prompt', async () => {
+  for (const mode of ['before-prompt', 'after-prompt']) {
+    const events: ProbeDiagnostic[] = [];
+    const success = await containedProbe(new URL('./supervisor-fixture.ts', import.meta.url), [mode], process.cwd(), {},
+      event => events.push(event), 3_000);
+
+    assert.equal(success, false);
+    assert.deepEqual(events.at(-1), { stage: 'supervisor-failed', failure: 'supervisor-deadline' });
+    assert.ok(!events.some(event => event.stage === 'prompt-failed'));
+    assert.deepEqual(events.slice(0, -1).map(event => event.stage), mode === 'before-prompt'
+      ? ['session-start'] : ['session-start', 'session-ready', 'prompt-start', 'prompt-completed', 'dispose']);
+  }
 });
 
 test('isolated process failures return fixed boolean without exposing loader errors', async () => {

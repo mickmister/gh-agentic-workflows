@@ -6,7 +6,7 @@ import type { ProbeDiagnostic } from './diagnostics.js';
 
 type Message = AcpJsonRpcStream['writable'] extends WritableStream<infer T> ? T : never;
 
-function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: boolean; handshakeFlood?: boolean; version?: number; overflow?: boolean; fail?: boolean } = {}) {
+function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: boolean; handshakeFlood?: boolean; version?: number; overflow?: boolean; fail?: boolean; auth?: boolean; response?: string; stop?: string } = {}) {
   const outbound = new TransformStream<Message, Message>();
   const inbound = new TransformStream<Message, Message>();
   const writer = inbound.writable.getWriter();
@@ -56,13 +56,20 @@ function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: bool
 
         if (options.hang) continue;
 
-        if (options.fail) {
-          await send({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: 'SECRET_PROVIDER_TEXT' } });
+        if (options.fail || options.auth) {
+          await send({ jsonrpc: '2.0', id: request.id, error: { code: options.auth ? -32000 : -32603, message: 'SECRET_PROVIDER_TEXT' } });
 
           continue;
         }
 
-        const count = options.overflow ? 4 : 1;
+        if (options.response !== undefined) {
+          for (const text of [options.response.slice(0, 3), options.response.slice(3)]) {
+            await send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fixture-only',
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+          }
+        }
+
+        const count = options.response !== undefined ? 0 : options.overflow ? 4 : 1;
 
         for (let i = 0; i < count; i++) {
           await send({ jsonrpc: '2.0', method: 'session/update', params: {
@@ -71,7 +78,7 @@ function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: bool
           } });
         }
 
-        await send({ jsonrpc: '2.0', id: request.id, result: { stopReason: 'end_turn' } });
+        await send({ jsonrpc: '2.0', id: request.id, result: { stopReason: options.stop ?? 'end_turn' } });
       }
     }
   })();
@@ -90,6 +97,42 @@ function fixture(options: { hang?: boolean; hangInit?: boolean; initFlood?: bool
 }
 
 const isCode = (code: string) => (error: unknown) => error instanceof ProbeError && error.code === code;
+
+test('controlled smoke requires exact streamed answer and end_turn, not resolved cancellation or textual failure', async () => {
+  for (const [response, stop, accepted] of [['PROBE_OK', 'end_turn', true], ['PROBE_OK', 'cancelled', false],
+    ['SECRET_TEXTUAL_FAILURE', 'end_turn', false], ['', 'end_turn', false]] as const) {
+    const events: ProbeDiagnostic[] = [];
+    const remote = fixture({ response, stop });
+    const probe = await openProbe({ transport: remote.transport, cwd: '/tmp', expectedResponse: 'PROBE_OK', diagnostic: event => events.push(event) });
+
+    if (accepted) await probe.prompt('controlled');
+    else await assert.rejects(probe.prompt('controlled'), error => error instanceof ProbeError && error.failure === 'response-unverified');
+
+    await probe.dispose();
+    assert.equal(events.some(event => event.stage === 'prompt-completed'), accepted);
+    assert.ok(!/SECRET_TEXTUAL_FAILURE|PROBE_OK|controlled/.test(JSON.stringify(events)));
+  }
+});
+
+test('actual ACP errors differ from local deadlines without exposing SDK text', async () => {
+  for (const kind of ['auth', 'fail', 'hang', 'hangInit'] as const) {
+    const events: ProbeDiagnostic[] = [];
+    const remote = fixture({ [kind]: true });
+
+    const work = async () => {
+      const probe = await openProbe({ transport: remote.transport, cwd: '/tmp', deadlineMs: 100,
+        diagnostic: event => events.push(event) });
+
+      await probe.prompt('SECRET_PROMPT');
+    };
+
+    await assert.rejects(work());
+    const failure = events.find(event => event.failure)?.failure;
+
+    assert.equal(failure, kind === 'auth' ? 'auth-rejected' : kind === 'fail' ? 'unknown' : 'probe-deadline');
+    assert.ok(!/SECRET|fixture-only/.test(JSON.stringify(events)));
+  }
+});
 
 test('Claude-compatible ACP stage diagnostics exclude provider errors and tool titles', async () => {
   const events: ProbeDiagnostic[] = [];
@@ -177,7 +220,7 @@ test('provider errors are redacted and failed transport is closed', async () => 
 test('initialization deadline tears down before any session is created', async () => {
   const f = fixture({ hangInit: true });
 
-  await assert.rejects(openProbe({ transport: f.transport, cwd: '/fixture', deadlineMs: 40 }), isCode('transport'));
+  await assert.rejects(openProbe({ transport: f.transport, cwd: '/fixture', deadlineMs: 40 }), isCode('deadline'));
   assert.equal(f.disposed(), 1);
   assert.deepEqual(f.requests.map((r) => r.method), ['initialize']);
 });

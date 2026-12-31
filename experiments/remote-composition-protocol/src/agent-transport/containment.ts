@@ -1,6 +1,7 @@
 import { fork } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { probeFailures } from './probe-diagnostic.js';
 import type { ProbeDiagnostic } from './diagnostics.js';
 
 const stages = new Set(['session-start', 'session-ready', 'session-failed', 'permission-denied', 'tool-observed',
@@ -16,6 +17,7 @@ export function safeDiagnostic(value: unknown): ProbeDiagnostic | undefined {
   if (typeof event.stage !== 'string' || !stages.has(event.stage)) return;
 
   return { stage: event.stage as ProbeDiagnostic['stage'],
+    ...(typeof event.failure === 'string' && probeFailures.has(event.failure) ? { failure: event.failure as ProbeDiagnostic['failure'] } : {}),
     ...(typeof event.tool === 'string' && tools.has(event.tool) ? { tool: event.tool as ProbeDiagnostic['tool'] } : {}) };
 }
 
@@ -51,9 +53,14 @@ export async function containedProbe(entry: URL, args: string[], cwd: string, en
       resolve(success);
     };
 
-    const timer = setTimeout(() => finish(false), deadlineMs);
+    const timer = setTimeout(() => {
+      diagnostic({ stage: 'supervisor-failed', failure: 'supervisor-deadline' });
+      finish(false);
+    }, deadlineMs);
 
     child.on('message', value => {
+      if (settled) return;
+
       const event = safeDiagnostic(value);
 
       if (event) diagnostic(event);
