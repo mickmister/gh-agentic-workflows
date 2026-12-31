@@ -24,6 +24,7 @@ async function fixture(root: string) {
     git(origin, 'init', '-b', 'main');
     await mkdir(path.join(origin, 'src'));
     await writeFile(path.join(origin, 'src', 'value.txt'), `old ${name}\n`);
+    await symlink('src/value.txt', path.join(origin, 'value-link'));
     git(origin, 'add', '.');
     git(origin, 'commit', '-m', 'disposable fixture base');
     repositories.push({ repo: `fixture/${name}`, origin, directory: `repos/${name}` });
@@ -61,6 +62,7 @@ test('two-repo cold restore, moved branch keeps old pins, warm resume preserves 
     const actor = cold.agents.implementer;
 
     assert.equal((await actor.exec('pwd')).stdout.trim(), actor.cwd);
+    assert.equal((await actor.exec('cat value-link')).stdout, 'old api\n');
     assert.equal(await actor.git.branch(), cold.branch);
     await actor.exec('printf "local edit\n" > scratch.txt');
 
@@ -176,7 +178,7 @@ test('Git helpers are bound to agent cwd and reject outside and symlink director
 
     for (const helper of [agent.git.status, agent.git.branch]) {
       await assert.rejects(helper(alias), /Git directory must equal agent cwd/);
-      await assert.rejects(helper(), /Symlink/);
+      await helper();
     }
 
     await rm(alias);
@@ -190,7 +192,7 @@ test('Git helpers are bound to agent cwd and reject outside and symlink director
   });
 });
 
-test('reject symlink origins, destination ancestors, tracked symlinks and symlinks on resume', async () => {
+test('reject symlink origins, destination ancestors and escaping tracked symlinks on resume', async () => {
   await temporary(async root => {
     const { input, pin } = await fixture(root);
     const link = path.join(root, 'linked-origin');
@@ -213,17 +215,102 @@ test('reject symlink origins, destination ancestors, tracked symlinks and symlin
     await symlink('/etc/passwd', path.join(input.repositories[0].origin, 'tracked-link'));
     git(input.repositories[0].origin, 'add', '.');
     git(input.repositories[0].origin, 'commit', '-m', 'disposable symlink fixture');
-    await assert.rejects(pinWorkspace(input), /Symlink/);
+    await pinWorkspace(input);
     // Remove the worktree link so pinning can read the commit, whose tree still contains a symlink.
     await rm(path.join(input.repositories[0].origin, 'tracked-link'));
 
     const unsafeTree = await pinWorkspace({ ...input, runId: 'unsafe-tree' });
 
-    await assert.rejects(provisionWorkspace(unsafeTree, actual), /Symlinks and submodules/);
+    await assert.rejects(provisionWorkspace(unsafeTree, actual), /Symlink/);
   });
 });
 
-test('sanitized local shell environment, Git config isolation, cwd validation and non-disclosing errors', async () => {
+test('dependency links require explicit trust; metadata, state and cwd aliases remain forbidden', async () => {
+  await temporary(async root => {
+    const { pin } = await fixture(root);
+    const runs = path.join(root, 'runs');
+    const store = path.join(root, 'trusted-store');
+
+    await mkdir(store);
+    await writeFile(path.join(store, 'package.json'), '{"name":"fixture-dependency"}');
+
+    const ready = await provisionWorkspace(pin, runs);
+    const agent = ready.agents.implementer;
+
+    await mkdir(path.join(agent.cwd, 'node_modules'));
+    await symlink(store, path.join(agent.cwd, 'node_modules', 'dep'));
+    await assert.rejects(provisionWorkspace(pin, runs), /Symlink/);
+
+    const trusted = await provisionWorkspace(pin, runs, { toolchainPath: ['/usr/local/bin', '/usr/bin', '/bin'], dependencyRoots: [store] });
+
+    assert.equal((await trusted.agents.implementer.exec('node -p \'require("./node_modules/dep/package.json").name\'')).stdout.trim(), 'fixture-dependency');
+    await assert.rejects(trusted.agents.implementer.exec('pwd', { cwd: path.join(agent.cwd, 'node_modules/dep') }), /Symlink/);
+    await symlink('../src', path.join(agent.cwd, 'src-alias'));
+    await assert.rejects(trusted.agents.implementer.exec('pwd'), /ENOENT/);
+    await rm(path.join(agent.cwd, 'src-alias'));
+
+    const metadata = path.join(agent.cwd, '.git', 'config');
+    const saved = path.join(root, 'saved-config');
+
+    await writeFile(saved, await readFile(metadata));
+    await rm(metadata);
+    await symlink(saved, metadata);
+    await assert.rejects(provisionWorkspace(pin, runs, { toolchainPath: ['/bin'], dependencyRoots: [store] }), /Symlink/);
+    await rm(metadata);
+    await writeFile(metadata, await readFile(saved));
+
+    const state = path.join(ready.root, 'workspace-state.json');
+    const stateCopy = path.join(root, 'saved-state');
+
+    await writeFile(stateCopy, await readFile(state));
+    await rm(state);
+    await symlink(stateCopy, state);
+    await assert.rejects(provisionWorkspace(pin, runs), /Symlink/);
+    await assert.rejects(trusted.agents.implementer.exec('pwd'), /Symlink/);
+  });
+});
+
+test('dependency roots cannot broaden protected boundaries or name missing/non-directory stores', async () => {
+  await temporary(async root => {
+    const { pin } = await fixture(root);
+    const runs = path.join(root, 'runs');
+    const ready = await provisionWorkspace(pin, runs);
+    const actor = ready.agents.implementer;
+    const store = path.join(root, 'store');
+    const file = path.join(root, 'not-directory');
+
+    await mkdir(store);
+    await writeFile(file, 'fixture');
+
+    for (const dependencyRoot of [root, runs, ready.root, actor.cwd, path.join(ready.root, '.home'), ...pin.repositories.map(repo => repo.origin)]) {
+      await assert.rejects(provisionWorkspace(pin, runs, { toolchainPath: ['/bin'], dependencyRoots: [dependencyRoot] }), /overlaps protected/);
+    }
+
+    await assert.rejects(provisionWorkspace(pin, runs, { toolchainPath: ['/bin'], dependencyRoots: [path.join(root, 'missing')] }), /ENOENT/);
+    await assert.rejects(provisionWorkspace(pin, runs, { toolchainPath: ['/bin'], dependencyRoots: [file] }), /canonical directory/);
+    await symlink(store, path.join(root, 'store-alias'));
+    await assert.rejects(provisionWorkspace(pin, runs, { toolchainPath: ['/bin'], dependencyRoots: [path.join(root, 'store-alias')] }), /Symlink/);
+    await mkdir(path.join(actor.cwd, 'node_modules'));
+
+    const runtime = { toolchainPath: ['/bin'], dependencyRoots: [store] };
+    const trusted = await provisionWorkspace(pin, runs, runtime);
+    const link = path.join(actor.cwd, 'node_modules', 'protected');
+
+    for (const target of [path.join(actor.cwd, '.git'), path.join(actor.cwd, '.git/config'), path.join(ready.root, 'workspace-state.json'), path.join(ready.root, '.home'), path.join(ready.root, 'repos/web'), pin.repositories[0].origin]) {
+      await symlink(path.relative(path.dirname(link), target), link);
+      await assert.rejects(provisionWorkspace(pin, runs, runtime), /protected/);
+      await assert.rejects(trusted.agents.implementer.exec('true'), /protected/);
+      await rm(link);
+    }
+
+    // A link through a trusted store still resolves to a protected checkout target.
+    await symlink(path.join(actor.cwd, '.git'), path.join(store, 'metadata'));
+    await symlink(path.join(store, 'metadata'), link);
+    await assert.rejects(provisionWorkspace(pin, runs, runtime), /protected/);
+  });
+});
+
+test('sanitized local shell environment, Git config isolation, cwd validation and honest failures', async () => {
   await temporary(async root => {
     const { pin } = await fixture(root);
     const old = process.env.TASK_WORKSPACE_SENTINEL;
@@ -238,13 +325,11 @@ test('sanitized local shell environment, Git config isolation, cwd validation an
       assert.doesNotMatch(env, /secret-sentinel|TASK_WORKSPACE_SENTINEL|SSH_AUTH_SOCK|GITHUB_TOKEN/);
       assert.match(env, /GIT_CONFIG_GLOBAL=\/dev\/null/);
       assert.equal((await agent.exec('git config --get core.hooksPath')).stdout.trim(), '/dev/null');
-      await assert.rejects(agent.exec('pwd', { cwd: root }), /outside run/);
-      await assert.rejects(agent.exec('pwd', { cwd: `${agent.cwd}/../api` }), /outside run/);
-      await assert.rejects(agent.exec('env', { env: { TOKEN: 'secret' } }), /injection/);
-      await assert.rejects(agent.exec('echo secret-sentinel >&2; exit 1'), error => {
-        assert.equal((error as Error).message, 'Workspace command failed; details withheld');
-
-        return true;
+      await assert.rejects(agent.exec('pwd', { cwd: root }), /outside repositories/);
+      await assert.rejects(agent.exec('pwd', { cwd: `${agent.cwd}/../api` }), /outside repositories/);
+      await assert.rejects(agent.exec('env', { env: { TOKEN: 'secret' } }), /trusted launch/);
+      assert.deepEqual(await agent.exec('printf output; printf diagnostic >&2; exit 7'), {
+        stdout: 'output', stderr: 'diagnostic', exitCode: 7,
       });
 
       const state = await readFile(path.join(result.root, 'workspace-state.json'), 'utf8');
