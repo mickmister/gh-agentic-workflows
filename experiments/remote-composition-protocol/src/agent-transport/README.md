@@ -675,7 +675,78 @@ admit same-session continuation and independently correlated fresh typed host
 acknowledgement, successful native tool result and final terminal. No speculative
 adapter patch, deep-import runtime bypass, effect retry or completed-turn change
 is included here. Offline tests use real Harness cancellation and MCP dispatch,
-plus the installed translator (test-only source import), never a native agent.
+plus the shipped translator through its public export, never a native agent.
+
+## OpenCode public observation seam follow-up
+
+Parent reports the original probe reached the harmless barrier, cancel acceptance,
+local terminal and native-idle-unobservable, with cleanup calls complete and the
+container independently removed. That is evidence for the reported local route,
+not qualification of native interrupt-and-continue. No additional live command
+or always-failing duplicate probe is added in this follow-up.
+
+Inspection of **exported** APIs narrows the gap; it does not establish that every
+OpenCode integration lacks observations:
+
+| Installed public API | Available | Missing for this qualification |
+| --- | --- | --- |
+| `startOpencodeSession(options)` | `onEvent` receives session-filtered native events, including `session.idle`; handle has `sessionId`, `resumed`, `prompt`, `abort`, `dispose` | `abort(): Promise<void>` discards the SDK result and catches exceptions. `prompt()` completion still allows the idle fallback. No injectable client/fetch in session options. |
+| `startOpencodeServerInSandbox(handle, options)` | Starts one server and returns `baseUrl`, optional channel auth headers and `dispose` | No session handle or control events; configured text adapter owns this server privately. |
+| OpenCode SDK 1.19.6 | `createOpencodeClient`, native events, `session.abort` boolean response and `session.status` | Not exposed by the configured text adapter. A new client could own a separate lower-level integration, but is not an observation tap into the existing control path. |
+| TanStack tool bridge / middleware | Bound host operation context; sandbox, workspace projection, durability and bridge provisioner capabilities; public translated chunks | No OpenCode session/server/client capability, abort-result callback or native-event callback on `OpencodeTextConfig`. The bridge does not own native cancellation. |
+
+These findings come from `@tanstack/ai-opencode` 1.2.1 public index and types,
+`process/server.ts`, `process/sandbox-server.ts`, `adapters/text.ts`, plus the
+installed public SDK declarations. The public helper can observe idle **if the
+caller owns that helper invocation**; the configured text adapter does not expose
+its invocation. Calling a second SDK abort would duplicate cancellation. Owning
+the server/session, bridge provisioning, permissions, prompt translation and
+cleanup outside that adapter would implement a replacement adapter/control
+orchestrator. Neither is included or silently substituted. Polling an absent
+status entry or waiting out a timer cannot substitute for causal native idle.
+
+### Minimal upstream change (proposal, not installed support)
+
+Keep a single adapter-owned session and abort path. Add an optional, typed native
+control observation callback to `OpencodeTextConfig`, bound to the current adapter
+run and native session. Forward native idle from the existing `onEvent` callback
+before translation suppresses it. Change the internal abort helper to inspect the
+SDK HTTP/error result and boolean: report success only on an actual successful
+response with `data === true`, and report false/error as failure rather than
+swallowing it. The external signal handler must forward that result exactly once;
+observation must never trigger another abort. No raw provider error or payload
+should leave the supervisor; public diagnostics remain fixed labels only.
+
+An observer must register before prompt execution, retain original-session and
+run identity, and permanently reject conflicting evidence. Distinguish abort
+request, native response receipt, local terminal and actual same-session idle.
+An idle already seen before abort must not be reused. If idle precedes the abort
+response, do not relabel arrival order: retain the order and leave the stricter
+post-response-idle qualification unqualified rather than polling or retrying.
+Only after successful native response, explicit terminal and a subsequent actual
+original-session idle may continuation be admitted. Preserve the same session
+(no resume fallback), fresh continuation marker, typed bound host receipt,
+independent correlated successful native tool result, and fresh final terminal.
+A callback invocation or host MCP receipt alone is insufficient. A structured
+terminal result that distinguishes actual idle from timeout would additionally
+remove the current ambiguity; a timeout is failure evidence, never quiescence.
+
+This proposed upstream seam would reuse native role configuration, `boundBridge`,
+permissions, isolated endpoint config and existing cleanup without a second
+engine. It is not implemented by this experiment. Until available, retain the
+existing parent-only probe unchanged and OpenCode interrupt-and-continue
+**unqualified**. Do not replay the parent attempt merely to reconfirm this gap.
+
+`opencode-observation.test.ts` exercises the shipped exported server helper with a
+synthetic sandbox provider: readiness, endpoint/channel auth forwarding and
+server disposal are real helper behavior, without launching a process or making
+HTTP requests. `opencode-control.test.ts` now exercises the shipped **public**
+translator export, not a private source import. Its with-idle/without-idle
+regression and real Harness/MCP cancellation test remain. The helper test does
+not establish abort success or native delivery; SDK declarations/source inspection
+are API-contract evidence, not live behavioral evidence. No global fetch patch,
+loopback server, private implementation import, package edit or secret access is
+used.
 
 ## Offline validation
 

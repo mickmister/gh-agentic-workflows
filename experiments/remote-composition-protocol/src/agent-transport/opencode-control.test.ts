@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeText } from '@tanstack/ai/testing';
+import { translateOpencodeStream, type OpencodeStreamEvent } from '@tanstack/ai-opencode';
 import { createHarnessHost } from '@tanstack/ai-harness';
 import { memoryPersistence } from '@tanstack/ai-persistence';
 import { createToolBridgeCore, getToolBridgeProvisioner } from '@tanstack/ai-sandbox';
@@ -57,12 +58,8 @@ test('real Harness cancellation reaches host MCP barrier but never admits contin
 });
 
 test('installed translator suppresses native session.idle; local RUN_FINISHED is identical without it', async () => {
-  const entry = import.meta.resolve('@tanstack/ai-opencode');
-  // Read-only installed source import: no SDK session, process or network starts.
-  const { translateOpencodeStream } = await import(new URL('../../src/stream/translate.ts', entry).href);
-
   const translated = async (idle: boolean) => {
-    async function* messages() {
+    async function* messages(): AsyncGenerator<OpencodeStreamEvent> {
       yield { kind: 'session', sessionId: 'PRIVATE' };
 
       if (idle) yield { kind: 'event', event: { type: 'session.idle', properties: { sessionID: 'PRIVATE' } } };
