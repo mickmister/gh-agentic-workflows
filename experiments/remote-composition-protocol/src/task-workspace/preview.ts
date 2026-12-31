@@ -15,8 +15,12 @@ export type PreviewCommand = { program: string; args: string[] };
 export type PreviewHost = {
   /** Exclusive, host-owned worktree and an unchecked-out local destination branch. */
   cwd: string; repo: string; destination: string;
+  /** Trusted provisioning pin; preparation must not adopt another run or base. */
+  preparationPin?: { runId: string; base: string };
   /** Explicit credential-free environment. No ambient environment is inherited. */
   env: Record<string, string>;
+  /** Optional separate check process environment, never inherited from roles. */
+  checkEnv?: Record<string, string>;
   checks: PreviewCommand[];
   /** Independent reviewer authority, not an agent-supplied boolean. Must fail closed. */
   verifyReview: (candidate: Candidate, review: Review) => Promise<boolean>;
@@ -44,8 +48,22 @@ export function createPreviewWorkspace(host: PreviewHost) {
 
   if (!env.PATH || host.checks.some(check => !isAbsolute(check.program) || !Array.isArray(check.args))) throw Error('Explicit native tool paths required');
 
+  const checkEnv: NodeJS.ProcessEnv = { ...env };
+
+  if (host.checkEnv) {
+    for (const key of Object.keys(checkEnv)) delete checkEnv[key];
+
+    for (const [key, value] of Object.entries(host.checkEnv)) {
+      if (!['PATH', 'LANG', 'LC_ALL', 'TZ', 'TMPDIR', 'HOME', 'XDG_CONFIG_HOME'].includes(key)) throw Error('Check environment key not allowlisted');
+
+      checkEnv[key] = value;
+    }
+
+    if (!checkEnv.PATH) throw Error('Explicit check PATH required');
+  }
+
   // Freeze caller-owned settings before any asynchronous operation.
-  const config = clone({ cwd: host.cwd, repo: host.repo, destination: host.destination, checks: host.checks });
+  const config = clone({ cwd: host.cwd, repo: host.repo, destination: host.destination, checks: host.checks, preparationPin: host.preparationPin });
   const verifyReview = host.verifyReview;
   const gitEnv = { ...env, HOME: '/nonexistent-preview-home', XDG_CONFIG_HOME: '/nonexistent-preview-home',
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: '' };
@@ -189,11 +207,15 @@ export function createPreviewWorkspace(host: PreviewHost) {
     prepare: (input: PreviewInput): Promise<Work> => exclusive(async () => {
       if (work || !input.runId || !input.task || input.workspace !== config.cwd) throw Error('Invalid or repeated prepare');
 
+      if (config.preparationPin && input.runId !== config.preparationPin.runId) throw Error('Provisioned run pin mismatch');
+
       await git('check-ref-format', config.destination);
       pinnedDestination = await destination();
       const base = await git('rev-parse', 'HEAD');
 
       pinnedHeadRef = await git('rev-parse', '--symbolic-full-name', 'HEAD');
+
+      if (config.preparationPin && (base !== config.preparationPin.base || pinnedDestination !== config.preparationPin.base)) throw Error('Provisioned base pin mismatch');
 
       if (!sha.test(base) || base !== pinnedDestination) throw Error('Workspace must start at destination base');
 
@@ -249,7 +271,7 @@ export function createPreviewWorkspace(host: PreviewHost) {
       let ok = true;
 
       for (const command of config.checks) {
-        const result = await run(command.program, command.args, env, false);
+        const result = await run(command.program, command.args, checkEnv, false);
 
         if (result.code !== 0) ok = false;
 

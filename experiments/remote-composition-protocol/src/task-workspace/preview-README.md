@@ -6,6 +6,10 @@ native TanStack develop worker, not a new workflow engine or backend selector.
 The types are local structural declarations pending canonical develop-lane types.
 No live agent, credentials, remote Git operation, or product task is enabled here.
 
+For the optional local credential-free provisioner and offline Varlock assessment,
+see [preview-provision-README.md](preview-provision-README.md). It creates a private
+clone-owned worktree and staging destination without changing source product refs.
+
 ## Trusted-host setup (required, not supplied by this module)
 
 - Own an **exclusive**, canonical absolute Git worktree for one run. Both native
