@@ -4,12 +4,13 @@ import type { DevelopPorts } from './contracts.js';
 import { createDevelopWorkflow } from './workflow.js';
 
 type ProvisionedWorkspace = Awaited<ReturnType<typeof provisionPreviewWorkspace>>;
+export type PreviewPortsConfig = { workspace: ProvisionedWorkspace; agents: PreviewProvision };
 
 /** One assembly per admitted run. Consume the already bound workspace; never
  * rebuild it from launch settings, dropping its preparation pin or authority.
  * Caller owns isolation, role provisioning, native drive/store and run claim.
  */
-export function createPreviewDevelop(config: { workspace: ProvisionedWorkspace; agents: PreviewProvision; maxRounds?: number }) {
+export function createPreviewPorts(config: PreviewPortsConfig): DevelopPorts {
   const workspace = config?.workspace;
 
   if (!workspace?.workspace || !config.agents || workspace.cwd !== config.agents.cwd ||
@@ -48,5 +49,12 @@ export function createPreviewDevelop(config: { workspace: ProvisionedWorkspace; 
     agents,
   };
 
-  return { workflow: createDevelopWorkflow(ports, { maxRounds: config.maxRounds }) };
+  return ports;
+}
+
+/** Convenience consumer for callers that do not need per-call protection wrapping.
+ * Storage callers instead assemble ports once, protect them, then build once.
+ */
+export function createPreviewDevelop(config: PreviewPortsConfig & { maxRounds?: number }) {
+  return { workflow: createDevelopWorkflow(createPreviewPorts(config), { maxRounds: config.maxRounds }) };
 }

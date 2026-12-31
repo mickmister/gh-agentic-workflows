@@ -20,9 +20,10 @@ and types are available in source `contracts.ts` (the package does not emit .d.t
 
 ## Trusted in-process assembly
 
-`createPreviewDevelop({ workspace, agents, maxRounds? })` in `host.ts` combines
-the result of `provisionPreviewWorkspace` with `createPreviewAgents` and
-`createDevelopWorkflow`. Its `workspace` parameter is the typed provisioner
+`createPreviewPorts({ workspace, agents })` in `host.ts` binds the result of
+`provisionPreviewWorkspace` with `createPreviewAgents` and returns `DevelopPorts`.
+`createPreviewDevelop({ workspace, agents, maxRounds? })` is its direct convenience
+consumer: it calls that assembly once and constructs `createDevelopWorkflow` once. Its `workspace` parameter is the typed provisioner
 result, **not** a `PreviewHost` configuration. The assembly uses the already bound
 `workspace.workspace` directly: it never constructs an unpinned replacement or
 replaces its checks, environment or independent authority. It returns `{ workflow }`
@@ -72,6 +73,49 @@ not the workflow journal, owns native sessions and handles. Interview sessions
 are distinct and tool-free. No model or provider is selected by this assembly.
 The assembly is source-only: it is deliberately not imported by the compiled CLI,
 so its existing lightweight dependency/packaging closure remains unchanged.
+
+## Single-use storage handoff (not S3 integration)
+
+A storage worker that applies admission/protection to individual calls needs the
+ports **before** constructing the native definition. After its existing admission,
+assemble exactly once, wrap every workspace and agent method with the caller's
+protector, then construct the existing definition once:
+
+```ts
+const ports = createPreviewPorts({ workspace: provisionedWorkspace, agents: provisionedRoles });
+const protectedPorts = protectAdmittedCalls(ports); // caller-owned, fail closed
+const workflow = createDevelopWorkflow(protectedPorts, { maxRounds: 6 });
+// Register this one definition with the admitted native drive/store.
+```
+
+This is a handoff sketch: `protectAdmittedCalls` belongs to the storage caller,
+not an exported implementation here. Do not also call `createPreviewDevelop`,
+reassemble roles or run a second workflow. The caller owns claim lifetime,
+protection availability, durable storage and uncertain-effect reconciliation.
+No storage/backend selector, storage dependency or S3 behavior is introduced.
+The convenience function does not add protection implicitly.
+
+For a future parent, retain the child native `runId` together with the admitted
+workspace pin and the final native result. A confirmed integrated child requires
+that exact native run's validated `output.main` be
+`{ status: 'integrated', commit: <full squash SHA> }`; expose only
+`{ runId, status: 'integrated', commit }` as its compact outcome. This identifies
+private staging integration, **not** integration into the source repo. A validated
+blocked main maps to `{ runId, status: 'blocked', reason }`, never a commit success.
+Absent/unreadable/malformed state, interrupted execution or uncertain effects
+must remain `{ runId, status: 'unknown' }` pending inspection, not trigger replay.
+An engine completion flag alone is not success. A durable recorded main can exist
+while later interviews are incomplete, but consuming it before terminal output
+requires an authenticated native journal read of `record-main`; there is no such
+projection adapter here. Never include `output.interviews` in the parent handoff.
+
+The focused host tests apply test-only caller protection to all extracted ports,
+then execute the actual provisioner, transports and native workflow. They assert
+real protection/effect order, original pins, exact approval/publication, and zero
+new protected calls on completed-step replay even after protection becomes
+unavailable. Initial unavailable protection blocks prepare before Git or role
+effects and remains blocked on replay. This qualifies the callable handoff only;
+it does **not** qualify the standalone S3 worker, claims or storage persistence.
 
 ## Trusted-host integration still required
 

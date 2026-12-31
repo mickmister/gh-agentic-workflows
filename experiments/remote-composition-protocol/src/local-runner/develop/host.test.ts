@@ -14,8 +14,9 @@ import { opencodeText } from '@tanstack/ai-opencode';
 import type { HarnessHost } from '@tanstack/ai-harness';
 import type { PreviewProvision } from '../../agent-transport/preview.js';
 import { provisionPreviewWorkspace } from '../../task-workspace/preview-provision.js';
-import type { Candidate, Review } from './contracts.js';
-import { createPreviewDevelop } from './host.js';
+import type { Candidate, DevelopPorts, Review } from './contracts.js';
+import { createPreviewDevelop, createPreviewPorts } from './host.js';
+import { createDevelopWorkflow } from './workflow.js';
 
 // Same public MCP client + bridge dispatch seams as agent-transport/preview.test.ts.
 // Only conversation responses are controlled. No SDK query or provider is launched.
@@ -40,7 +41,7 @@ async function files(root: string, prefix = ''): Promise<Record<string, string>>
   return result;
 }
 
-async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false, omitSdkEnv = false) {
+async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, denyAuthority = false, omitSdkEnv = false, protection?: { available: boolean; calls: string[] }) {
   const root = await mkdtemp(join(process.env.WIRE_EVIDENCE ?? tmpdir(), 'wire-develop-git-'));
   const source = join(root, 'source');
   const runsRoot = join(root, 'runs');
@@ -219,7 +220,36 @@ async function fixture(t: { after: (cleanup: () => Promise<void>) => void }, den
       } } as unknown as Pick<HarnessHost, 'open'> },
     interviews: { implementerSessionId: 'interview-claude', reviewerSessionId: 'interview-opencode' },
   };
-  const assembly = createPreviewDevelop({ workspace, agents: provision });
+  const assembly = protection ? (() => {
+    const ports = createPreviewPorts({ workspace, agents: provision });
+
+    // Test-only caller-owned admission check. This is not the S3 protector.
+    const protect = <A extends unknown[], R>(name: string, call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
+      protection.calls.push(name);
+
+      if (!protection.available) throw Error('Caller protection unavailable');
+
+      events.push(`protected-${name}`);
+
+      return call(...args);
+    };
+
+    const protectedPorts: DevelopPorts = {
+      workspace: {
+        prepare: protect('prepare', ports.workspace.prepare),
+        candidate: protect('candidate', ports.workspace.candidate),
+        check: protect('check', ports.workspace.check),
+        integrate: protect('integrate', ports.workspace.integrate),
+      },
+      agents: {
+        implement: protect('implement', ports.agents.implement),
+        review: protect('review', ports.agents.review),
+        interview: protect('interview', ports.agents.interview),
+      },
+    };
+
+    return { workflow: createDevelopWorkflow(protectedPorts) };
+  })() : createPreviewDevelop({ workspace, agents: provision });
   const handler = assembly.workflow.handler;
   const runtime = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false, workflows: {
     develop: { version: 'v1', load: async () => ({ ...assembly.workflow, handler: async ctx => {
@@ -281,6 +311,61 @@ test('combined native preview: real Git repair, typed submissions, exact squash 
   assert.deepEqual(f.calls, beforeCalls, 'all completed native operations replay without new turns or authority calls');
   assert.deepEqual(f.sessionIds, beforeSessions);
   assert.deepEqual(await files(f.root), beforeFiles, 'no worktree, ref, reflog, index or object mutations on replay');
+});
+
+test('extracted ports support caller protection before one native definition, with ordered real effects and replay', async t => {
+  const protection = { available: true, calls: [] as string[] };
+  const f = await fixture(t, false, false, protection);
+  const started = await f.runtime.startRun({ workflowId: 'develop', runId: f.input.runId, input: f.input });
+
+  assert.equal(started.kind, 'paused');
+  assert.deepEqual(protection.calls, ['prepare', 'implement', 'candidate', 'check', 'review', 'implement', 'candidate', 'check', 'review', 'integrate', 'interview', 'interview']);
+  assert.deepEqual(f.events, [
+    'protected-prepare', 'protected-implement', 'implement-1', 'protected-candidate', 'protected-check', 'protected-review', 'review-1',
+    'protected-implement', 'implement-2', 'protected-candidate', 'protected-check', 'protected-review', 'review-2',
+    'protected-integrate', 'verify-review', 'record-main', 'protected-interview', 'interview-implementer', 'protected-interview', 'interview-reviewer',
+  ]);
+  assert.equal(f.calls.verify, 1);
+  assert.equal(f.calls.openReview, 1);
+  assert.equal(await f.git('rev-parse', f.workspace.destination), f.candidates[1]);
+  assert.equal(await f.git('show', '-s', '--format=%P', f.workspace.destination), f.workspace.pin.base);
+  assert.equal(f.workspace.pin.runId, f.input.runId);
+  assert.equal(f.workspace.pin.cwd, f.input.workspace);
+  assert.deepEqual(await files(f.source), f.sourceBefore);
+  const before = await files(f.root);
+  const calls = structuredClone(f.calls);
+  const protectedCalls = [...protection.calls];
+
+  // Replay may read completed native results even when fresh effects are denied.
+  protection.available = false;
+  const result = await f.runtime.deliverSignal({ runId: f.input.runId, signalId: 'finish-protected', name: 'finish', payload: {} });
+  const output = result.run!.output as { main: { status: string; commit: string } };
+
+  assert.equal(result.kind, 'completed');
+  assert.deepEqual(output.main, { status: 'integrated', commit: f.candidates[1] });
+  assert.deepEqual(protection.calls, protectedCalls);
+  assert.deepEqual(f.calls, calls);
+  assert.deepEqual(await files(f.root), before);
+});
+
+test('unavailable caller protection blocks before bound workspace or roles and remains effect-free on replay', async t => {
+  const protection = { available: false, calls: [] as string[] };
+  const f = await fixture(t, false, false, protection);
+  const before = await files(f.root);
+
+  assert.equal((await f.runtime.startRun({ workflowId: 'develop', runId: f.input.runId, input: f.input })).kind, 'paused');
+  assert.deepEqual(protection.calls, ['prepare']);
+  assert.deepEqual(f.calls, { implement: 0, review: 0, openReview: 0, interview: 0, verify: 0 });
+  assert.deepEqual(await files(f.root), before);
+  const result = await f.runtime.deliverSignal({ runId: f.input.runId, signalId: 'finish-unavailable', name: 'finish', payload: {} });
+  const output = result.run!.output as { main: { status: string; reason: string }; interviews: unknown[] };
+
+  assert.equal(result.kind, 'completed');
+  assert.equal(output.main.status, 'blocked');
+  assert.match(output.main.reason, /Caller protection unavailable/);
+  assert.deepEqual(output.interviews, []);
+  assert.deepEqual(protection.calls, ['prepare']);
+  assert.deepEqual(await files(f.root), before);
 });
 
 test('combined host refuses publication without independent authority, records blocked main before interviews', async t => {
