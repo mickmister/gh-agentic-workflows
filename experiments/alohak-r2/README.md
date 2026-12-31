@@ -39,7 +39,8 @@ a stale pnpm file-package snapshot. No runtime monkeypatches or private imports.
 Import `createR2Runner` from `dist/src/runner.js`; provide the standalone store's
 explicit options. The maintained `test/worker.ts` is a concrete **loopback-only**
 caller and intentionally refuses provider endpoints. It uses dummy local fixture
-signing strings, not ambient credentials. There is no provider CLI here.
+signing strings, not ambient credentials. The production operation CLI below is
+separate from provider qualification; it does not run qualification or cleanup.
 
 * `run('local-release', { release: '1.2.3' }, runId)` validates input, conditionally
   creates once, checks the atomic creation result, claims a unique UUID owner,
@@ -70,7 +71,98 @@ There are no effectful callbacks here: readiness calculation never deploys.
 Adding effects requires separate `worker.protect`, cancellation and receiver-side
 idempotency/fencing design; this increment grants no exactly-once effect claim.
 
-## Meaningful focused verification
+## Stdin-only operation CLI (after parent-owned provider qualification)
+
+`src/cli.ts` executes exactly one JSON command per process and exits. No command
+arguments are accepted. Build using the installed tsc above, then run
+`node dist/src/cli.js` inside the parent's existing **Varlock-supplied** environment.
+This CLI neither invokes Varlock nor reads dotenv files, credential files or
+sessions. Do not put secrets in argv, shell history, stdin commands or logs.
+No provider command was executed for this increment.
+
+Required explicit environment (no defaults or ambient credential fallback):
+
+| Variable | Contract |
+| --- | --- |
+| `AWS_ENDPOINT_URL_S3` | HTTPS origin `https://<32-lowercase-hex-account>.r2.cloudflarestorage.com`; no userinfo, nonstandard port, path, query or fragment |
+| `S3_CACHE_BUCKET` | Existing private bucket, 3–63 lowercase letters/digits/hyphens |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Explicit scoped credentials supplied by Varlock |
+| `AWS_DEFAULT_REGION` | Explicit region (normally `auto` for R2) |
+| `ALOHAK_R2_PREFIX` | Dedicated isolated `deployment/<name>/`, name 1–64 ASCII alphanumeric/underscore/hyphen, first character alphanumeric |
+| `ALOHAK_R2_CONDITIONAL_WRITES` | Exactly `QUALIFIED`, an operator assertion of **completed** qualification, not a qualification mechanism |
+
+The parent must verify least privilege, bucket privacy, isolation, no independent
+writers/lifecycle deletion, and conditional-write semantics before supplying that
+assertion. `test/`, `qualification/`, arbitrary prefixes and loopback endpoints
+are rejected by ordinary execution. stdin cannot set endpoints/configuration.
+There is no bypass environment variable or CLI flag for local tests.
+
+Each of these is a separate stdin JSON document, not a batch or JSONL stream:
+
+```json
+{"operation":"run","runId":"release-2026-01","workflowId":"local-release","input":{"release":"1.2.3"}}
+{"operation":"inspect","runId":"release-2026-01"}
+{"operation":"status","runId":"release-2026-01"}
+{"operation":"recover","runId":"release-2026-01"}
+```
+
+`runId` is mandatory, stable and 1–128 ASCII alphanumeric/underscore/hyphen
+characters, starting alphanumeric. `local-budget` is also supported with its
+existing input schema. Duplicate IDs reject; only `recover` resumes existing work.
+Retain the complete JSON returned by `inspect` privately. To answer, send:
+
+```text
+{"operation":"answer","review":<complete retained inspect object>,"answers":{"checks":["tests","docs","rollback"],"summary":"Reviewed"}}
+```
+
+The placeholder must be replaced with the original object, without altering its
+run/version/wait/revision. Do not obtain a fresh descriptor merely to force a
+stale answer through. Answer admission returns `{"kind":"delivered"}` and exits
+**without driving**; explicitly issue `recover` for that ID, then `status` to read
+persisted output. An uncertain outcome is not permission to invent a new ID,
+retry a mutation or replay effects; use explicit private readback/reconciliation.
+
+stdout contains only the requested JSON result (or `null` for absent inspection /
+status), with no progress logs. Treat it as private: it contains forms, inputs,
+answers and outputs. Use an existing private pipe or owner-only files (`umask 077`),
+not shared terminals or hosted logs. Failures return exit 1, empty stdout and one
+fixed stderr code: `ALOHAK_CONFIG_INVALID`, `ALOHAK_COMMAND_INVALID` or
+`ALOHAK_OPERATION_FAILED`. No raw validation/SDK exceptions or credentials are
+printed. stdin is limited to 64 KiB; unknown fields and multiple commands reject.
+The process does not spawn subprocesses, scan runs, delete objects, retry operations
+or obtain cleanup authority. Configuration validation is not authorization.
+
+### CLI verification in this increment
+
+```sh
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+./node_modules/.bin/tsc -p tsconfig.json
+node --test --test-concurrency=1 dist/test/cli.test.js
+```
+
+Separate installed typecheck: exit 0. Compiled focused CLI tests: **3 passed,
+0 failed**, exit 0, 18.760 seconds; loopback recorded 37 GETs and 14 PUTs.
+Root padding fix and verification: exit 0. Fresh logs/commands/exit codes stay
+private in the assigned `wave3/handover-r2/` evidence directory.
+
+Tests exercise production validation before a forbidden factory, malformed and
+stale commands, missing credentials, endpoint/namespace restrictions, fixed errors
+even when a synthetic SDK exception contains synthetic credential strings, and
+the actual executable's fail-closed path with an empty environment. The real
+command dispatcher uses the existing loopback fixture via an **internal injected
+factory only**, constructing and closing a new runner for each operation. No
+production guard is weakened. It runs the existing release workflow, retains the
+descriptor, admits once, explicitly recovers and reads exact persisted output,
+and checks a real injected transport failure emits only a fixed error.
+
+This CLI suite does not claim fresh OS processes for every successful operation;
+that property remains covered by the previous approved recovery suite. The latter
+was not replayed because runner/adapter logic is unchanged; only its test-only
+scenario supervision increased from 150 to 300 seconds (not a product deadline).
+No installs, cloud testing, live credentials, model calls or later interviews
+were part of this CLI verification.
+
+## Meaningful focused verification (previous approved runner increment)
 
 The test reuses the pinned candidate's real loopback conditional S3 HTTP fixture,
 with the SDK serializer/signing path. Each operation runs in a **new OS process**

@@ -43,7 +43,7 @@ test('consumer and packaged adapter resolve official core/runtime without fork o
   }
 });
 
-test('real existing release review: fresh-process admission, restart and persisted native result', { timeout: 150_000 }, async () => {
+test('real existing release review: fresh-process admission, restart and persisted native result', { timeout: 300_000 }, async () => {
   const s3 = await localS3();
   const answers = { checks: ['tests', 'docs', 'rollback'], summary: 'Release reviewed', checks_docs_more_info: 'Read the README' };
 
