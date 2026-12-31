@@ -61,6 +61,87 @@ test('compiled npm package works outside the checkout through a bin symlink', as
     }
 
     env.ALOHAK_HOME = join(temp, 'absent-home');
+    for (const workspace of ['.', join(temp, 'repo')]) {
+      const develop = cli('run', 'develop', '--workspace', workspace, '--task', 'Add regression coverage');
+
+      assert.equal(develop.status, 1);
+      assert.match(develop.stderr, /Develop unavailable:.*trusted.*No task was started/);
+      assert.equal(develop.stdout, '');
+      await assert.rejects(lstat(env.ALOHAK_HOME), { code: 'ENOENT' });
+    }
+    const malformedDevelop = cli('run', 'develop', '--workspace', '.');
+
+    assert.equal(malformedDevelop.status, 1);
+    assert.match(malformedDevelop.stderr, /Usage: alohak run develop/);
+    const { createDevelopWorkflow } = await import(pathToFileURL(join(target, 'lib/develop/cli.js')).href);
+
+    assert.throws(() => createDevelopWorkflow(undefined), /Develop unavailable/);
+    const { defineWorkflowRuntime, inMemoryWorkflowExecutionStore } = await import(pathToFileURL(join(temp, 'node_modules/@tanstack/workflow-runtime/dist/index.js')).href);
+    const base = '1'.repeat(40);
+    const commit = '2'.repeat(40);
+    const squash = '3'.repeat(40);
+    const work = { runId: 'compiled-develop', cwd: temp, repo: 'local/repo', base };
+    const calls = [];
+    const workflow = createDevelopWorkflow({
+      workspace: {
+        async prepare() { return work; },
+        async candidate(work, changes) { return { work, changes, commit: squash }; },
+        async check(candidate) { return { ok: true, commit: candidate.commit, summary: 'Offline compiled check' }; },
+        async integrate(candidate) { calls.push('integrate'); return { commit: candidate.commit }; },
+      },
+      agents: {
+        async implement(_, signal) {
+          assert.ok(signal instanceof AbortSignal);
+          return { taskId: work.runId, changes: [{ repo: work.repo, base, commits: [commit] }] };
+        },
+        async review({ candidate }) { return { decision: 'approve', commit: candidate.commit, feedback: '' }; },
+        async interview({ role }) { calls.push(role); return 'Offline retrospective'; },
+      },
+    });
+    const runtime = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false,
+      workflows: { develop: { version: 'v1', load: async () => workflow } } });
+    const developed = await runtime.startRun({ workflowId: 'develop', runId: work.runId,
+      input: { runId: work.runId, workspace: temp, task: 'Offline compiled contract qualification' } });
+
+    assert.equal(developed.kind, 'completed');
+    assert.deepEqual(developed.run.output.main, { status: 'integrated', commit: squash });
+    assert.deepEqual(calls, ['integrate', 'implementer', 'reviewer']);
+    for (const mode of ['base-only', 'mutating-review']) {
+      let integrations = 0;
+      const invalidWork = { ...work, runId: `compiled-${mode}` };
+      const invalidWorkflow = createDevelopWorkflow({
+        workspace: {
+          async prepare() { return invalidWork; },
+          async candidate(work, changes) { return { work, changes, commit: mode === 'base-only' ? base : squash }; },
+          async check(candidate) { return { ok: true, commit: candidate.commit, summary: '' }; },
+          async integrate(candidate) { integrations++; return { commit: candidate.commit }; },
+        },
+        agents: {
+          async implement() { return { taskId: invalidWork.runId, changes: [{ repo: work.repo, base, commits: [commit] }] }; },
+          async review({ candidate, check }) {
+            candidate.commit = '4'.repeat(40);
+            check.commit = candidate.commit;
+            return { decision: 'approve', commit: candidate.commit, feedback: '' };
+          },
+          async interview() { return 'Offline retrospective'; },
+        },
+      });
+      const invalidRuntime = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false,
+        workflows: { develop: { version: 'v1', load: async () => invalidWorkflow } } });
+      const rejected = await invalidRuntime.startRun({ workflowId: 'develop', runId: invalidWork.runId,
+        input: { runId: invalidWork.runId, workspace: temp, task: 'Compiled identity regression' } });
+
+      assert.equal(rejected.kind, 'completed');
+      assert.equal(rejected.run.output.main.status, 'blocked', mode);
+      assert.match(rejected.run.output.main.reason, mode === 'base-only' ? /original base/ : /Stale review commit/);
+      assert.equal(integrations, 0, mode);
+    }
+    const developFiles = await readdir(join(target, 'lib/develop'));
+
+    assert.deepEqual(developFiles.sort(), ['cli.js', 'contracts.js', 'workflow.js']);
+    for (const name of developFiles) {
+      assert.doesNotMatch(await readFile(join(target, 'lib/develop', name), 'utf8'), /pglite|develop-noop|development-pilot/);
+    }
     const watch = cli('watch', '--once');
 
     assert.equal(watch.status, 0, watch.stderr);
@@ -98,7 +179,8 @@ test('compiled npm package works outside the checkout through a bin symlink', as
     assert.ok(paths.includes('lib/cli.js'));
     assert.ok(paths.includes('lib/workflows.ts'));
     assert.ok(paths.includes('README.md'));
-    assert.ok(!paths.some(path => /node_modules|\.test\.|develop|\.gif|\.png|scripts\//.test(path)));
+    assert.ok(paths.includes('lib/develop/workflow.js'));
+    assert.ok(!paths.some(path => /node_modules|\.test\.|develop-noop|develop\.example|\.gif|\.png|scripts\//.test(path)));
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

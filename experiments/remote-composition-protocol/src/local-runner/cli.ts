@@ -7,6 +7,7 @@ Usage: alohak [command]
 
   (no command)                       Interactive terminal (requires a TTY)
   run <workflow> [input-json]         Run local-budget or local-release
+  run develop --workspace <path> --task <text>  Requires a trusted host (not yet wired)
   status [runId]                     Read native run state
   inbox                              List pending review tickets
   answer <ticket-json> <answers-json> Submit an exact inbox ticket
@@ -29,6 +30,10 @@ try {
     const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
     console.log(version);
+  } else if (args[0] === 'run' && args[1] === 'develop') {
+    const { developCommand } = await import('./develop/cli.js');
+
+    developCommand(args.slice(2));
   } else {
     const { main } = await import('./index.js');
 
