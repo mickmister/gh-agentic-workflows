@@ -301,6 +301,23 @@ search), record closure/store hashes and cache provenance, configure PATH/store
 trust, then repeat cold/warm/restore and native-process probes. These are concrete
 remaining steps, not completed reproducibility claims.
 
+## Separate native Bash canary scaffolding
+
+Trace increment verification is retained privately under
+`/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/.workflow-evidence/task-0r5z/wave3/trace-m2a`:
+installed typecheck passed (exit 0), separately run focused tests passed 27/27
+(exit 0), and root padding lint passed after fixing only changed files. The first
+focused run exposed the host's missing `/usr/bin/node`; the command now uses the
+validated absolute runner `process.execPath`, and the passing rerun is retained
+alongside the initial failure. Endpoint documentation/source searches have exact
+commands and exits. No worker opened an HTTP listener or launched Docker/Claude.
+
+[NATIVE-CANARY.md](NATIVE-CANARY.md) describes the separate parent-only,
+network-disabled Docker probe for standalone Claude 2.1.237, a generated synthetic
+OAuth canary and a loopback deterministic Messages stub. No worker ran it. Endpoint
+handling is grounded in installed first-party source, but standalone route support
+and native Bash behavior remain unqualified. The real credential gate stays closed.
+
 ## Wave 3 offline-scaffolding verification
 
 Latest commands, logs and exits are retained separately under
