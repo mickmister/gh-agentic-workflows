@@ -17,15 +17,21 @@ export async function probeRuntime(actor: Pick<AgentWorkspace, 'cwd' | 'exec'>, 
   return probe;
 }
 
-/** Parent may supply a native agent session callback later. No agent is launched by default.
- * Callbacks are sequential; the parent owns separate session identities and reviewer instructions.
- */
-export async function nativeFixture(session?: (role: 'writer' | 'reviewer', workspace: AgentWorkspace) => Promise<void>) {
-  const root = await mkdtemp(path.join(process.cwd(), '.task-workspace-fixture-'));
-  const git = (cwd: string, ...args: string[]) => execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8', env: {
-    PATH: '/usr/bin:/bin', HOME: root, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+/** Capture both streams even on failure; caught execFileSync errors otherwise forward stderr. */
+export function fixtureGit(cwd: string, home: string, ...args: string[]) {
+  return execFileSync('/usr/bin/git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: {
+    PATH: '/usr/bin:/bin', HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
   } }).trim();
+}
+
+/** No agent is launched by default. Parent callbacks run sequentially on cold and warm checkouts. */
+export async function nativeFixture(
+  session?: (role: 'writer' | 'reviewer', workspace: AgentWorkspace, phase: 'cold' | 'warm') => Promise<void>,
+  options: { privateRoot?: string } = {},
+) {
+  const root = await mkdtemp(path.join(options.privateRoot ?? process.cwd(), '.task-workspace-fixture-'));
+  const git = (cwd: string, ...args: string[]) => fixtureGit(cwd, root, ...args);
 
   try {
     const repositories = [];
@@ -36,6 +42,8 @@ export async function nativeFixture(session?: (role: 'writer' | 'reviewer', work
       await mkdir(origin);
       git(origin, 'init', '-b', 'main');
       await writeFile(path.join(origin, 'value.txt'), `old ${name}\n`);
+      await writeFile(path.join(origin, 'package.json'), JSON.stringify({ private: true, scripts: { check: 'node --check check.cjs && node check.cjs' } }));
+      await writeFile(path.join(origin, 'check.cjs'), "const fs = require('node:fs'); if (!fs.readFileSync('value.txt', 'utf8').trim()) process.exit(1);\n");
       git(origin, 'add', '.');
       git(origin, 'commit', '-m', 'fixture');
       repositories.push({ repo: `fixture/${name}`, origin, directory: `repos/${name}` });
@@ -49,8 +57,8 @@ export async function nativeFixture(session?: (role: 'writer' | 'reviewer', work
     const probe = await probeRuntime(cold.agents.writer, path.join(cold.root, '.home'));
 
     if (session) {
-      await session('writer', cold.agents.writer);
-      await session('reviewer', cold.agents.reviewer);
+      await session('writer', cold.agents.writer, 'cold');
+      await session('reviewer', cold.agents.reviewer, 'cold');
     }
 
     for (const repo of repositories) {
@@ -60,6 +68,13 @@ export async function nativeFixture(session?: (role: 'writer' | 'reviewer', work
     }
 
     const warm = await provisionWorkspace(pin, runs, runtime);
+
+    assert.equal(warm.resumed, true);
+
+    if (session) {
+      await session('writer', warm.agents.writer, 'warm');
+      await session('reviewer', warm.agents.reviewer, 'warm');
+    }
 
     await rm(cold.root, { recursive: true });
 
