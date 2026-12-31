@@ -18,19 +18,49 @@ live product host. Existing local-budget, local-release and terminal commands ar
 unchanged. The compiled `lib/develop/cli.js` also exports the definition factory
 and types are available in source `contracts.ts` (the package does not emit .d.ts).
 
+## Trusted in-process assembly
+
+`createPreviewDevelop({ workspace, agents, maxRounds? })` in `host.ts` combines
+actual `createPreviewWorkspace`, `createPreviewAgents` and `createDevelopWorkflow`.
+It returns `{ workflow }` for registration with an injected native drive. There
+are no replacement ports or offline defaults in this assembly. Matching absolute
+working directories are required before construction. No interface adjustment
+was needed: the three committed structural contracts are compatible.
+
+```ts
+import { createPreviewDevelop } from './host.js';
+
+// Both objects come from trusted provisioning, never task/model inputs.
+const { workflow } = createPreviewDevelop({
+  workspace: provisionedWorkspace, // PreviewHost: explicit checks, destination, verifyReview
+  agents: provisionedRoles,        // PreviewProvision: native sessions, models, query/host
+});
+// After claimSingleRun admission, register workflow with the caller's native drive.
+```
+
+The workspace component verifies the complete ordered Git series, clean state,
+candidate tree, pinned base and local destination. It creates a detached squash
+with the same checked tree and publishes only to an unchecked-out destination
+branch using a locked local compare-and-swap. Worker HEAD preserves its original
+series. This is not a push, checkout of the destination, or force integration.
+
+The agent component uses SDK MCP implementation submissions and independent
+Harness bridge review submissions. Role instances live across repairs; the worker,
+not the workflow journal, owns native sessions and handles. Interview sessions
+are distinct and tool-free. No model or provider is selected by this assembly.
+The assembly is source-only: it is deliberately not imported by the compiled CLI,
+so its existing lightweight dependency/packaging closure remains unchanged.
+
 ## Trusted-host integration still required
 
-1. Implement `DevelopPorts.workspace` for an absolute single-repo workspace:
-   prepare isolated work with its original base; verify complete ordered task
-   commit series; materialize a candidate squash on that base; run real checks;
-   integrate exactly the checked and independently approved squash. Structural
-   validation here is **not** Git/tree/cleanliness proof. Candidate SHA need not
-   equal the last implementation commit; the host must prove the same tree.
-2. Implement `DevelopPorts.agents` with distinct stable implementer/reviewer
-   sessions across rounds. The worker, not the workflow journal, owns sessions,
-   handles, permissions, role isolation and restoration. `implement` must return
-   the cumulative series, preserving earlier commits during repairs. Feedback
-   and round are sent to the same role port, not a new conversation definition.
+1. Provision an exclusive credential-free local workspace, explicit checks and
+   an independent `verifyReview` authority. Do not replace authority verification
+   with an agent-supplied boolean or an unconditional acceptance callback.
+2. Establish actual filesystem/process/network isolation and provision stable
+   implementer/reviewer sessions plus separate interview sessions, explicit models,
+   SDK query and Harness host. The `isolation: 'established'` declaration is an
+   admission contract, **not** sandbox enforcement. Worker capabilities must deny
+   delegation and reviewer edits. Live provisioning/restoration is not qualified.
 3. Register the returned definition with the trusted native drive and store.
    Use the existing standalone S3 `claimSingleRun` admission boundary in its host;
    acquire the claim before driving and supply matching input/native `runId`.
@@ -73,7 +103,7 @@ From the experiment directory, with installed dependencies and no package script
 
 ```sh
 node node_modules/typescript/bin/tsc --noEmit
-node --import tsx --test src/local-runner/develop/workflow.test.ts
+node --import tsx --test src/local-runner/develop/host.test.ts src/local-runner/develop/workflow.test.ts
 node scripts/build-cli.mjs
 node --test tests/cli-package.test.mjs
 ```
@@ -87,6 +117,28 @@ with zero integration calls, in both source and compiled native execution. Furth
 source tests exercise nested input mutation, retained output references, and an
 integration argument/result substitution (detected after the attempted effect).
 The compiled package test runs outside the checkout through its bin symlink and
-checks fail-closed routing without creating runner storage. These tests do not
-qualify live sessions, real Git integration, S3 persistence/restart, credentials,
-cloud deployment, crash-gap reconciliation or a self-development task.
+checks fail-closed routing without creating runner storage.
+
+`host.test.ts` combines all three production components with actual disposable
+Git repos and the native runtime. Only conversation responses are controlled:
+implementation dispatches through a real linked MCP client/server and review
+through `createToolBridgeCore`, reusing the transport tests' public seams. No
+model/provider call is made. The first real edit passes positive-input checks;
+independent review inspects negative-input behavior and rejects it. Repair reuses
+the original role sessions, appends a commit and adds regression coverage. Exact
+squash approval is independently verified, then the local destination advances
+one commit while worker HEAD retains two. Both interviews assert that the native
+main step already completed. A second case denies independent authority and
+proves the destination stays at base despite an approving review submission.
+
+Signal-driven reevaluation after all effectful steps proves zero new conversation
+turns/authority calls and byte-identical repo contents (including Git objects,
+refs, reflogs and index). This qualifies completed-step replay, **not** recovery
+from a crash during a turn or between publication and journal persistence.
+Temporary repos are removed after each test. Set `WIRE_EVIDENCE` to an existing
+private evidence directory to place them there during execution.
+
+Remaining unqualified boundaries: live SDK/Harness sessions, real isolation,
+S3 persistence/restart, credentials, cloud deployment, crash-gap reconciliation
+and the reserved self-development task. The offline local Git integration path
+is tested; this does not establish live product readiness.
