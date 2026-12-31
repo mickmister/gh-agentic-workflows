@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { access } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { probePreviewVarlock } from './preview-varlock.js';
+
+test('installed public CLI delivers a placeholder to a genuine offline child without the synthetic secret', async t => {
+  // Explicit opt-in avoids searching PATH, machine HOME, schemas or native sessions.
+  const cli = process.env.PREVIEW_VARLOCK_CLI;
+
+  if (!cli) {
+    t.skip('Set PREVIEW_VARLOCK_CLI to the installed Varlock 1.26 bin/cli.js; no install or discovery is attempted');
+
+    return;
+  }
+
+  process.env.PREVIEW_VARLOCK_TEST_AMBIENT = 'synthetic-must-not-reach-child';
+  t.after(() => { delete process.env.PREVIEW_VARLOCK_TEST_AMBIENT; });
+  const result = await probePreviewVarlock(cli);
+
+  assert.equal(result.placeholder, 'observed', 'Real installed CLI did not establish placeholder compatibility; inspect private probe evidence');
+  assert.equal(result.childExecuted, true);
+  assert.deepEqual(result.childProof, { executed: true, hasValue: true, rawValueReceived: false, publicLabelMatches: true, ambientAbsent: true });
+  assert.equal(result.substitution, 'not-attempted');
+  assert.equal(result.observations.length, 2);
+
+  for (const observation of result.observations) {
+    assert.equal(observation.exit, 0);
+    assert.equal(observation.signal, null);
+    const schema = observation.command[observation.command.indexOf('--path') + 1];
+
+    await assert.rejects(access(dirname(schema)), { code: 'ENOENT' });
+  }
+
+  const rules = result.observations[0];
+
+  assert.match(rules.stdout, /Rules \(0\)/);
+  assert.match(rules.stdout, /no rule/);
+  assert.match(result.observations[1].stderr, /req=0 matched=0 blocked=0/);
+});
+
+test('probe refuses implicit CLI lookup before touching a fixture or host schema', async () => {
+  await assert.rejects(probePreviewVarlock('varlock'), /Absolute installed CLI path required/);
+});
