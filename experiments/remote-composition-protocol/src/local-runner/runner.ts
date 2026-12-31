@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, lstat, open, realpath, unlink } from 'node:fs/promises';
+import { mkdir, lstat, open, readFile, realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -9,6 +9,7 @@ import { defineWorkflowRuntime, type WorkflowExecution } from '@tanstack/workflo
 import { formSchema, normalizeAnswers, type ReviewForm } from './forms.js';
 import type { WorkflowId } from './workflows.js';
 import { beginProgress, captureProgress, progressStore } from './progress.js';
+import type { ExternalWorkflow } from './external.js';
 
 export interface PendingReview {
   runId: string; workflowId: string; workflowVersion: string; stepId: string; name: string;
@@ -34,7 +35,7 @@ async function privateHome(path: string) {
 }
 
 /** Short-lived exclusive ownership: PGlite is not safe for concurrent processes. Never hold during UI. */
-async function withStore<T>(home: string, action: (store: ReturnType<typeof createDrizzlePostgresWorkflowStore>, runtime: ReturnType<typeof defineWorkflowRuntime>) => Promise<T>): Promise<T> {
+async function withStore<T>(home: string, action: (store: ReturnType<typeof createDrizzlePostgresWorkflowStore>, runtime: ReturnType<typeof defineWorkflowRuntime>) => Promise<T>, external?: ExternalWorkflow): Promise<T> {
   await privateHome(home);
   const lockPath = join(home, 'owner.lock');
   const lock = await open(lockPath, 'wx', 0o600).catch(error => {
@@ -46,6 +47,24 @@ async function withStore<T>(home: string, action: (store: ReturnType<typeof crea
 
   try {
     await lock.writeFile(JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }));
+    if (external) {
+      const pinPath = join(home, 'workflow-pin.json');
+      let pin: string;
+
+      try { pin = await readFile(pinPath, 'utf8'); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+
+        const file = await open(pinPath, 'wx', 0o600);
+
+        try { await file.writeFile(external.pin); } finally { await file.close(); }
+
+        pin = external.pin;
+      }
+
+      if (pin !== external.pin) throw Error('Workflow source or dependency lock changed; replay refused. Use a fresh ALOHAK_HOME for new runs.');
+    }
+
     const data = join(home, 'workflow.pglite');
 
     await mkdir(data, { mode: 0o700, recursive: true });
@@ -59,7 +78,7 @@ async function withStore<T>(home: string, action: (store: ReturnType<typeof crea
 
     await store.ensureSchema();
     const { workflows } = await import('./workflows.js');
-    const runtime = defineWorkflowRuntime({ store, workflows, telemetry: false });
+    const runtime = defineWorkflowRuntime({ store, workflows: external ? { [external.id]: external.registration } : workflows, telemetry: false });
 
     return await action(store, runtime);
   } finally {
@@ -87,27 +106,30 @@ async function pending(store: ReturnType<typeof createDrizzlePostgresWorkflowSto
 }
 
 /** Reusable local adapter; every call opens/closes the persistent native store. */
-export function createLocalRunner(options: { home?: string } = {}) {
-  const home = localHome(options.home);
+export function createLocalRunner(options: { home?: string; external?: ExternalWorkflow } = {}) {
+  const external = options.external;
+  const base = localHome(options.home);
+  const home = external ? join(base, external.namespace) : base;
+  const useStore: typeof withStore = (path, action) => withStore(path, action, external);
 
   return {
     home,
-    run: (workflowId: WorkflowId, input: unknown, runId: string = randomUUID()) => withStore(home, async (store, runtime) => {
+    run: (workflowId: string, input: unknown, runId: string = randomUUID()) => useStore(home, async (store, runtime) => {
       const { workflows, parseInput } = await import('./workflows.js');
 
-      if (!Object.hasOwn(workflows, workflowId)) throw Error('Unknown local workflow');
+      if (external ? workflowId !== external.id : !Object.hasOwn(workflows, workflowId)) throw Error('Unknown local workflow');
 
       if (await store.loadRun(runId)) throw Error('Run ID already exists');
 
-      const parsed = parseInput(workflowId, input);
+      const parsed = external ? input : parseInput(workflowId as WorkflowId, input);
 
-      await beginProgress(home, runId, workflowId);
+      await beginProgress(home, runId, workflowId, external ? { manifest: external.manifest } : undefined);
 
       try { return await runtime.startRun({ workflowId, runId, input: parsed }); }
       finally { await captureProgress(home, store, runId); }
     }),
-    status: (runId?: string) => withStore(home, async store => runId ? store.loadRun(runId) : store.listRuns({ limit: 1000 })),
-    inbox: () => withStore(home, async store => {
+    status: (runId?: string) => useStore(home, async store => runId ? store.loadRun(runId) : store.listRuns({ limit: 1000 })),
+    inbox: () => useStore(home, async store => {
       const runs = await store.listRuns({ status: 'paused', limit: 1000 });
       const reviews: PendingReview[] = [];
 
@@ -119,7 +141,9 @@ export function createLocalRunner(options: { home?: string } = {}) {
 
       return reviews;
     }),
-    answer: (review: PendingReview, raw: unknown) => withStore(home, async (store, runtime) => {
+    answer: (review: PendingReview, raw: unknown) => useStore(home, async (store, runtime) => {
+      if (external && (review.workflowId !== external.id || review.workflowVersion !== external.registration.version)) throw Error('Workflow source or dependency lock changed; replay refused. Restore the original module and lock to answer this ticket.');
+
       const current = await pending(store, review.runId);
 
       if (!current || current.stepId !== review.stepId || current.name !== review.name ||
@@ -134,7 +158,7 @@ export function createLocalRunner(options: { home?: string } = {}) {
       return result;
     }),
     /** Explicit recovery for an interrupted admitted native run/delivery. No polling daemon. */
-    recover: () => withStore(home, async (store, runtime) => {
+    recover: () => useStore(home, async (store, runtime) => {
       try { return await runtime.sweep(); }
       finally {
         try {

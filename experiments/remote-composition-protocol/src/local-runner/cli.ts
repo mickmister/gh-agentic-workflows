@@ -9,6 +9,8 @@ Usage: alohak [command]
 
   (no command)                       Interactive terminal (requires a TTY)
   run <workflow> [input-json]         Run local-budget or local-release
+  run <file.ts> [input-json]          Execute one explicitly trusted native TS module
+  --workflow <file.ts> <command>      Select its isolated status/watch/inbox/answer/recover
   run develop --workspace <path> --task <text>  Requires a trusted host (not yet wired)
   status [runId]                     Read native run state
   inbox                              List pending review tickets

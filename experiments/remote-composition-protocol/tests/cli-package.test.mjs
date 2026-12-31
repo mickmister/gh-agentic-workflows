@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,16 +10,19 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const staged = join(root, 'dist/alohak');
 
 test('compiled npm package works outside the checkout through a bin symlink', async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'alohak-package-'));
+  const temp = await mkdtemp(join(root, 'dist/alohak-package-'));
 
   try {
     const target = join(temp, 'node_modules/alohak');
 
-    await cp(staged, target, { recursive: true });
+    const packed = JSON.parse(execFileSync('npm', ['pack', staged, '--json', '--ignore-scripts'], { cwd: temp, encoding: 'utf8' }))[0];
+
+    await mkdir(target, { recursive: true });
+    execFileSync('tar', ['-xzf', join(temp, packed.filename), '--strip-components=1', '-C', target]);
     const pkg = JSON.parse(await readFile(join(target, 'package.json'), 'utf8'));
 
     assert.equal(pkg.name, 'alohak');
-    assert.equal(pkg.version, '0.1.0-prealpha.0');
+    assert.equal(pkg.version, '0.1.0-prealpha.1');
     assert.equal(pkg.type, 'module');
     assert.equal(pkg.scripts, undefined);
     assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
@@ -249,10 +251,96 @@ test('compiled npm package works outside the checkout through a bin symlink', as
     for (const name of developFiles) {
       assert.doesNotMatch(await readFile(join(target, 'lib/develop', name), 'utf8'), /pglite|develop-noop|development-pilot/);
     }
+    const authored = join(temp, 'report.ts');
+
+    await writeFile(join(temp, 'package.json'), JSON.stringify({ type: 'module' }));
+    await writeFile(join(temp, 'package-lock.json'), '{}');
+    const nativeSource = `import { createWorkflow } from '@tanstack/workflow-core';
+      export default createWorkflow({ id: 'pilot', version: 'v1' }).handler(async ctx => {
+        const input = ctx.input as { fail?: boolean; review?: boolean };
+        await ctx.step('read-report', () => { if (input.fail) throw Error('controlled failure'); return 42; });
+        if (input.review) await ctx.waitForEvent('reviewed', { id: 'review', meta: { form: {
+          format: 'standard', id: 'pilot_review', title: 'Review', questions: [
+            { type: 'textarea', id: 'summary', title: 'Summary', required: true }
+          ] } } });
+        return { count: 42 };
+      });`;
+
+    const { workflowFailed } = await import(pathToFileURL(join(target, 'lib/outcome.js')).href);
+
+    for (const group of ['recovered', 'scheduled', 'timers']) {
+      assert.equal(workflowFailed({ [group]: [{ kind: 'errored', run: { status: 'errored' } }] }), true);
+      assert.equal(workflowFailed({ [group]: [{ kind: 'version-mismatch' }] }), true);
+      assert.equal(workflowFailed({ [group]: [{ kind: 'completed', run: { status: 'finished' } }] }), false);
+    }
+    // Exercise the packed command's exit path with the exact native sweep shape,
+    // injecting only the runner adapter (no recovery work is dispatched).
+    const sweepLoader = join(temp, 'sweep-loader.mjs');
+
+    await writeFile(sweepLoader, `export async function resolve(specifier, context, next) {
+      if (specifier === './runner.js' && context.parentURL?.endsWith('/lib/index.js')) {
+        return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(
+          'export const localHome = () => "unused"; export const createLocalRunner = () => ({ recover: async () => JSON.parse(process.env.SWEEP_RESULT) });'
+        ) };
+      }
+      return next(specifier, context);
+    }`);
+    for (const group of ['recovered', 'scheduled', 'timers']) {
+      for (const kind of ['completed', 'errored', 'version-mismatch']) {
+        const sweep = spawnSync(process.execPath, ['--no-warnings', '--experimental-loader', sweepLoader, bin, 'recover'], {
+          cwd: temp, encoding: 'utf8', env: { ...env, SWEEP_RESULT: JSON.stringify({ [group]: [{ kind }] }) },
+        });
+
+        assert.equal(sweep.status, kind === 'completed' ? 0 : 1, sweep.stderr);
+        assert.equal(JSON.parse(sweep.stdout)[group][0].kind, kind);
+      }
+    }
+    await writeFile(authored, nativeSource);
+    const paused = cli('run', authored, '{"review":true}');
+
+    assert.equal(paused.status, 0, paused.stderr);
+    const runId = JSON.parse(paused.stdout).run.runId;
+    const ticket = JSON.parse(cli('--workflow', authored, 'inbox').stdout)[0];
+
+    assert.equal(ticket.runId, runId);
+    assert.equal(JSON.parse(cli('inbox').stdout).length, 0);
+    assert.match(cli('--workflow', authored, 'watch', runId, '--once').stdout, /review/);
+    const { externalWorkflow } = await import(pathToFileURL(join(target, 'lib/external.js')).href);
+    const externalManifest = (await externalWorkflow(authored)).manifest;
+
+    assert.ok(externalManifest.operations.some(operation => operation.id === 'read-report' && operation.line > 1));
+    assert.ok(externalManifest.operations.some(operation => operation.id === 'review'));
+    await writeFile(authored, nativeSource + '\n// changed');
+    const changed = cli('--workflow', authored, 'answer', JSON.stringify(ticket), '{"summary":"yes"}');
+
+    assert.equal(changed.status, 1);
+    assert.match(changed.stderr, /replay refused/);
+    const iterated = cli('run', authored, '{}');
+
+    assert.equal(iterated.status, 0, iterated.stderr);
+    assert.notEqual(JSON.parse(iterated.stdout).workflowId, ticket.workflowId);
+    await writeFile(authored, nativeSource);
+    await writeFile(join(temp, 'package-lock.json'), '{"changed":true}');
+    const relocked = cli('--workflow', authored, 'answer', JSON.stringify(ticket), '{"summary":"yes"}');
+
+    assert.equal(relocked.status, 1);
+    assert.match(relocked.stderr, /replay refused/);
+    assert.equal(cli('run', authored, '{}').status, 0);
+    await writeFile(join(temp, 'package-lock.json'), '{}');
+    const answered = cli('--workflow', authored, 'answer', JSON.stringify(ticket), '{"summary":"yes"}');
+
+    assert.equal(answered.status, 0, answered.stderr);
+    assert.equal(cli('--workflow', authored, 'answer', JSON.stringify(ticket), '{"summary":"yes"}').status, 1);
+    const failed = cli('run', authored, '{"fail":true}');
+
+    assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+    const other = join(temp, 'other.ts');
+
+    await writeFile(other, nativeSource);
+    assert.deepEqual(JSON.parse(cli('--workflow', other, 'status').stdout), []);
     const watch = cli('watch', '--once');
 
     assert.equal(watch.status, 0, watch.stderr);
-    await assert.rejects(lstat(env.ALOHAK_HOME), { code: 'ENOENT' });
     const invalid = cli('not-a-command');
 
     assert.equal(invalid.status, 1);

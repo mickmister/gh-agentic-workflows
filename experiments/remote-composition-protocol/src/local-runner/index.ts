@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { createLocalRunner } from './runner.js';
 import { terminal } from './terminal.js';
 import { watchProgress } from './progress.js';
+import { workflowFailed } from './outcome.js';
 
 export { createLocalRunner, localHome, type LocalRunner, type PendingReview } from './runner.js';
 export { normalizeAnswers, formSchema, type Answers, type ReviewForm } from './forms.js';
@@ -10,7 +11,27 @@ export { workflowCatalog } from './catalog.js';
 export { projectProgress, projectRuns, type RunProgress, type ObservedOperation } from './projection.js';
 
 export async function main(args = process.argv.slice(2)) {
-  const runner = createLocalRunner();
+  args = [...args];
+  let file: string | undefined;
+  const flag = args.indexOf('--workflow');
+
+  if (flag !== -1) {
+    if (!args[flag + 1] || args[flag + 1].startsWith('--')) throw Error('--workflow requires a trusted .ts path');
+
+    file = args[flag + 1];
+    args.splice(flag, 2);
+  }
+
+  if (args.includes('--workflow')) throw Error('Specify --workflow only once');
+
+  if (args[0] === 'run' && args[1]?.endsWith('.ts')) {
+    if (file) throw Error('Specify only one workflow file');
+
+    file = args.splice(1, 1)[0];
+  }
+
+  const external = file ? await (await import('./external.js')).externalWorkflow(file) : undefined;
+  const runner = createLocalRunner({ external });
   const [command, ...rest] = args;
   let result: unknown;
 
@@ -33,9 +54,11 @@ export async function main(args = process.argv.slice(2)) {
   }
 
   if (command === 'run') {
-    const [id, json] = rest;
+    const [id, json] = external ? [external.id, rest[0]] : rest;
 
-    if (id !== 'local-budget' && id !== 'local-release') throw Error('Choose local-budget or local-release');
+    if (rest.length > (external ? 1 : 2)) throw Error('Too many run arguments');
+
+    if (!external && id !== 'local-budget' && id !== 'local-release') throw Error('Choose local-budget or local-release');
 
     result = await runner.run(id, JSON.parse(json ?? '{}'));
   } else if (command === 'status') result = await runner.status(rest[0]);
@@ -49,6 +72,8 @@ export async function main(args = process.argv.slice(2)) {
   } else throw Error('Commands: run <workflow> <json> | status [runId] | inbox | answer <ticket-json> <answers-json> | recover | watch [runId] [--once]');
 
   console.log(JSON.stringify(result ?? null, null, 2));
+
+  if (workflowFailed(result)) throw Error('Workflow failed');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

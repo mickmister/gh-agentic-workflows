@@ -49,7 +49,7 @@ if (diagnostics.length) {
 
   await writeFile(join(destination, 'package.json'), `${JSON.stringify({
     name: 'alohak',
-    version: '0.1.0-prealpha.0',
+    version: '0.1.0-prealpha.1',
     description: 'Local native workflow runner with terminal reviews and source-aware progress',
     type: 'module',
     engines: { node: '>=22.19.0' },
