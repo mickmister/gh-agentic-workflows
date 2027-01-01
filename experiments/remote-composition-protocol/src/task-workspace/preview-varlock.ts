@@ -8,6 +8,7 @@ import { fixturePrompt, fixtureReply, messagesHandler, requireNativeContainer, p
 
 import { classifyNativeDiagnostics, type NativeDiagnostics } from './preview-varlock-diagnostics.js';
 import { projectNativeResult } from './preview-varlock-native-result.js';
+import { newReadProof, readContents, readHandler, readPrompt, qualifiesRead, type ReadProof } from './preview-varlock-read.js';
 import { bindingChild, type BindingProof } from './preview-varlock-binding.js';
 
 export type VarlockObservation = {
@@ -24,6 +25,7 @@ export type VarlockCompatibility = {
   substitution: 'not-attempted' | 'observed' | 'blocked';
   blocker?: string;
   messagesProof?: MessagesProof;
+  readProof?: ReadProof;
   nativeReplyObserved?: boolean;
   nativeDiagnostics?: NativeDiagnostics;
   bindingProof?: BindingProof;
@@ -39,8 +41,8 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' = 'placeholder'): Promise<VarlockCompatibility> {
-  if (mode !== 'messages-native') return runPreviewVarlock(cli, mode);
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' = 'placeholder'): Promise<VarlockCompatibility> {
+  if (mode !== 'messages-native' && mode !== 'messages-native-read') return runPreviewVarlock(cli, mode);
 
   try {
     return projectNativeResult(await runPreviewVarlock(cli, mode));
@@ -50,7 +52,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   }
 }
 
-async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native'): Promise<VarlockCompatibility> {
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read'): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -58,11 +60,19 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
 
   if (metadata.name !== 'varlock' || metadata.version !== '1.26.0') throw Error('This probe qualifies only installed Varlock 1.26.0');
 
-  const native = mode === 'messages-native';
+  const readCanary = mode === 'messages-native-read';
+  const readProof = newReadProof();
+  const native = mode === 'messages-native' || readCanary;
   const messages = native || mode === 'messages-controlled' || mode === 'messages-standard' || mode === 'messages-wrong-ca';
   const binding = native || mode === 'messages-standard' || mode === 'messages-wrong-ca';
   const nativeArgs = ['--bare', '--system-prompt', 'Respond only to the fixed offline test.', '-p', fixturePrompt, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
     '--setting-sources', '', '--no-session-persistence', '--output-format', 'text'];
+
+  if (readCanary) {
+    nativeArgs[nativeArgs.indexOf('-p') + 1] = readPrompt;
+    nativeArgs[nativeArgs.indexOf('--tools') + 1] = 'Read';
+    nativeArgs.push('--allowedTools', 'Read');
+  }
 
   if (native) await requireNativeContainer();
 
@@ -114,6 +124,8 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   try {
     for (const directory of [home, fixture, certs]) await mkdir(directory, { mode: 0o700 });
 
+    if (readCanary) await writeFile(join(fixture, 'preview-read.txt'), readContents, { mode: 0o400, flag: 'wx' });
+
     // Only public README schema syntax. No provider endpoints, imports, plugins,
     // exec resolvers, vaults, real auth, or guessed @proxy policy declarations.
     await writeFile(schema, '# @sensitive @type=string\nPREVIEW_SYNTHETIC_SECRET=synthetic-fixture-value-not-auth\n\n# @public\nPREVIEW_PUBLIC_LABEL=offline-fixture\n');
@@ -136,7 +148,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
@@ -241,6 +253,7 @@ connect.on('connect',(response,socket,head)=>{
 
     const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === fixtureReply;
 
+    const readSummary = readCanary ? execution.stderr : '';
     const participation = proxyProof(execution.stderr);
     const nativeDiagnostics = native ? classifyNativeDiagnostics(execution.stdout, execution.stderr, execution.supervisionTimedOut) : undefined;
 
@@ -250,12 +263,15 @@ connect.on('connect',(response,socket,head)=>{
       execution.stderr = '';
     }
 
-    const substituted = messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, binding ? !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw && (native ? nativeReplyObserved : true) : observed === true) :
+    const substituted = readCanary ? qualifiesRead(readProof, execution.stderr || readSummary, execution.exit, execution.signal,
+      nativeReplyObserved && !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw) : messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, binding ? !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw && (native ? nativeReplyObserved : true) : observed === true) :
       observed && receiverProof.received && receiverProof.authorizationMatches && receiverProof.requestMatches;
 
     return { version: '1.26.0', placeholder: native ? 'unobserved' : binding ? bindingProof?.placeholderPresent && !bindingProof.placeholderIsRaw ? 'observed' : 'blocked' : observed ? 'observed' : 'blocked',
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
-      ...(messages ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
+      ...(messages && !readCanary ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
+      ...(readCanary ? { nativeReplyObserved } : {}),
+      ...(readCanary ? { readProof } : {}),
       ...(native ? { nativeDiagnostics } : {}),
       ...(binding ? { bindingProof } : {}),
       ...(mode !== 'placeholder' ? { receiverProof, ...(substituted ? {} : { blocker: native ? 'Native qualification blocked; structured diagnostic hints are not proof of root cause' : 'Installed CLI did not complete verified TLS substitution to the owned receiver; inspect private command diagnostics' }) } : {}),

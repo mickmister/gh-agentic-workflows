@@ -1,3 +1,4 @@
+import { projectReadDiagnostic } from './preview-varlock-read.js';
 import type { RequestDiagnostic } from './preview-varlock-messages.js';
 import type { VarlockCompatibility } from './preview-varlock.js';
 import type { DiagnosticCategory, NativeDiagnostics } from './preview-varlock-diagnostics.js';
@@ -46,6 +47,10 @@ export function projectNativeResult(input: VarlockCompatibility): VarlockCompati
     ...(proof ? { messagesProof: { received: proof.received === true, authenticationMatches: proof.authenticationMatches === true,
       requestAccepted: proof.requestAccepted === true, replySent: proof.replySent === true, invalidated: proof.invalidated === true,
       ...(proof.requests ? { requests: proof.requests.slice(0, 2).map(requestDiagnostic) } : {}) } } : {}),
+    ...(input.readProof ? { readProof: { requests: bounded(input.readProof.requests) ?? 0,
+      firstAccepted: input.readProof.firstAccepted === true, resultMatches: input.readProof.resultMatches === true,
+      replySent: input.readProof.replySent === true, invalidated: input.readProof.invalidated === true,
+      ...(input.readProof.secondRequest ? { secondRequest: projectReadDiagnostic(input.readProof.secondRequest) } : {}) } } : {}),
     ...(input.proxyProof ? { proxyProof: { summaryObserved: input.proxyProof.summaryObserved === true,
       singleMatchedRequest: input.proxyProof.singleMatchedRequest === true } } : {}),
     ...(input.nativeDiagnostics ? { nativeDiagnostics: diagnostics(input.nativeDiagnostics) } : {}),

@@ -1,5 +1,12 @@
 # Parent-only pinned Claude headless / Varlock Messages fixture
 
+## Separate Read-only canary
+
+`messages-native-read` is a distinct two-request offline tool canary; see
+`preview-varlock-read-README.md` for its fixed Read operation, separate proof,
+parent rerun and unqualified native-output-format assumption. It does not change
+the no-tools contract or its single-match qualification below.
+
 ## Implemented, not natively qualified
 
 `probePreviewVarlock(cli, 'messages-controlled')` runs the existing controlled Node
