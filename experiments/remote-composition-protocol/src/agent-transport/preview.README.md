@@ -5,6 +5,10 @@
 TanStack develop workflow, **not** an engine, workflow journal, CLI, sandbox or
 model launcher. No historical paths change.
 
+The separate parent-only fixed offline reviewer-turn probe is documented in
+[`preview-turn.README.md`](./preview-turn.README.md). The parent verified one
+synthetic revision request through OpenCode 1.19.6 and TanStack Harness.
+
 ## Integration handoff
 
 Provide `PreviewProvision` explicitly, after isolation is established:

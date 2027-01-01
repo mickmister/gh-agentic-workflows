@@ -8,6 +8,7 @@ import { previewCanaryEnvironment } from './preview-canary-environment.js';
 import { observeCanaryProcess } from './preview-canary-process.js';
 import { observeCanaryAnnouncement } from './preview-canary-announcement.js';
 import { probeCanaryHealth, type CanaryEvidence } from './preview-canary-startup.js';
+import { previewTurnEnvironment } from './preview-turn-fixture.js';
 import { previewLocalStartup } from './preview-local-startup.js';
 
 const command = 'opencode serve --hostname=127.0.0.1 --port=4096';
@@ -38,14 +39,18 @@ export function previewLocalProvider(input: {
   startAdmission(): void; evidence: CanaryEvidence; onPort?: () => void;
   /** Controlled scheduling barrier only; grants no launch authority. */
   beforeWorkspace?: () => Promise<void>;
+  /** Parent offline-turn probe only; validated fixed loopback provider config. */
+  fixtureEndpoint?: string;
 }): SandboxProvider & { cleanup(): Promise<void> } {
-  const { signal: lifetime, startAdmission, evidence, onPort, admission, beforeWorkspace } = input;
+  const { signal: lifetime, startAdmission, evidence, onPort, admission, beforeWorkspace, fixtureEndpoint } = input;
   const root = resolve(input.root);
   const home = resolve(input.home);
 
   if (!isAbsolute(input.root) || !isAbsolute(input.home) || input.binary !== '/usr/local/bin/opencode'
     || home === root || home.startsWith(root + sep)) throw Error('Explicit separate preview local paths required');
 
+  const launchEnvironment = fixtureEndpoint === undefined ? previewCanaryEnvironment(home)
+    : previewTurnEnvironment(previewCanaryEnvironment(home), fixtureEndpoint);
   const handles = new Map<string, { handle: SandboxHandle; revoked(): boolean }>();
   let used = false;
   let closed = false;
@@ -153,7 +158,7 @@ export function previewLocalProvider(input: {
             if (launched || requested !== command || options?.cwd !== root || !options.signal) throw Error('Preview serve command refused');
 
             launched = true;
-            let env = previewCanaryEnvironment(home);
+            let env = { ...launchEnvironment };
 
             if (options.env) {
               if (Object.keys(options.env).some(key => key !== 'OPENCODE_CONFIG_CONTENT')) throw Error('Preview launch environment refused');
