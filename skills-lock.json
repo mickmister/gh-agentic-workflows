@@ -1,0 +1,23 @@
+{
+  "skills": {
+    "tanstack-ai": {
+      "commit": "c40e90ae9c4661c5dfda1c2c117f76f7c972063d",
+      "computedHash": "ff4a9b0c89573fd5f91535f41e5a5e6eb931b154c9492fb760a3d441de6f879a",
+      "installMode": "copy",
+      "ref": "c40e90ae9c4661c5dfda1c2c117f76f7c972063d",
+      "skillPath": "skills/tanstack-ai/SKILL.md",
+      "source": "TanStack/ai",
+      "sourceType": "github"
+    },
+    "tanstack-ai-migration": {
+      "commit": "c40e90ae9c4661c5dfda1c2c117f76f7c972063d",
+      "computedHash": "d41a70f1027777790bc2fc35814760d6e368154448cb7811e60a184034361a22",
+      "installMode": "copy",
+      "ref": "c40e90ae9c4661c5dfda1c2c117f76f7c972063d",
+      "skillPath": "skills/tanstack-ai-migration/SKILL.md",
+      "source": "TanStack/ai",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

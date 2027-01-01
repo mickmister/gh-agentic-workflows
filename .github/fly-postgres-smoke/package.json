@@ -1,0 +1,15 @@
+{
+  "name": "fly-postgres-persistence-proof",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": { "node": ">=22.18.0 <23" },
+  "scripts": {
+    "test": "node --experimental-strip-types --test smoke.test.ts",
+    "proof": "node --experimental-strip-types main.ts"
+  },
+  "dependencies": {
+    "pg": "8.16.3",
+    "pg-connection-string": "2.9.1"
+  }
+}

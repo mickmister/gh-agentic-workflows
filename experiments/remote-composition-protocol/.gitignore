@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.local/
+.factory-evidence/
+.lifecycle-evidence/
+.grouped-evidence/
+.pilot-private/
+.pilot-private-local-capture/

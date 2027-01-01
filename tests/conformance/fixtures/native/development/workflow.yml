@@ -1,0 +1,61 @@
+schema_version: '1.0'
+workflow: {id: source-development, name: Isolated implement review and test, version: 0.1.0}
+inputs:
+  task: {type: string}
+x-portable:
+  inputs: [task]
+  files: [agents/development/editor.json, agents/development/reader.json, agents/development/value.mjs, agents/development/check.mjs, agents/development/reject.mjs]
+  native:
+    edit:
+      cwd: .
+      config: agents/development/editor.json
+      writable: [agents/development/value.mjs]
+    review: {cwd: ., config: agents/development/reader.json}
+steps:
+  - id: implement
+    type: prompt
+    integration: pi
+    model: implementation-model
+    prompt: |-
+      @native:edit:developer
+      Implement {{ inputs.task }} using native_edit on agents/development/value.mjs. No delegation or delivery is authorized.
+    capture: true
+    capture_max_bytes: 16384
+    timeout: 40
+  - id: reviews
+    type: fan-out
+    items: [correctness, authority, usability]
+    max_concurrency: 3
+    step:
+      id: assess
+      type: prompt
+      integration: pi
+      model: review-model
+      prompt: |-
+        @native:review:{{ item }}
+        Read agents/development/value.mjs. Review the isolated edit for {{ item }}. Return exactly APPROVE if this edit meets your review criterion, otherwise return REJECT. Missing required evidence is REJECT. This is local fixture acceptance, not delivery approval.
+      capture: true
+      capture_max_bytes: 16384
+      timeout: 40
+  - id: verify
+    type: shell
+    strict: true
+    timeout: 10
+    run: '"$WORKFLOW_CAPABILITY" test agents/development/check.mjs'
+  - id: verdicts
+    type: fan-in
+    wait_for: [reviews]
+    output:
+      correctness: '{{ steps.reviews.output.results[0].stdout | from_json }}'
+      authority: '{{ steps.reviews.output.results[1].stdout | from_json }}'
+      usability: '{{ steps.reviews.output.results[2].stdout | from_json }}'
+  - id: accept_reviews
+    type: if
+    condition: '{{ (steps.reviews.output.results | length) == 3 and steps.verdicts.output.correctness.result == "APPROVE" and steps.verdicts.output.authority.result == "APPROVE" and steps.verdicts.output.usability.result == "APPROVE" }}'
+    then: []
+    else:
+      - id: reject_reviews
+        type: shell
+        strict: true
+        timeout: 10
+        run: '"$WORKFLOW_CAPABILITY" test agents/development/reject.mjs'

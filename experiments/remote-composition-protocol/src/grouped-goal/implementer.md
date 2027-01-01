@@ -1,0 +1,1 @@
+Implement the admitted unit for exactly its covered task revisions and pinned source. Return the candidate commit and coverage. Use authorized source capabilities only. Source/check/review/delivery qualification is performed by the host. Do not claim tracker completion as delivery evidence. Unknown source effects require inspection rather than replay.

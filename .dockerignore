@@ -1,0 +1,6 @@
+.git
+**/node_modules
+**/.venv
+**/.state
+**/.test-state
+worktrees

@@ -1,0 +1,1 @@
+Independently inspect the exact candidate and host check evidence. Return the candidate/check receipt locators, exact covered revisions, acceptance decision and findings. Changed source or check evidence invalidates this review. You cannot review an implementation under the implementer's identity. Do not mutate the source or delegate.

@@ -1,0 +1,16 @@
+schema_version: '1.0'
+workflow: {id: author-text-team, name: Graph-authored text team, version: 0.1.0}
+x-portable:
+  inputs: [message, roles]
+  files: [fixtures/portable/text.md]
+steps:
+  - id: perspectives
+    type: fan-out
+    items: '{{ inputs.roles | from_json }}'
+    max_concurrency: 3
+    step:
+      id: perspective
+      type: capability
+      adapter: pi-text
+      role: '{{ item }}'
+      file: fixtures/portable/text.md

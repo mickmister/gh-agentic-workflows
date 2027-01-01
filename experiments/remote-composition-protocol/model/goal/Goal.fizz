@@ -1,0 +1,124 @@
+---
+options:
+  max_actions: 16
+  max_concurrent_actions: 1
+  crash_on_yield: false
+deadlock_detection: false
+---
+# A single durable goal object. Each atomic publication below replaces ONLY it.
+# Reads are separate actions; v is an opaque conditional-write version.
+MUTATION = "none"
+action Init:
+    v = 0
+    revision = 1
+    wake = 1
+    handled = 0
+    covered = 0
+    generation = [0, 0]
+    result = [0, 0]
+    reader = -1
+    readVersion = -1
+    readGeneration = 0
+    passWake = 0
+    passVersion = -1
+    passRevision = 0
+    passCount = 0
+    joined = False
+    interrupted = False
+    duplicate = False
+    lostAck = False
+
+atomic action MarkAttempted:
+    any c in [0, 1]:
+        require generation[c] == 0
+        generation[c] = revision
+        v += 1
+
+atomic action ReadQualified:
+    require reader == -1
+    any c in [0, 1]:
+        require generation[c] > 0
+        reader = c
+        readVersion = v
+        readGeneration = generation[c]
+
+atomic action InterruptBeforePublication:
+    require reader != -1
+    reader = -1
+    interrupted = True
+
+atomic action PublishQualified:
+    require reader != -1
+    c = reader
+    if readVersion == v and (readGeneration == generation[c] or MUTATION == "unfenced-generation"):
+        if result[c] == 0:
+            result[c] = readGeneration
+            if MUTATION != "split-result-wake":
+                wake += 1
+            v += 1
+            # Durable success with lost response; recovery reads rather than reruns work.
+            lostAck = True
+        else:
+            duplicate = True
+            if MUTATION == "duplicate-wake":
+                wake += 1
+                v += 1
+    reader = -1
+
+atomic action FinishSplitWake:
+    require MUTATION == "split-result-wake"
+    require wake < 1 + len([r for r in result if r > 0])
+    wake += 1
+    v += 1
+
+atomic action OpenPass:
+    require wake > handled
+    passVersion = v
+    passWake = wake
+    passRevision = revision
+    passCount = len([r for r in result if r > 0])
+
+atomic action Accept:
+    require passWake > 0 and revision < 2
+    require passRevision == revision
+    require passWake == wake or MUTATION == "stale-pass"
+    require passVersion == v or MUTATION == "stale-pass"
+    # OpenPass read and this conditional publication are distinct actions.
+    revision += 1
+    handled = passWake
+    if MUTATION == "stale-pass":
+        handled = wake
+    covered = passCount
+    v += 1
+
+atomic action AdvanceExecution:
+    require revision == 2 and generation[0] == 1 and result[0] == 0
+    generation[0] = 2
+    # Mutation omits the write fence as well as the publish generation check.
+    if MUTATION != "unfenced-generation":
+        v += 1
+
+atomic action Join:
+    require (result[0] > 0 and result[1] > 0) or MUTATION == "premature-join"
+    joined = True
+
+always assertion ResultWakeTogether:
+    return wake == 1 + len([r for r in result if r > 0])
+
+always assertion NewWakeRemainsDue:
+    return wake > handled or covered == len([r for r in result if r > 0])
+
+always assertion GenerationBound:
+    return all([result[c] == 0 or result[c] == generation[c] for c in [0, 1]])
+
+always assertion JoinQualified:
+    return not joined or all([r > 0 for r in result])
+
+exists assertion CompleteWitness:
+    return joined and duplicate and interrupted and lostAck
+
+exists assertion IndependentB:
+    return result[1] > 0 and generation[0] == 0
+
+exists assertion RepairWitness:
+    return generation[0] == 2 and result[0] == 2

@@ -1,0 +1,25 @@
+schema_version: '1.0'
+workflow: {id: alpha-native, name: Native development evaluation fanout, version: 0.1.0}
+inputs: {}
+x-portable:
+  inputs: []
+  files: [agents/alpha/settings.json, agents/alpha/SKILL.md, agents/alpha/prompt.md, agents/alpha/mcp.json]
+  native:
+    inspect: {cwd: ., config: agents/alpha/settings.json, mcp: agents/alpha/mcp.json}
+steps:
+  - id: team
+    type: fan-out
+    items: [alpha-reader, alpha-skeptic]
+    max_concurrency: 2
+    step:
+      id: inspect
+      type: prompt
+      integration: pi
+      model: fixture-model
+      prompt: |-
+        @native:inspect:{{ item }}
+        PINNED_alpha_PROMPT
+        Assess the pinned source with the selected skill. Never infer delivery acceptance.
+      capture: true
+      capture_max_bytes: 16384
+      timeout: 40

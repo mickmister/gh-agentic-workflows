@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "analysis", "questions", "limitations"],
+  "properties": {
+    "summary": {"type": "string", "minLength": 1},
+    "analysis": {"type": "string", "minLength": 1},
+    "questions": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["question", "context", "choices"], "properties": {"question": {"type": "string"}, "context": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}}}}},
+    "limitations": {"type": "array", "items": {"type": "string"}}
+  }
+}

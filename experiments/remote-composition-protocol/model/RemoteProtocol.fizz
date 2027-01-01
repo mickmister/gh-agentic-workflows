@@ -1,0 +1,70 @@
+---
+options:
+  max_actions: 14
+  max_concurrent_actions: 1
+  crash_on_yield: false
+deadlock_detection: false
+---
+# Independent bounded coarse-drive protocol, not a copy of the TS reducer.
+MUTATION = "none"
+BAD_WITNESS = False
+
+action Init:
+    admitted = False
+    terminal = [False, False]
+    retained = [False, False]
+    consumed = [False, False]
+    paused = False
+    finished = False
+    attempts = 0
+    effects = 0
+
+atomic action startParent:
+    require not admitted
+    admitted = True
+    paused = True
+
+atomic action runChildA:
+    require admitted and not terminal[0]
+    terminal[0] = True
+    retained[0] = MUTATION != "lose-early-result"
+
+atomic action runChildB:
+    require admitted and not terminal[1]
+    terminal[1] = True
+    retained[1] = True
+
+atomic action deliverReturns:
+    require admitted and not finished
+    if retained[0]:
+        consumed[0] = True
+    if consumed[0] and retained[1]:
+        consumed[1] = True
+    if MUTATION == "premature-fanin":
+        consumed[1] = consumed[0]
+
+atomic action retryNotification:
+    require consumed == [True, True] and attempts < 2
+    # Factory API drives the built-in bounded retry in one coarse operation.
+    attempts = 2
+    effects = 2 if MUTATION == "duplicate-notification" else 1
+    finished = True
+    paused = False
+
+always assertion RetainTerminalResults:
+    return terminal == retained
+
+always assertion NoPrematureFanIn:
+    return (not consumed[0] or terminal[0]) and (not consumed[1] or terminal[1])
+
+always assertion NotificationIdempotent:
+    return effects <= 1
+
+always assertion CompletionAfterFanIn:
+    return not finished or (consumed == [True, True] and effects == 1)
+
+exists assertion CompleteWitness:
+    return finished and not BAD_WITNESS
+
+exists assertion EarlyReturnWitness:
+    return terminal[1] and not consumed[0]

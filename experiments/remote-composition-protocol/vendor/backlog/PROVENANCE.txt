@@ -1,0 +1,1 @@
+Official upstream https://github.com/backloghq/backlog at b449d9fa975e5773b815f8730aeb17cdf029cfc8. Git-distributed committed dist, not npm release. Unmodified engine files + MIT LICENSE extracted via git archive.

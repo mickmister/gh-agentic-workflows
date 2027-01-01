@@ -1,0 +1,27 @@
+{
+  "node": "v22.23.5",
+  "nodePath": "/usr/local/bin/node",
+  "nodeSha": "2f822d544601dfff107f57d945b649d15c5bf6302595735a6bd9cdc7ee9669bd",
+  "pythonPath": "/home/vkuser/.local/share/uv/python/cpython-3.12.16-linux-x86_64-gnu/bin/python3.12",
+  "pythonSha": "584e018b4a228c47708e5cd25a415b6192746faa5e31ae7f108cb0cfe7a4716c",
+  "launcher": "/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/gh-agentic-workflows/.github/qrspi-spec-kit/.venv/bin/specify",
+  "launcherSha": "e59ec757e8956522e156c8331c755241902d6b1123467ac462b01adaa184b1e0",
+  "venvConfig": "96a31af7d50ff369cd4cbcd3f530f2e8b8870d4b22a04f39ba76cc64796a942f",
+  "references": [
+    {
+      "path": "/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/gh-agentic-workflows/.github/qrspi-hosted/node_modules",
+      "files": 22818,
+      "sha": "6e3c622417b7096eb20746b9e3796fdc898d53b3f468981835da9cc9b7f4773d"
+    },
+    {
+      "path": "/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/gh-agentic-workflows/packages/workflow-tools/node_modules",
+      "files": 12707,
+      "sha": "bbabe1a4bc3341d40294d7c051c497d6157971aae3231ad6e86398e81673413a"
+    },
+    {
+      "path": "/var/tmp/vibe-kanban/worktrees/46e5-vd-multi-instanc/gh-agentic-workflows/.github/qrspi-spec-kit/.venv/lib/python3.12/site-packages",
+      "files": 2220,
+      "sha": "74254959c42269741f93feb917c501b000760c2778842c0910566ac520f9d254"
+    }
+  ]
+}

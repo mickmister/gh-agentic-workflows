@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "repositoryDiscovery": true,
+  "global": { "include": [], "sets": [] },
+  "sets": {
+    "git-development": ["agent-workflows/skills/git-contribution/SKILL.md"]
+  },
+  "roles": {
+    "implementer": { "sets": ["git-development"] },
+    "reviewer": { "sets": ["git-development"] }
+  }
+}

@@ -1,0 +1,22 @@
+schema_version: '1.0'
+workflow:
+  id: publish-review
+  name: Publish authored review packet
+  version: 0.1.0
+x-host:
+  module: agent-workflows/publication-host.ts
+  tool: publish_review_request
+  capabilities: []
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [packet]
+    properties:
+      packet: {type: object}
+steps:
+  - id: publish
+    type: shell
+    strict: true
+    timeout: 180
+    output_format: json
+    run: node --experimental-strip-types "$REVIEW_PUBLICATION_STEP"

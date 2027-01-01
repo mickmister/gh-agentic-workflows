@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+
+# Local linked worktrees are repository checkouts, not source artifacts.
+/worktrees/
+
+# Project-local Vite+ tooling.
+node_modules/
+
+# Generated wrappers, stores and test captures at any package depth.
+.test-state/
+.state/
+.pnpm-store/
+.pnpm/
+.pnpm-work/
+.venv/
+.pytest_cache/
+*.tsbuildinfo
+packages/workflow-tools/dist/

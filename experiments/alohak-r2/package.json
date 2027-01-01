@@ -1,0 +1,14 @@
+{
+  "name": "@alohak/r2-local-slice",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.2",
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1075.0",
+    "@candidate/workflow-store-s3": "file:.build/adapter",
+    "@tanstack/workflow-core": "0.0.5",
+    "@tanstack/workflow-runtime": "0.0.4",
+    "zod": "4.1.12"
+  },
+  "devDependencies": { "@types/node": "22.15.30", "typescript": "5.9.3" }
+}
