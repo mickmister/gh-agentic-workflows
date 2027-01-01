@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isDeepStrictEqual } from 'node:util';
 import { nativeReminderContract } from './preview-varlock-native-contract.js';
-import { implementEnvelope, implementPrompt, implementReply } from '../agent-transport/preview-implement.js';
+import { implementEnvelope, implementPrompt, implementReply, type ImplementContract } from '../agent-transport/preview-implement.js';
 
 export { implementReply };
 
@@ -13,9 +13,9 @@ export function newImplementProof(): ImplementProof {
 
 const tool = 'mcp__preview__submit_implementation';
 const id = 'toolu_offline_implementation';
-const call = () => ({ type: 'tool_use', id, name: tool, input: implementEnvelope() });
 
-export function implementHandler(proof: ImplementProof, synthetic: string, cwd: string) {
+export function implementHandler(proof: ImplementProof, synthetic: string, cwd: string, contract?: ImplementContract) {
+  const call = () => ({ type: 'tool_use', id, name: tool, input: implementEnvelope(contract) });
   let stage: 'initial' | 'pending' | 'emitted' | 'done' | 'invalid' = 'initial';
   let original: unknown;
 
@@ -47,14 +47,14 @@ export function implementHandler(proof: ImplementProof, synthetic: string, cwd: 
 
         valid = valid && nativeReminderContract(reminder) && isDeepStrictEqual(messages, [{ role: 'user', content: [
           { type: 'text', text: reminder.text },
-          { type: 'text', text: implementPrompt(cwd), cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: implementPrompt(cwd, contract), cache_control: { type: 'ephemeral' } },
         ] }]);
         proof.firstAccepted = valid;
 
         // Independently rebuild history from validated reminder text and fixed
         // prompt. Preserve reminder bytes; remove only prompt cache metadata.
         if (valid) original = { role: 'user', content: [
-          { type: 'text', text: reminder.text }, { type: 'text', text: implementPrompt(cwd) },
+          { type: 'text', text: reminder.text }, { type: 'text', text: implementPrompt(cwd, contract) },
         ] };
       } else {
         valid = valid && turn === 2 && proof.firstAccepted && isDeepStrictEqual(messages, [original,
@@ -68,7 +68,7 @@ export function implementHandler(proof: ImplementProof, synthetic: string, cwd: 
       const events = [
         ['message_start', { type: 'message_start', message: { id: 'msg_offline_implement', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6', content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } }],
         ['content_block_start', { type: 'content_block_start', index: 0, content_block: turn === 1 ? { ...call(), input: {} } : { type: 'text', text: '' } }],
-        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: turn === 1 ? { type: 'input_json_delta', partial_json: JSON.stringify(implementEnvelope()) } : { type: 'text_delta', text: implementReply } }],
+        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: turn === 1 ? { type: 'input_json_delta', partial_json: JSON.stringify(implementEnvelope(contract)) } : { type: 'text_delta', text: implementReply } }],
         ['content_block_stop', { type: 'content_block_stop', index: 0 }],
         ['message_delta', { type: 'message_delta', delta: { stop_reason: turn === 1 ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }],
         ['message_stop', { type: 'message_stop' }],

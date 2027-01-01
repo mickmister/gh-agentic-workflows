@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +10,7 @@ import { installedOpencodeClient } from './opencode-sdk-client.js';
 import { definePreviewSandbox } from './preview-sandbox.js';
 import { previewManagedReviewer } from './preview-managed.js';
 import { createPreviewAgents } from './preview.js';
-import { previewTurnFixture, previewTurnCommit, previewTurnResult, previewTurnRun, previewTurnBinding } from './preview-turn-fixture.js';
+import { previewTurnFixture, previewTurnCommit, previewTurnResult, previewTurnRun, turnContract } from './preview-turn-fixture.js';
 
 type Reply<T> = { response: Response; data?: T };
 type Identity = { id: string; directory: string; parentID?: string };
@@ -21,7 +21,9 @@ type Client = { session: {
 } };
 
 /** Parent only: no import side effects, raw output or alternative engine. */
-export async function runPreviewTurn(args: string[]) {
+export async function runPreviewTurn(args: string[], input?: Parameters<ReturnType<typeof createPreviewAgents>['review']>[0]) {
+  const contract = input ? turnContract(input.candidate.work.runId, input.candidate.commit, input.round) : turnContract();
+  let settled: Awaited<ReturnType<ReturnType<typeof createPreviewAgents>['review']>> | undefined;
   const admission = admitPreviewLocal(args[0] ?? '');
   const budget = Number(args[1]);
 
@@ -32,9 +34,10 @@ export async function runPreviewTurn(args: string[]) {
   const report = (stage: string, count: number) => { process.stderr.write(JSON.stringify({ stage, count }) + '\n'); };
 
   const base = await mkdtemp('/canary/turn-');
-  const root = `${base}/workspace`;
+  const root = input?.candidate.work.cwd ?? `${base}/workspace`;
 
-  await mkdir(root);
+  if (!input) await mkdir(root);
+
   const homes = { reviewer: `${base}/reviewer`, interview: `${base}/interview` };
 
   for (const home of Object.values(homes)) for (const suffix of ['', '/config', '/data', '/cache', '/state']) await mkdir(home + suffix);
@@ -89,7 +92,7 @@ export async function runPreviewTurn(args: string[]) {
 
       if (history.response.status !== 200 || !Array.isArray(history.data) || (populated ? history.data.length === 0 : history.data.length !== 0)) throw Error('Original history required');
 
-      if (populated) verifyPreviewTurnHistory(history.data, id);
+      if (populated) verifyPreviewTurnHistory(history.data, id, contract);
 
       signal.throwIfAborted();
       report(populated ? 'reviewer-history' : `${role}-empty-history`, history.data.length);
@@ -107,7 +110,7 @@ export async function runPreviewTurn(args: string[]) {
 
     if (reviewerId === interviewId) throw Error('Independent identities required');
 
-    fixture = await previewTurnFixture(reviewerId, signal, report);
+    fixture = await previewTurnFixture(reviewerId, signal, report, contract);
     const reviewerProvider = local(homes.reviewer, fixture.url);
     const interviewProvider = local(homes.interview);
     const sandbox = (id: string, provider: ReturnType<typeof local>) => definePreviewSandbox({ id, provider, fileEvents: false,
@@ -122,11 +125,13 @@ export async function runPreviewTurn(args: string[]) {
       implementer: { sessionId: 'unused-implementer', model: 'unused', options: {}, query(): never { throw Error('No implementer'); } },
       interviews: { ...managed.interviews, implementerSessionId: 'unused-interview' } });
     const work = { runId: previewTurnRun, cwd: root, repo: '/synthetic', base: 'a'.repeat(40) };
-    const result = await agents.review({ candidate: { work, commit: previewTurnCommit,
+    const result = await agents.review(input ?? { candidate: { work, commit: previewTurnCommit,
       changes: { taskId: work.runId, changes: [{ repo: work.repo, base: work.base, commits: [previewTurnCommit] }] } },
       check: { ok: true, commit: previewTurnCommit, summary: 'fixed synthetic check' }, task: 'Fixed offline reviewer qualification only', round: 0 }, signal);
 
-    if (JSON.stringify(result) !== JSON.stringify(previewTurnResult)) throw Error('Exact settled revise required');
+    if (JSON.stringify(result) !== JSON.stringify(contract.result)) throw Error('Exact settled revise required');
+
+    settled = result;
 
     report('settled-review', 1);
     await reviewerProvider.cleanup();
@@ -143,15 +148,21 @@ export async function runPreviewTurn(args: string[]) {
     const tail = await Promise.allSettled([host?.close(), fixture?.close()]);
 
     if ([...results, ...tail].some(result => result.status === 'rejected')) throw Error('Turn cleanup failed');
+
+    if (input) await rm(base, { recursive: true, force: true });
   }
 
   await fixture!.finalize();
   signal.throwIfAborted();
-  process.stdout.write('preview-turn:revise-history-cleanup-ok\n');
+  await rm(base, { recursive: true, force: true });
+
+  if (!input) process.stdout.write('preview-turn:revise-history-cleanup-ok\n');
+
+  return settled!;
 }
 
 /** Synthetic history only. Never emit native messages or session identifiers. */
-export function verifyPreviewTurnHistory(history: unknown[], sessionId: string) {
+export function verifyPreviewTurnHistory(history: unknown[], sessionId: string, contract = turnContract()) {
   const messages = history as { info?: { id?: string; role?: string; sessionID?: string; error?: unknown }; parts?: { id?: string; sessionID?: string; messageID?: string; callID?: string; type?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string } }[] }[];
 
   if (!messages.some(message => message.info?.role === 'user') || messages.some(message => message.info?.error || message.info?.sessionID !== sessionId)) throw Error('Successful populated history required');
@@ -171,9 +182,9 @@ export function verifyPreviewTurnHistory(history: unknown[], sessionId: string) 
 
   const input = part.state.input as Record<string, unknown>;
   const { result, ...envelope } = input ?? {};
-  const checked = previewTurnBinding.parse(envelope);
+  const checked = contract.binding.parse(envelope);
 
-  if (checked.sessionId !== sessionId || JSON.stringify(result) !== JSON.stringify(previewTurnResult)) throw Error('Original bound input required');
+  if (checked.sessionId !== sessionId || JSON.stringify(result) !== JSON.stringify(contract.result)) throw Error('Original bound input required');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

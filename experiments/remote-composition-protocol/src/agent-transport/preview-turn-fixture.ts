@@ -7,9 +7,17 @@ export const previewTurnBinding = z.strictObject({ runId: z.literal(previewTurnR
   role: z.literal('reviewer'), sessionId: z.string().min(1), tool: z.literal('submit_review'), candidate: z.literal(previewTurnCommit) });
 export const previewTurnResult = Object.freeze({ decision: 'revise' as const, commit: previewTurnCommit, feedback: 'Synthetic fixture requires revision.' });
 
+export function turnContract(runId = previewTurnRun, commit = previewTurnCommit, round = 0) {
+  return {
+    binding: z.strictObject({ runId: z.literal(runId), operationId: z.literal(JSON.stringify([runId, 'reviewer', round])),
+      role: z.literal('reviewer'), sessionId: z.string().min(1), tool: z.literal('submit_review'), candidate: z.literal(commit) }),
+    result: { ...previewTurnResult, commit },
+  };
+}
+
 /** Fixed two-request protocol. Never echoes prompt, tool output, headers or errors.
  * The second request must contain the typed acknowledgement of the first call. */
-export async function previewTurnFixture(sessionId: string, signal: AbortSignal, evidence: (stage: 'fixture-request' | 'fixture-call' | 'fixture-ack', count: number) => void) {
+export async function previewTurnFixture(sessionId: string, signal: AbortSignal, evidence: (stage: 'fixture-request' | 'fixture-call' | 'fixture-ack', count: number) => void, contract = turnContract()) {
   let requests = 0; let acknowledged = false; let failed = false;
   let closed = false;
   let completed = 0;
@@ -79,7 +87,7 @@ export async function previewTurnFixture(sessionId: string, signal: AbortSignal,
           }
         }
 
-        const admitted = admissions.map(value => previewTurnBinding.parse(value));
+        const admitted = admissions.map(value => contract.binding.parse(value));
 
         if (admitted.length !== 1 || admitted[0].sessionId !== sessionId) throw Error();
 
@@ -88,7 +96,7 @@ export async function previewTurnFixture(sessionId: string, signal: AbortSignal,
         if (tools?.length !== 1) throw Error();
 
         delta = { role: 'assistant', tool_calls: [{ index: 0, id: 'call_preview_review', type: 'function', function: {
-          name: 'tanstack_submit_review', arguments: JSON.stringify({ ...admitted[0], result: previewTurnResult }),
+          name: 'tanstack_submit_review', arguments: JSON.stringify({ ...admitted[0], result: contract.result }),
         } }] }; finish = 'tool_calls'; evidence('fixture-call', 1);
       } else {
         const replies = body.messages.filter((m: { role: string }) => m.role === 'tool');
