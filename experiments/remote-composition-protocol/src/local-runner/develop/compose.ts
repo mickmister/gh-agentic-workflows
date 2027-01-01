@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,11 +12,11 @@ import type { DevelopPorts, Changes } from './contracts.js';
 
 const exec = promisify(execFile);
 
-type Turns = Pick<DevelopPorts['agents'], 'review'> & {
+type Turns = { edit?: (input: Parameters<DevelopPorts['agents']['implement']>[0]) => Promise<void> } & Pick<DevelopPorts['agents'], 'review'> & {
   implement(input: Parameters<DevelopPorts['agents']['implement']>[0], changes: Changes): Promise<Changes>;
 };
 
-/** Disposable trusted-authored change. No model authorship or product readiness claim. */
+/** Disposable change with explicit fixture/native-edit authorship. No live reasoning claim. */
 export async function composeDevelop(turns: Turns, report: (stage: string, count: number) => void = () => {}) {
   const root = await mkdtemp(join(tmpdir(), 'compose-develop-'));
   const source = join(root, 'source');
@@ -41,12 +41,24 @@ export async function composeDevelop(turns: Turns, report: (stage: string, count
 
  throw Error('Integration forbidden'); } }, agents: {
       async implement(input) {
-        await writeFile(join(input.work.cwd, 'value.cjs'), 'module.exports = 1;\n');
-        await git(input.work.cwd, 'add', '.');
-        await git(input.work.cwd, 'commit', '-m', 'trusted fixture authors change, Claude submits only');
+        if (turns.edit) await turns.edit(input);
+        else await writeFile(join(input.work.cwd, 'value.cjs'), 'module.exports = 1;\n');
+
+        const path = join(input.work.cwd, 'value.cjs');
+        const stat = await lstat(path);
+        const expectedDiff = 'diff --git a/value.cjs b/value.cjs\n--- a/value.cjs\n+++ b/value.cjs\n@@ -1 +1 @@\n-module.exports = 0;\n+module.exports = 1;';
+        const diff = await git(input.work.cwd, 'diff', '--no-ext-diff', '--no-color', '--no-renames', '--', 'value.cjs');
+
+        if (!stat.isFile() || stat.isSymbolicLink() || await readFile(path, 'utf8') !== 'module.exports = 1;\n' ||
+          await git(input.work.cwd, 'status', '--porcelain', '--untracked-files=all') !== 'M value.cjs' ||
+          diff.replace(/^index [0-9a-f]+\.\.[0-9a-f]+ 100644\n/m, '') !== expectedDiff) throw Error('Unexpected edit or diff');
+
+        report('exact-file-diff', 1);
+        await git(input.work.cwd, 'add', '--', 'value.cjs');
+        await git(input.work.cwd, 'commit', '-m', turns.edit ? 'Claude edits fixed fixture; host verifies and commits' : 'trusted fixture authors change, Claude submits only');
         const commit = await git(input.work.cwd, 'rev-parse', 'HEAD');
 
-        report('trusted-change', 1);
+        report(turns.edit ? 'native-authored-change' : 'trusted-change', 1);
 
         return turns.implement(input, { taskId: runId, changes: [{ repo: input.work.repo, base, commits: [commit] }] });
       },
@@ -57,7 +69,7 @@ export async function composeDevelop(turns: Turns, report: (stage: string, count
     } };
     const definition = createDevelopWorkflow(ports, { maxRounds: 1 });
     const runtime = defineWorkflowRuntime({ store: inMemoryWorkflowExecutionStore(), telemetry: false, workflows: { develop: { version: 'v1', load: async () => definition } } });
-    const result = await runtime.startRun({ workflowId: 'develop', runId, input: { runId, workspace: workspace.cwd, task: 'Submit the trusted fixture-authored change only; do not edit or run commands.' } });
+    const result = await runtime.startRun({ workflowId: 'develop', runId, input: { runId, workspace: workspace.cwd, task: turns.edit ? 'Read and Edit the fixed disposable file; host verifies and commits, then submit actual Changes.' : 'Submit the trusted fixture-authored change only; do not edit or run commands.' } });
     const output = result.run?.output as { main?: { status: string; reason?: string }; interviews?: { status: string }[] };
 
     if (result.kind !== 'completed' || result.run?.runId !== runId || result.run.workflowId !== 'develop' || result.run.status !== 'finished' ||
@@ -68,20 +80,29 @@ export async function composeDevelop(turns: Turns, report: (stage: string, count
     report('main-blocked', 1);
     report('interviews-unqualified', 2);
 
-    return { status: 'blocked' as const, integrations: 0, interviews: 'unqualified' as const, authorship: 'trusted fixture' as const };
+    return { status: 'blocked' as const, integrations: 0, interviews: 'unqualified' as const, authorship: turns.edit ? 'native Claude edit' : 'trusted fixture' };
   } finally { await rm(root, { recursive: true, force: true }); }
 }
 
+export function admitComposeArgs(args: string[]) {
+  if ((args.length !== 2 && args.length !== 3) || args[0] !== '--parent-network-none-disposable' ||
+    !/^[1-9][0-9]*$/.test(args[1] ?? '') || !Number.isSafeInteger(Number(args[1])) ||
+    (args.length === 3 && args[2] !== '--claude-edit')) throw Error('Invalid compose arguments');
+
+  return { budget: Number(args[1]), editing: args.length === 3 };
+}
+
+export function composeSuccessToken(editing: boolean) {
+  return editing ? 'compose-develop:claude-edit-revise-blocked-cleanup-ok' : 'compose-develop:revise-blocked-cleanup-ok';
+}
+
 export async function runComposeParent(args: string[]) {
+  const { budget, editing } = admitComposeArgs(args);
   const { requireNativeContainer } = await import('../../task-workspace/preview-varlock-messages.js');
   const { admitPreviewLocal } = await import('../../agent-transport/preview-local.js');
 
   await requireNativeContainer();
   admitPreviewLocal(args[0] ?? '');
-  const budget = Number(args[1]);
-
-  if (!Number.isSafeInteger(budget) || budget <= 0) throw Error('Parent deadline required');
-
   const deadline = Date.now() + budget;
 
   const remaining = () => {
@@ -97,6 +118,21 @@ export async function runComposeParent(args: string[]) {
   const { probePreviewVarlock } = await import('../../task-workspace/preview-varlock.js');
   const { runPreviewTurn } = await import('../../agent-transport/preview-turn-parent.js');
   const result = await composeDevelop({
+    ...(editing ? { async edit(input: Parameters<DevelopPorts['agents']['implement']>[0]) {
+      const changes = { taskId: input.work.runId, changes: [{ repo: input.work.repo, base: input.work.base, commits: [input.work.base] }] };
+      const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes }, true);
+
+      report('edit-qualified', proof.substitution === 'observed' ? 1 : 0);
+      report('edit-receiver-completed', proof.editProof?.completed === true ? 1 : 0);
+      report('edit-receiver-invalidated', proof.editProof?.invalidated === true ? 1 : 0);
+      report('edit-proxy-summary-exact', proof.editProof?.summaryMatches === true ? 1 : 0);
+      for (let index = 0; index < 3; index++) report(`edit-request-${index + 1}-exact`, proof.editProof?.requestShapes?.[index] === true ? 1 : 0);
+      report('edit-three-requests', proof.editProof?.requests === 3 ? 1 : 0);
+      report('edit-read-result-exact', proof.editProof?.shapes[0] === true ? 1 : 0);
+      report('edit-write-result-exact', proof.editProof?.shapes[1] === true ? 1 : 0);
+
+      if (proof.substitution !== 'observed') throw Error('Native edit unqualified');
+    } } : {}),
     async implement(input, changes) {
       const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes });
 
@@ -110,7 +146,7 @@ export async function runComposeParent(args: string[]) {
   }, report);
 
   remaining();
-  process.stdout.write('compose-develop:revise-blocked-cleanup-ok\n');
+  process.stdout.write(composeSuccessToken(editing) + '\n');
 
   return result;
 }

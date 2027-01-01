@@ -14,6 +14,7 @@ import { changesSchema, type Changes } from '../local-runner/develop/contracts.j
 import type { ImplementProof } from './preview-varlock-implement.js';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { editHandler, matchingEditSummary, type EditProof } from './preview-varlock-edit.js';
 import { bindingChild, type BindingProof } from './preview-varlock-binding.js';
 
 export type VarlockObservation = {
@@ -33,6 +34,7 @@ export type VarlockCompatibility = {
   readProof?: ReadProof;
   implementProof?: ImplementProof;
   implementationChanges?: Changes;
+  editProof?: EditProof;
   implementStages?: { sessionObserved: boolean; terminalSuccess: boolean; changesExact: boolean; qualified: boolean };
   nativeReplyObserved?: boolean;
   nativeDiagnostics?: NativeDiagnostics;
@@ -49,22 +51,24 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement' = 'placeholder', contract?: ImplementContract): Promise<VarlockCompatibility> {
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement' = 'placeholder', contract?: ImplementContract, edit = false): Promise<VarlockCompatibility> {
+  if (edit && !contract) throw Error('Edit requires bound contract');
+
   if (contract && mode !== 'messages-native-implement') throw Error('Implementation contract requires implementation lane');
 
   if (mode !== 'messages-native' && mode !== 'messages-native-read' && mode !== 'messages-native-implement') return runPreviewVarlock(cli, mode);
 
   try {
-    const result = await runPreviewVarlock(cli, mode, contract);
+    const result = await runPreviewVarlock(cli, mode, contract, edit);
 
-    return { ...projectNativeResult(result), ...(contract && result.implementationChanges ? { implementationChanges: result.implementationChanges } : {}) };
+    return { ...projectNativeResult(result), ...(result.editProof ? { editProof: result.editProof } : {}), ...(contract && result.implementationChanges ? { implementationChanges: result.implementationChanges } : {}) };
   } catch {
     // Guard, metadata, version, launch and cleanup exceptions may include paths.
     throw Error('Native fixture prerequisite or execution failed; no raw diagnostics returned');
   }
 }
 
-async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement', contract?: ImplementContract): Promise<VarlockCompatibility> {
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement', contract?: ImplementContract, edit = false): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -72,6 +76,7 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
 
   if (metadata.name !== 'varlock' || metadata.version !== '1.26.0') throw Error('This probe qualifies only installed Varlock 1.26.0');
 
+  const editProof: EditProof = { requests: 0, invalidated: false, shapes: [], completed: false };
   const implementCanary = mode === 'messages-native-implement';
   const implementProof: ImplementProof = { requests: 0, firstAccepted: false, acknowledgement: false, replySent: false, invalidated: false };
   const readCanary = mode === 'messages-native-read';
@@ -166,7 +171,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, implementation ? implementation.implementHandler(implementProof, synthetic, contract?.work.cwd ?? fixture, contract) : readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, edit ? editHandler(editProof, synthetic, contract!.work.cwd) : implementation ? implementation.implementHandler(implementProof, synthetic, contract?.work.cwd ?? fixture, contract) : readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
@@ -245,7 +250,7 @@ connect.on('connect',(response,socket,head)=>{
 
     if (contract) {
       await writeFile(join(fixture, 'contract.json'), JSON.stringify(contract), { mode: 0o600 });
-      Object.assign(env, { PREVIEW_IMPLEMENT_CONTRACT: join(fixture, 'contract.json'), PREVIEW_IMPLEMENT_RESULT: join(fixture, 'result.json') });
+      Object.assign(env, { PREVIEW_IMPLEMENT_CONTRACT: join(fixture, 'contract.json'), PREVIEW_IMPLEMENT_RESULT: join(fixture, 'result.json'), ...(edit ? { PREVIEW_IMPLEMENT_EDIT: '1' } : {}) });
     }
 
     const rules = await run(['proxy', 'rules', '--path', schema]);
@@ -277,7 +282,7 @@ connect.on('connect',(response,socket,head)=>{
 
     const observed = execution.exit === 0 && !execution.signal && delivered?.executed && delivered.hasValue && !delivered.rawValueReceived && delivered.publicLabelMatches && delivered.ambientAbsent;
 
-    const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === (implementation ? implementation.implementReply : fixtureReply);
+    const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === (edit ? 'PREVIEW_EDIT_OFFLINE_OK' : implementation ? implementation.implementReply : fixtureReply);
 
     const readSummary = readCanary || implementCanary ? execution.stderr : '';
     const participation = proxyProof(execution.stderr);
@@ -306,7 +311,11 @@ connect.on('connect',(response,socket,head)=>{
 
     const implementMatched = implementCanary && /^Proxy session \S+ summary: req=2 matched=2 blocked=0\s*$/m.test(readSummary) &&
       (readSummary.match(/^Proxy session .* summary:/gm) ?? []).length === 1;
-    const substituted = implementCanary ? implementMatched && implementProof.requests === 2 && implementProof.firstAccepted && implementProof.acknowledgement && implementProof.replySent && !implementProof.invalidated && nativeReplyObserved && implementStages?.qualified === true &&
+
+    if (edit) editProof.summaryMatches = matchingEditSummary(readSummary);
+
+    const substituted = edit ? execution.exit === 0 && nativeReplyObserved && editProof.completed && !editProof.invalidated && editProof.requests === 3 &&
+      editProof.summaryMatches === true && !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw : implementCanary ? implementMatched && implementProof.requests === 2 && implementProof.firstAccepted && implementProof.acknowledgement && implementProof.replySent && !implementProof.invalidated && nativeReplyObserved && implementStages?.qualified === true &&
       implementStages.sessionObserved && implementStages.terminalSuccess && implementStages.changesExact &&
       !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw : readCanary ? qualifiesRead(readProof, execution.stderr || readSummary, execution.exit, execution.signal,
       nativeReplyObserved && !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw) : messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, binding ? !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw && (native ? nativeReplyObserved : true) : observed === true) :
@@ -316,7 +325,8 @@ connect.on('connect',(response,socket,head)=>{
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
       ...(messages && !readCanary && !implementCanary ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
       ...(readCanary || implementCanary ? { nativeReplyObserved } : {}),
-      ...(implementCanary ? { implementProof, implementStages, ...(contract && substituted ? { implementationChanges: changesSchema.parse(JSON.parse(await readFile(join(fixture, 'result.json'), 'utf8'))) } : {}) } : {}),
+      ...(edit ? { editProof } : {}),
+      ...(implementCanary ? { implementProof, implementStages, ...(contract && !edit && substituted ? { implementationChanges: changesSchema.parse(JSON.parse(await readFile(join(fixture, 'result.json'), 'utf8'))) } : {}) } : {}),
       ...(readCanary ? { readProof } : {}),
       ...(native ? { nativeDiagnostics } : {}),
       ...(binding ? { bindingProof } : {}),
