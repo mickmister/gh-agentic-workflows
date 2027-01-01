@@ -465,6 +465,106 @@ the verified native data paths when constructing `definePreviewSandbox` resource
 container-local canary paths/IDs alone are not a usable handoff to another store.
 Main review outcomes and later interviews remain separate.
 
+## Local launch-only provider (replacement increment)
+
+The rejected Docker acquisition experiment and its executable child were removed,
+not run. `preview-compose.test.ts` now uses `preview-local.ts`, a real test-only
+public TanStack provider inside the parent's existing external isolation boundary.
+There is no Docker client import, daemon connection or nested acquisition path.
+
+The provider supplies actual bounded-workspace filesystem operations, stable
+in-memory resource resume, immutable role HOME/XDG settings, background serve,
+loopback port access and confirmed process termination. It advertises no exec,
+stdin, Git, snapshots, fork or network-policy capability. Unsupported operations
+reject. Existing path components are checked for symlinks; the fresh workspace
+must have no adversarial concurrent filesystem mutation (not a host sandbox).
+Durability means storage remains in the same disposable container, not recovery
+of provider records across a Node restart. `env.set` accepts only an empty update.
+Each provider permits one resource and one launch attempt; successful cleanup does
+not enable generation turnover. Provider cleanup synchronously closes admission
+and aborts its closing signal before awaiting anything. Acquisition is registered
+before its first asynchronous operation; cleanup waits for it and prevents late
+publication. Repeated cleanup callers receive the same retained result, including
+failure. Creation and resume reject after closure, even if no handle was acquired. Resume returns only a live, unrevoked handle.
+Destroyed handles reject subsequent effects while the filesystem remains durable.
+Filesystem operations honor their own cancellation signals before effects, in
+addition to the provider signal. Workspace checks assume no adversarial concurrent
+filesystem mutation; this is a restricted launch subset, not a fully general
+sandbox (the general contract expects blocking exec, which remains unsupported).
+
+The local composition explicitly selects loopback through the optional managed
+`hostname` input; other managed topologies retain their prior adapter default. Only the exact command
+`opencode serve --hostname=127.0.0.1 --port=4096` is accepted, then launched as
+fixed argv without a shell. The environment never inherits host settings.
+Adapter-supplied bridge configuration is limited to loopback HTTP MCP entries,
+merged over deny-all/empty-provider settings. Port occupancy is checked before
+spawn. Raw output is drained and discarded; exact announcement and strict HTTP
+200/version health must pass before a verified fixed marker is exposed to the
+installed adapter. That marker derives from observed native readiness, not a
+simulated startup. Startup failure attempts confirmed cleanup before rejecting.
+Provider cleanup owns all handles even if adapter startup fails before disposal.
+Abort throughout the process lifetime, adapter kill, handle destroy and provider
+cleanup share one retained termination promise, including rejection. Destruction
+revokes immediately and cancels pending startup, waits for startup settlement,
+and then observes that same cleanup result. No failed result is cleared. The
+provider rechecks cancellation after port reservation before native spawn.
+Port authority is separate from termination ownership: it is granted only after
+the real announcement and strict health checks, and is synchronously revoked on
+stop, abort, startup failure, child exit/error or destruction. A retained stop
+function never authorizes a channel. The startup coordinator has no executable,
+admission or spawn capability; tests supply controlled process events and HTTP
+responses to this same coordinator, without claiming native readiness. A captured
+`beforeWorkspace` scheduling barrier can delay acquisition but cannot authorize
+native execution. Controlled tests cover actual create/cleanup interleaving and
+actual handle destruction during pending launch as well as startup health/stop
+interleavings. Pending launch is registered before admission callbacks run, so
+reentrant destruction waits for settlement without waiting on itself.
+Executable dispatch is a constant; paths, callbacks and signals are captured
+synchronously. A module-private verified parent admission capability is required
+in addition to the controlled pre-spawn guard. Fabricated capability objects and
+no-op guards cannot authorize native execution. Reviewer HOME is a sibling of,
+not beneath, the writable workspace; interview storage is not qualified here.
+
+`preview-compose-parent.ts` is import-safe and requires explicit network-none
+Linux admission before filesystem/native work, plus a positive parent deadline.
+It verifies native 1.19.6, uses the real managed factory/Harness/adapter, then
+cancels at `ports.connect` after verified health and before session lookup/prompt.
+This is deliberately a launch/cleanup qualification, not a successful turn or
+preallocated history check. No synthetic model inference is needed. Managed
+session labels are unused synthetic sentinels, not claims of native allocation.
+The separate interview resource is never acquired. Main outcome and interviews
+remain separate.
+
+After independent review, use the same digest-pinned dependency closure and
+isolation prerequisites as the restart canary above, with this exact command:
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 65532:65532 \
+  --tmpfs /canary:rw,nosuid,nodev,mode=1777 \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+  --workdir /app/experiments/remote-composition-protocol \
+  --entrypoint /usr/local/bin/node CANARY_IMAGE@sha256:VERIFIED_DIGEST \
+  --import tsx src/agent-transport/preview-compose-parent.ts \
+  --parent-network-none-disposable 120000 \
+  > PRIVATE_EVIDENCE/compose.log 2>&1
+```
+
+Success is only `preview-compose:launch-cleanup-ok` after the expected cancelled
+review, poisoned-retry refusal and provider cleanup. Poisoned verification uses
+a fresh signal independent of intentional cancellation, still governed by the
+original parent deadline; expiry cannot qualify as intentional cancellation. Failure is a fixed token;
+readiness/cleanup stderr records remain fixed. Public Harness logging consumes
+raw errors without serialization. Tests capture BOTH child streams plus close
+code/signal and evaluate fixed-output predicates without printing unexpected text.
+Direct invocation without admission fails before native work. Ordinary tests
+exercise real filesystem bootstrap and acquisition, rejecting at a controlled
+start guard before any native spawn. The provider is not a production isolation
+mechanism; parent attestation is not container attestation. Native execution,
+adapter cleanup, bridge environment semantics and process contracts require
+independent review and parent evidence. Populated history, submission settlement,
+model execution and native interview isolation remain unqualified.
+
 ## Main outcome versus interviews
 
 The workflow owns its main implement/check/review/integrate result. Call

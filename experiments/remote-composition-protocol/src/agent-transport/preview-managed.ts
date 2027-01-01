@@ -7,7 +7,7 @@ import { validatePreviewManaged } from './preview-managed-validation.js';
 /** Parent-owned durable native histories must already exist in these resources.
  * This composition does not allocate sessions, start processes or grant isolation. */
 export function previewManagedReviewer(input: {
-  cwd: string; model: string; host: PreviewProvision['reviewer']['host'];
+  hostname?: '127.0.0.1'; cwd: string; model: string; host: PreviewProvision['reviewer']['host'];
   reviewer: { sessionId: string; sandbox: SandboxDefinition };
   interview: { sessionId: string; sandbox: SandboxDefinition };
   evidence: { isolation: string; nativeHistoryAvailable: string; interviewNativeToolsDenied: string };
@@ -19,10 +19,10 @@ export function previewManagedReviewer(input: {
     || !input.reviewer.sandbox || !input.interview.sandbox) throw Error('Explicit managed preview provisioning required');
 
   const adapter = (sessionId: string) => opencodeText(input.model, {
-    directory: input.cwd, defaultModelOptions: { sessionId, directory: input.cwd },
+    ...(input.hostname ? { hostname: input.hostname } : {}), directory: input.cwd, defaultModelOptions: { sessionId, directory: input.cwd },
     onPermissionRequest: request => request.type === 'submit_review' || request.type === 'tanstack_submit_review' ? 'once' : 'reject',
   });
-  const reviewerAdapter = opencodeText(input.model, { directory: input.cwd,
+  const reviewerAdapter = opencodeText(input.model, { ...(input.hostname ? { hostname: input.hostname } : {}), directory: input.cwd,
     defaultModelOptions: { sessionId: input.interview.sessionId, directory: input.cwd }, onPermissionRequest: () => 'reject' });
 
   const result = {
