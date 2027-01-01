@@ -318,7 +318,10 @@ adversarial process racing inside the same namespace.
 The runner creates one fresh workspace and independent empty reviewer/interview
 HOME, XDG config/data/cache/state paths in `/canary`. Native child environments
 are constructed explicitly, never spread from parent env. Auto-update/model
-fetch are disabled, providers are empty and permissions deny all. It checks
+fetch are disabled, default plugins are explicitly disabled via
+`OPENCODE_DISABLE_DEFAULT_PLUGINS=true`, configured plugins are empty
+(`plugin: []`), providers are empty and permissions deny all. The version and
+serve children both use the fresh trusted workspace as their working directory. It checks
 `--version`, starts actual `serve` processes sequentially on loopback, waits for
 the documented `GET /global/health` response (`healthy: true`, exact version
 `1.19.6`), and uses the installed public SDK to allocate one
@@ -339,7 +342,7 @@ session operations. A healthy response proves process readiness only, not that
 session storage initialization will succeed.
 
 Stderr emits only fixed `{ stage, status }` records. Stages are admission,
-workspace, version, port, spawn, readiness, cleanup, protocol and report; statuses
+workspace, version, port, spawn, announcement, readiness, cleanup, protocol and report; statuses
 are begin, ok, failed, connection, http, invalid-health, cancelled and process.
 Connection failures alone are polled until the parent deadline. The shared
 parent health probe uses `redirect: 'manual'`: it never follows Location and
@@ -358,6 +361,75 @@ native executable/runtime dependencies are present, `/canary` and `/tmp` are
 writable by the selected UID, and the image has no startup config/credential or
 entrypoint injection. Network-none and empty role homes remain required; do not
 relax them to resolve readiness. No native repair is claimed from fixture tests.
+
+### Announcement ordering and lifetime pipe draining
+
+The parent reported that the offline-environment attempt still stalled before
+health. A separate private parent experiment consuming stdout/stderr and waiting
+for the listening announcement completed four health checks, cleanups and both
+empty-session restarts. That observation does not establish which change caused
+the improvement and is not worker-reproduced evidence.
+
+The runner now pipes both native output streams and installs consumers immediately
+after spawn. It waits for the exact stdout line
+`opencode server listening on http://127.0.0.1:4096` (LF or CRLF) before the first
+HTTP request. The installed TanStack local startup uses the public SDK
+`createOpencode`; its `dist/server.js` waits for this announcement while consuming
+both pipes. The canary is stricter: wrong endpoint, suffix, incomplete output,
+stream error or stdout EOF before announcement, process error/exit or cancellation cannot
+qualify. Arbitrary noise is drained with constant-memory byte counters; no raw
+native lines are stored, logged or included in errors. Both pipes continue to be
+drained after announcement and throughout health, SDK operations and cleanup.
+
+The existing parent deadline governs announcement waiting; no extra startup timer
+or increased timeout is introduced. Announcement is only an ordering gate, never
+readiness proof: exact HTTP 200 health/version and SDK identity/directory/history
+checks remain mandatory. Announcement failure goes through the same confirmed
+process cleanup coordinator, including cancellation/error/exit. Tests use
+PassThrough streams and controlled process events, requiring zero early HTTP
+probes, split-byte matching, noise draining beyond pipe capacity, lifetime draining,
+wrong endpoint/suffix refusal and cleanup on abort/error/exit/end. No native server
+is started. Parent compilation and fresh isolated execution require independent
+review of the entire pending increment, including the earlier environment candidate.
+
+### Offline startup diagnosis candidate
+
+The latest parent attempt passed version verification, accepted a TCP connection,
+but returned no `/global/health` response before the unchanged 120-second deadline.
+That does not prove the listener completed application initialization. A plausible
+missing offline prerequisite is default-plugin dependency resolution against an
+empty role cache. Disabling model fetching and updates does not itself disable
+plugin installation; `plugin: []` alone does not attest that built-in defaults
+are suppressed. The candidate change adds `OPENCODE_DISABLE_DEFAULT_PLUGINS=true`
+while retaining the empty plugin/provider configuration and all isolation checks.
+No cache is seeded, package installed, provider enabled or readiness bypassed.
+
+Evidence boundary: the installed public SDK **1.19.6** declares `plugin` and
+`enabled_providers`; it does not declare native environment switches or include
+the native startup implementation. Therefore support/effect of the default-plugin
+switch in the pinned executable remains a parent verification requirement, not a
+worker-established fact or a diagnosed root cause. `qualify-live.ts` and
+`OpenCode.Dockerfile` use a different runtime route and only disable updates/model
+fetching; their prior success does not prove empty-cache offline startup here.
+Both version and serve now run in the same fresh workspace; serve already did.
+Git availability may matter later for project/session discovery, but no Git call
+or repository initialization is added speculatively before global health. Parent
+should verify Git in the image for later SDK project operations if native evidence
+shows it is required, without fetching or weakening network isolation.
+
+After independent review, the parent can repeat the exact command above with the
+new reviewed revision/image, same binary, deadline and network-none policy. A
+health response would distinguish this candidate from the prior stall but still
+would not establish causality or session persistence. If health still stalls,
+retain stage/status and exit evidence and investigate native startup dependencies
+separately; do not increase timeouts, supply credentials or permit networking.
+The worker performed no native launch and cannot approve the parent rerun.
+
+`preview-canary-environment.test.ts` launches only ordinary Node children in a
+fresh temporary directory. It verifies the actual child environment, absence of
+synthetic ambient injection, exact working directory, independent role paths and
+unchanged launch settings/storage markers across two child generations. This
+validates the OS launch boundary, not native flag handling or OpenCode history.
 
 Startup, identity/history mismatch, uncertain allocation or failed cleanup aborts
 without replacement or retry. Successful teardown requires a true SIGTERM signalling result, no process error,

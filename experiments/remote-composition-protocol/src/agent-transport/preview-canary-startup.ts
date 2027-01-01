@@ -1,6 +1,6 @@
 import type { observeCanaryProcess } from './preview-canary-process.js';
 
-export type CanaryStage = 'admission' | 'workspace' | 'version' | 'port' | 'spawn' | 'readiness' | 'cleanup' | 'protocol' | 'report';
+export type CanaryStage = 'admission' | 'workspace' | 'version' | 'port' | 'spawn' | 'announcement' | 'readiness' | 'cleanup' | 'protocol' | 'report';
 export type CanaryStatus = 'begin' | 'ok' | 'failed' | 'connection' | 'http' | 'invalid-health' | 'cancelled' | 'process';
 export type CanaryEvidence = (stage: CanaryStage, status: CanaryStatus) => void;
 
@@ -14,6 +14,7 @@ export function probeCanaryHealth(baseUrl: string, signal: AbortSignal) {
 export async function readyCanaryServer(input: {
   state: ReturnType<typeof observeCanaryProcess>; signal: AbortSignal;
   probe(): Promise<Response>; evidence: CanaryEvidence; pause?: () => Promise<void>;
+  announcement?: () => Promise<void>;
 }) {
   const { state, signal, evidence } = input;
 
@@ -29,6 +30,19 @@ export async function readyCanaryServer(input: {
   evidence('readiness', 'begin');
 
   try {
+    if (input.announcement) {
+      evidence('announcement', 'begin');
+
+      try { await input.announcement(); }
+      catch {
+        evidence('announcement', signal.aborted ? 'cancelled' : 'failed');
+
+        throw Error('Canary announcement failed');
+      }
+
+      evidence('announcement', 'ok');
+    }
+
     while (true) {
       if (signal.aborted) { evidence('readiness', 'cancelled');
 

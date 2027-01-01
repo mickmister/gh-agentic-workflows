@@ -5,6 +5,8 @@ import { networkInterfaces } from 'node:os';
 import { createServer } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { checkPreviewRestart } from './preview-canary.js';
+import { observeCanaryAnnouncement } from './preview-canary-announcement.js';
+import { previewCanaryEnvironment } from './preview-canary-environment.js';
 import { observeCanaryProcess } from './preview-canary-process.js';
 import { probeCanaryHealth, readyCanaryServer, type CanaryEvidence, type CanaryStage } from './preview-canary-startup.js';
 
@@ -43,14 +45,9 @@ export async function runPreviewCanary(args: string[], evidence: CanaryEvidence 
       homes.set(role, home);
     }
 
-    const environment = (home: string): NodeJS.ProcessEnv => ({ PATH: '/usr/local/bin:/usr/bin:/bin', HOME: home,
-      XDG_CONFIG_HOME: `${home}/config`, XDG_DATA_HOME: `${home}/data`, XDG_CACHE_HOME: `${home}/cache`, XDG_STATE_HOME: `${home}/state`,
-      OPENCODE_DISABLE_AUTOUPDATE: 'true', OPENCODE_DISABLE_MODELS_FETCH: 'true',
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ enabled_providers: [], permission: { '*': 'deny' } }) });
-
     evidence('workspace', 'ok');
     begin('version');
-    const version = await promisify(execFile)(binary, ['--version'], { env: environment(homes.get('reviewer')!), timeout: budget });
+    const version = await promisify(execFile)(binary, ['--version'], { env: previewCanaryEnvironment(homes.get('reviewer')!), cwd: directory, timeout: budget });
 
     if (version.stdout.trim() !== '1.19.6') throw Error('Pinned OpenCode 1.19.6 required');
 
@@ -70,12 +67,13 @@ export async function runPreviewCanary(args: string[], evidence: CanaryEvidence 
         evidence('port', 'ok');
         begin('spawn');
         const child = spawn(binary, ['serve', '--hostname', '127.0.0.1', '--port', '4096'], {
-          cwd: directory, env: environment(homes.get(role)!), stdio: 'ignore',
+          cwd: directory, env: previewCanaryEnvironment(homes.get(role)!), stdio: ['ignore', 'pipe', 'pipe'],
         });
         const processState = observeCanaryProcess(child);
+        const announcement = observeCanaryAnnouncement(child, signal);
 
         stage = 'readiness';
-        const stop = await readyCanaryServer({ state: processState, signal, evidence,
+        const stop = await readyCanaryServer({ state: processState, signal, evidence, announcement,
           probe: () => probeCanaryHealth('http://127.0.0.1:4096', signal),
         });
 
