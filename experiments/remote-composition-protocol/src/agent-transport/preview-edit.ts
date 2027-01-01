@@ -16,7 +16,7 @@ export function editCall(cwd: string, index: number) {
 
 /** Automatic Read is evidenced, not permission-protected. The receiver separately
  * validates exact Read history before emitting Edit. No native query default. */
-export async function runEditTurn(cwd: string, query: SdkQuery, env: Record<string, string>) {
+export async function runEditTurn(cwd: string, query: SdkQuery, env: Record<string, string>, session = editSession) {
   if (typeof query !== 'function') throw Error('Explicit edit query required');
 
   let permission = false;
@@ -24,7 +24,7 @@ export async function runEditTurn(cwd: string, query: SdkQuery, env: Record<stri
   let terminal = false;
   let denied = false;
   let stage: 'read-use' | 'read-result' | 'edit-use' | 'edit-result' | 'done' = 'read-use';
-  const stream = query({ prompt: editPrompt(cwd), options: { cwd, env, sessionId: editSession, model: 'claude-sonnet-4-6',
+  const stream = query({ prompt: editPrompt(cwd), options: { cwd, env, sessionId: session, model: 'claude-sonnet-4-6',
     pathToClaudeCodeExecutable: '/opt/claude/claude', tools: ['Read', 'Edit'], allowedTools: [], settingSources: [],
     systemPrompt: 'Respond only to the fixed offline test.', extraArgs: { bare: null, 'strict-mcp-config': null },
     canUseTool: async (name, input, metadata) => {
@@ -48,10 +48,10 @@ export async function runEditTurn(cwd: string, query: SdkQuery, env: Record<stri
 
     if (terminal) throw Error('Edit message after settlement');
 
-    if (item.session_id !== editSession) throw Error('Edit session mismatch');
+    if (item.session_id !== session) throw Error('Edit session mismatch');
 
     if (item.type === 'system' && item.subtype === 'init') {
-      if (observed || item.session_id !== editSession) throw Error('Edit session mismatch');
+      if (observed || item.session_id !== session) throw Error('Edit session mismatch');
 
       observed = true;
     }
@@ -89,7 +89,7 @@ export async function runEditTurn(cwd: string, query: SdkQuery, env: Record<stri
     if (item.type === 'result') {
       if (!exact(item.permission_denials, [])) throw Error('Edit terminal permission denials');
 
-      if (item.subtype !== 'success' || item.is_error !== false || item.session_id !== editSession || item.result !== editReply || !permission || stage !== 'done') throw Error('Edit settlement rejected');
+      if (item.subtype !== 'success' || item.is_error !== false || item.session_id !== session || item.result !== editReply || !permission || stage !== 'done') throw Error('Edit settlement rejected');
 
       terminal = true;
     }

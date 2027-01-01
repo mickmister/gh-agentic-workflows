@@ -22,9 +22,9 @@ function second() {
   ] };
 }
 
-function setup() {
+function setup(retained?: unknown[]) {
   const proof = newImplementProof();
-  const handler = implementHandler(proof, 'synthetic', '/tmp/private-marker');
+  const handler = implementHandler(proof, 'synthetic', '/tmp/private-marker', undefined, retained);
 
   async function send(body: unknown, stream?: PassThrough) {
     const req = (stream ?? Readable.from([JSON.stringify(body)])) as IncomingMessage;
@@ -39,6 +39,78 @@ function setup() {
 
   return { proof, send };
 }
+
+test('resumed submission requires exact retained history and prior successful reply on both requests', async () => {
+  const retained = [
+    { role: 'user', content: [{ type: 'text', text: 'controlled prior edit prompt' }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: { file_path: '/tmp/private-marker/value.cjs' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read', content: '0' }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'edit', name: 'Edit', input: { old_string: '0', new_string: '1' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'edit', content: 'success' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'PREVIEW_EDIT_OFFLINE_OK' }] },
+  ];
+
+  for (const variant of ['valid', 'missing', 'changed-read', 'changed-reply', 'duplicate-reminder', 'second-reminder', 'second-changed-history', 'second-lost', 'cached-second-prompt']) {
+    const { proof, send } = setup(retained);
+    const initial = first();
+
+    // Parent-observed resume framing: six retained messages, then exactly one
+    // cached text block. Build the request independently of receiver helpers.
+    initial.messages = [...structuredClone(retained), { role: 'user', content: [
+      { type: 'text', text: implementPrompt('/tmp/private-marker'), cache_control: { type: 'ephemeral' } },
+    ] }] as any;
+
+    if (variant === 'duplicate-reminder') initial.messages[6].content.unshift({ type: 'text', text: reminderText() });
+
+    if (variant === 'missing') initial.messages.splice(0, retained.length);
+
+    if (variant === 'changed-read') (initial.messages[2].content[0] as any).content = 'different';
+
+    if (variant === 'changed-reply') (initial.messages[5].content[0] as any).text = 'different';
+
+    const accepted = ['valid', 'second-lost', 'second-reminder', 'second-changed-history', 'cached-second-prompt'].includes(variant);
+
+    assert.equal((await send(initial)).status, accepted ? 200 : 400);
+
+    if (accepted) {
+      const next = second();
+
+      next.messages[0] = { role: 'user', content: [{ type: 'text', text: implementPrompt('/tmp/private-marker') }] };
+
+      if (variant !== 'second-lost') next.messages = [...structuredClone(retained), ...next.messages] as any;
+
+      if (variant === 'second-reminder') (next.messages[6].content as any[]).unshift({ type: 'text', text: reminderText() });
+
+      if (variant === 'second-changed-history') (next.messages[0].content[0] as any).text += 'altered';
+
+      if (variant === 'cached-second-prompt') (next.messages[6].content[0] as any).cache_control = { type: 'ephemeral' };
+
+      assert.equal((await send(next)).status, variant === 'valid' ? 200 : 400);
+    }
+
+    assert.equal(proof.replySent, variant === 'valid');
+  }
+});
+
+test('fresh submission cannot use resumed single-block framing, and resume requires six retained messages', async () => {
+  const fresh = setup();
+  const single = first();
+
+  single.messages[0].content.shift();
+  assert.equal((await fresh.send(single)).status, 400);
+  assert.equal(fresh.proof.replySent, false);
+
+  for (const retained of [[], [{ role: 'assistant', content: [{ type: 'text', text: 'PREVIEW_EDIT_OFFLINE_OK' }] }]]) {
+    const resumed = setup(retained);
+    const request = first();
+
+    request.messages[0].content.shift();
+    request.messages = [...retained, ...request.messages] as any;
+    assert.equal((await resumed.send(request)).status, 400);
+    assert.equal(resumed.proof.firstAccepted, false);
+    assert.equal(resumed.proof.replySent, false);
+  }
+});
 
 test('fixed implementation SSE and exact acknowledgement; safe projection excludes envelope and paths', async () => {
   const { proof, send } = setup();

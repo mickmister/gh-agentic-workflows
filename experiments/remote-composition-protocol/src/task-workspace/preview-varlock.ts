@@ -51,7 +51,11 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement' = 'placeholder', contract?: ImplementContract, edit = false): Promise<VarlockCompatibility> {
+export type PreviewContinuation = { home: string; history?: unknown[]; edited: boolean };
+
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement' = 'placeholder', contract?: ImplementContract, edit = false, continuation?: PreviewContinuation): Promise<VarlockCompatibility> {
+  if (continuation && (!contract || mode !== 'messages-native-implement' || !isAbsolute(continuation.home) || (!edit && (!continuation.edited || !continuation.history?.length)))) throw Error('Missing original edit continuation');
+
   if (edit && !contract) throw Error('Edit requires bound contract');
 
   if (contract && mode !== 'messages-native-implement') throw Error('Implementation contract requires implementation lane');
@@ -59,7 +63,9 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   if (mode !== 'messages-native' && mode !== 'messages-native-read' && mode !== 'messages-native-implement') return runPreviewVarlock(cli, mode);
 
   try {
-    const result = await runPreviewVarlock(cli, mode, contract, edit);
+    const result = await runPreviewVarlock(cli, mode, contract, edit, continuation);
+
+    if (continuation && edit) continuation.edited = result.substitution === 'observed' && !!continuation.history?.length;
 
     return { ...projectNativeResult(result), ...(result.editProof ? { editProof: result.editProof } : {}), ...(contract && result.implementationChanges ? { implementationChanges: result.implementationChanges } : {}) };
   } catch {
@@ -68,7 +74,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   }
 }
 
-async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement', contract?: ImplementContract, edit = false): Promise<VarlockCompatibility> {
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement', contract?: ImplementContract, edit = false, continuation?: PreviewContinuation): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -100,7 +106,7 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   const implementation = implementCanary ? await import('./preview-varlock-implement.js') : undefined;
 
   const root = await mkdtemp(join(tmpdir(), 'preview-varlock-'));
-  const home = join(root, 'home');
+  const home = continuation?.home ?? join(root, 'home');
   const fixture = join(root, 'fixture');
   const certs = join(root, 'certs');
   const proof = join(root, 'child-proof.json');
@@ -145,7 +151,7 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   }
 
   try {
-    for (const directory of [home, fixture, certs]) await mkdir(directory, { mode: 0o700 });
+    for (const directory of [home, fixture, certs]) await mkdir(directory, { mode: 0o700, recursive: true });
 
     if (readCanary) await writeFile(join(fixture, 'preview-read.txt'), readContents, { mode: 0o400, flag: 'wx' });
 
@@ -171,7 +177,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, edit ? editHandler(editProof, synthetic, contract!.work.cwd) : implementation ? implementation.implementHandler(implementProof, synthetic, contract?.work.cwd ?? fixture, contract) : readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, edit ? editHandler(editProof, synthetic, contract!.work.cwd, continuation ? history => { continuation.history = history; } : undefined) : implementation ? implementation.implementHandler(implementProof, synthetic, contract?.work.cwd ?? fixture, contract, continuation?.history) : readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
@@ -246,11 +252,11 @@ connect.on('connect',(response,socket,head)=>{
       proxyCa: join(certs, 'ca-cert.pem'), receiverCa: join(root, 'receiver-cert.pem'), native, nativeArgs, wrongClientCa: mode === 'messages-wrong-ca',
       ...(implementCanary ? { nativeCommand: process.execPath, nativeLaunchArgs: ['--import', createRequire(import.meta.url).resolve('tsx/esm'), fileURLToPath(new URL('../agent-transport/preview-implement-child.ts', import.meta.url))] } : {}) }));
 
-    if (implementCanary) Object.assign(env, { PREVIEW_VARLOCK_NATIVE: 'parent-network-none' });
+    if (implementCanary) Object.assign(env, { PREVIEW_VARLOCK_NATIVE: 'parent-network-none', ...(continuation ? { PREVIEW_IMPLEMENT_CONTINUITY: '1' } : {}) });
 
     if (contract) {
       await writeFile(join(fixture, 'contract.json'), JSON.stringify(contract), { mode: 0o600 });
-      Object.assign(env, { PREVIEW_IMPLEMENT_CONTRACT: join(fixture, 'contract.json'), PREVIEW_IMPLEMENT_RESULT: join(fixture, 'result.json'), ...(edit ? { PREVIEW_IMPLEMENT_EDIT: '1' } : {}) });
+      Object.assign(env, { PREVIEW_IMPLEMENT_CONTRACT: join(fixture, 'contract.json'), PREVIEW_IMPLEMENT_RESULT: join(fixture, 'result.json'), ...(edit ? { PREVIEW_IMPLEMENT_EDIT: '1' } : continuation ? { PREVIEW_IMPLEMENT_RESUME: '1' } : {}) });
     }
 
     const rules = await run(['proxy', 'rules', '--path', schema]);

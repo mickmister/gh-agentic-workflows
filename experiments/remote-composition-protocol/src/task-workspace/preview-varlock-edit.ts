@@ -16,16 +16,16 @@ export function matchingEditSummary(stderr: string): boolean {
 const nativeSuffixDigest = '07ae8cd1b3507969e29b5bbac0c70915c629507a5e3ece363d4fba65aa31afe0';
 
 /** Native entry has no configurable digest, suffix or predicate argument. */
-export function editHandler(proof: EditProof, synthetic: string, cwd: string) {
-  return createEditHandler(proof, synthetic, cwd, nativeSuffixDigest);
+export function editHandler(proof: EditProof, synthetic: string, cwd: string, retained?: (history: unknown[]) => void) {
+  return createEditHandler(proof, synthetic, cwd, nativeSuffixDigest, retained);
 }
 
 /** Separate controlled-test seam; never called by native composition. */
-export function syntheticEditHandlerForTest(proof: EditProof, synthetic: string, cwd: string, suffix: string) {
-  return createEditHandler(proof, synthetic, cwd, createHash('sha256').update(suffix, 'utf8').digest('hex'));
+export function syntheticEditHandlerForTest(proof: EditProof, synthetic: string, cwd: string, suffix: string, retained?: (history: unknown[]) => void) {
+  return createEditHandler(proof, synthetic, cwd, createHash('sha256').update(suffix, 'utf8').digest('hex'), retained);
 }
 
-function createEditHandler(proof: EditProof, synthetic: string, cwd: string, suffixDigest: string) {
+function createEditHandler(proof: EditProof, synthetic: string, cwd: string, suffixDigest: string, retained?: (history: unknown[]) => void) {
   let ready = 0;
   let reminder: string | undefined;
 
@@ -90,6 +90,14 @@ function createEditHandler(proof: EditProof, synthetic: string, cwd: string, suf
       (proof.requestShapes ??= [])[slot - 1] = requestExact;
 
       if (!requestExact) throw Error();
+
+      if (slot === 3 && retained) {
+        const prior = structuredClone(history) as any[];
+
+        delete prior[4].content[0].cache_control;
+        prior.push({ role: 'assistant', content: [{ type: 'text', text: editReply }] });
+        retained(prior);
+      }
 
       const call = editCall(cwd, slot - 1);
       const events = [

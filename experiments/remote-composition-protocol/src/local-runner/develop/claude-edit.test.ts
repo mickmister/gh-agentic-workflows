@@ -114,6 +114,7 @@ test('strict parent argument admission never falls back for invalid edit request
 
   assert.deepEqual(admitComposeArgs(base), { budget: 120000, editing: false });
   assert.deepEqual(admitComposeArgs([...base, '--claude-edit']), { budget: 120000, editing: true });
+  assert.deepEqual(admitComposeArgs([...base, '--claude-resume']), { budget: 120000, editing: true });
   assert.notEqual(composeSuccessToken(false), composeSuccessToken(true));
 
   for (const args of [[], [base[0]], [...base, '--claud-edit'], [...base, ''], [...base, '--claude-edit', 'extra'], [base[0], '0'], [base[0], '1.5'], [base[0], 'Infinity'], [base[0], ' 120000'], ['other', base[1]]]) {

@@ -36,7 +36,7 @@ export function implementPrompt(cwd: string, contract?: ImplementContract) {
 export type ImplementStages = { sessionObserved: boolean; terminalSuccess: boolean; changesExact: boolean; qualified: boolean };
 
 /** Requires an explicit capability. Only the guarded native entry binds the real SDK. */
-export async function runImplementTurn(cwd: string, sdkQuery: SdkQuery, contract?: ImplementContract, submitted?: (changes: Changes) => void): Promise<ImplementStages> {
+export async function runImplementTurn(cwd: string, sdkQuery: SdkQuery, contract?: ImplementContract, submitted?: (changes: Changes) => void, resume = false): Promise<ImplementStages> {
   // Runtime callers may omit a required TypeScript argument. Reject before reading
   // the environment, creating agents, or selecting any execution capability.
   if (typeof sdkQuery !== 'function') throw Error('Explicit implementation query required');
@@ -46,15 +46,27 @@ export async function runImplementTurn(cwd: string, sdkQuery: SdkQuery, contract
     'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy',
     'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'CLAUDE_CONFIG_DIR',
     'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]!]]));
+  let assistantObserved = false;
+  let userObserved = false;
   const agents = createPreviewAgents({ isolation: 'established', cwd,
-    implementer: { sessionId: implementSession, start: 'new', model: 'claude-sonnet-4-6',
+    implementer: { sessionId: implementSession, start: resume ? 'existing' : 'new', model: 'claude-sonnet-4-6',
       options: { pathToClaudeCodeExecutable: '/opt/claude/claude', env, tools: [], allowedTools: [], settingSources: [],
         systemPrompt: 'Respond only to the fixed offline test.', extraArgs: { bare: null, 'strict-mcp-config': null },
         canUseTool: async (name, input) => name === 'mcp__preview__submit_implementation' && isDeepStrictEqual(input, implementEnvelope(contract))
           ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Offline fixture denies other tools' } },
       async *query(input) {
         for await (const raw of sdkQuery(input)) {
-          const item = raw as { type?: string; subtype?: string; session_id?: string; is_error?: boolean; result?: string };
+          const item = raw as { type?: string; subtype?: string; session_id?: string; parent_tool_use_id?: unknown; is_error?: boolean; result?: string };
+
+          // A matching init/result cannot override contradictory execution actors.
+          // Keep this qualification specific to the explicit resumed lane.
+          if (resume && ((item.session_id !== undefined && item.session_id !== implementSession) ||
+            ((item.type === 'assistant' || item.type === 'user') &&
+              (item.session_id !== implementSession || item.parent_tool_use_id !== null)))) throw Error('Resumed SDK provenance rejected');
+
+          if (item.type === 'assistant') assistantObserved = true;
+
+          if (item.type === 'user') userObserved = true;
 
           if (item.type === 'system' && item.subtype === 'init' && item.session_id === implementSession) stages.sessionObserved = true;
 
@@ -72,7 +84,7 @@ export async function runImplementTurn(cwd: string, sdkQuery: SdkQuery, contract
     const changes = await agents.implement({ work: implementWork(cwd, contract), task: contract?.task ?? implementTask, round: contract?.round ?? 0, feedback: '' }, new AbortController().signal);
 
     stages.changesExact = JSON.stringify(changes) === JSON.stringify(implementEnvelope(contract).result);
-    stages.qualified = stages.sessionObserved && stages.terminalSuccess && stages.changesExact;
+    stages.qualified = stages.sessionObserved && stages.terminalSuccess && stages.changesExact && (!resume || (assistantObserved && userObserved));
 
     if (stages.qualified) submitted?.(changes);
   } catch { /* Never return native exception payloads. */ }

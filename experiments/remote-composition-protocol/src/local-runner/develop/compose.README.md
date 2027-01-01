@@ -6,12 +6,98 @@ No PostgreSQL, new engine, CLI enablement, credential adapter or product task.
 Workers must not run this entry. Independent review of the complete changed path
 is required before parent execution. Native success is not claimed by team tests.
 
+## Original-session resume test
+
+Use `--claude-resume` instead of `--claude-edit` after the budget to test continuity.
+The split-session `--claude-edit` and trusted-authored baseline remain unchanged.
+The parent previously verified the split native edit/submission/revise path in
+79.536 seconds; that is not evidence of resume qualification.
+
+The resume lane creates one parent-owned temporary private HOME/config/data tree,
+keeps it across both guarded Varlock children, and removes it in finally after
+composition (including failures). Per-turn proxy roots/certificates are still fresh
+and removed by existing helpers. The Edit turn creates the implementation UUID;
+the submission turn calls existing `createPreviewAgents` with `start: 'existing'`,
+which supplies public SDK `resume` for that exact UUID, never `sessionId`, fork,
+continue or replacement. Same workspace and private session tree are retained;
+per-turn tools change from Read/Edit to submission-only MCP. Missing edit proof
+or retained history prevents submission launch, with no fallback or retry.
+
+The Edit receiver captures only its already validated complete Read/Edit history
+and the successful reply it emits. This expected history remains private in parent
+memory, not injected into SDK prompts or session storage. The submission receiver
+requires that exact prior sequence and `PREVIEW_EDIT_OFFLINE_OK` in BOTH resumed
+requests, followed by the existing exact bound submission prompt/tool/acknowledgement.
+The edit child must independently settle successfully before continuation is
+admitted. UUID equality alone cannot qualify. No native history is reconstructed
+on disk or supplied as SDK conversation input.
+
+Resumed framing is exact, with no optional reminder fallback: the first six
+messages remain unchanged, including the original reminder, Read/Edit evidence
+and successful reply. Message 7 is `role: 'user'` with exactly ONE text block:
+`implementPrompt(cwd, contract)` with ephemeral cache metadata. The acknowledgement
+request keeps those six identical, then the same single-block prompt without
+cache metadata, followed by the exact submission call and acknowledgement (nine
+messages total). A repeated reminder, missing/altered history or retained prompt
+cache marker in request 2 rejects. Fresh non-resumed submissions still require
+the strict two-block current UTC reminder plus cached prompt; single-block fresh
+requests reject.
+
+Parent-reported evidence: after approval `24b1b473`, the reviewed source rejected
+the first resumed request because it expected a repeated UTC reminder. Parent
+diagnostics verified all six retained messages exactly, and a fresh diagnostic-only
+trial using this framing correction passed end to end in 82.050 seconds.
+
+After independent approval `20a0108c`, the parent ran the reviewed source without
+diagnostic changes in a fresh container. The run took 79.5 seconds. Both requests
+retained all six edit messages. Claude submitted the verified Git change from
+the original session. OpenCode requested a revision for the checked candidate.
+TanStack blocked integration. Both interviews reported failure as expected.
+Private session cleanup completed before the success marker. The parent confirmed
+container removal. The test used fixed local model responses.
+
+The resumed SDK boundary requires assistant and user evidence carrying the exact
+original session UUID and explicit `parent_tool_use_id: null`. Missing provenance,
+nested invocation evidence, or any explicitly conflicting session identity elsewhere
+in the stream rejects before delivering Changes, including a contradiction after
+the successful terminal. This guard applies only to the explicit resumed lane;
+the existing public `createPreviewAgents` and split-session baseline are preserved.
+
+Fixed diagnostics `resume-first-request-exact`, `resume-acknowledgement-exact`, and
+`original-session-retained-history` emit bounded 0/1 flags before failed submission
+qualification throws. The retained-history flag is 1 only after both exact requests
+and full submission qualification; missing evidence produces zeros. No payload,
+exception text, session UUID or private path is included. Distinct stdout success:
+`compose-develop:claude-resumed-revise-blocked-cleanup-ok`. Parent must use the
+same isolation prerequisites below, replacing the final flag in the edit command
+with `--claude-resume`. Independent whole-path review precedes any parent run.
+Controlled MCP tests verify actual SDK resume options and bound settlement,
+and independently reproduce wrong assistant session, wrong user session and nested
+actor contradictions using the public in-memory transport, asserting zero delivered
+Changes outside the injected generator. Additional cases cover missing provenance,
+other-event contradictions, post-terminal contradictions and missing execution evidence.
+Receiver positives/negatives cover retained history and prior reply loss/mutation.
+A connected synthetic Edit-to-submission test takes the validated callback history,
+compares it with independently assembled wire history and the emitted terminal reply,
+then completes both submission HTTP requests. It rejects retained cache markers,
+lost replies, altered initial reminders, duplicate reminders and missing history.
+The resumed receiver tests also mutate request 2 history, reminder count and cache
+metadata. Empty continuation evidence rejects before launch.
+
+Success publication now occurs only after private session removal and then a check
+against the original deadline. Controlled filesystem lifecycle tests cover success,
+composition failure, removal failure and deadline expiry during cleanup: no failed
+case emits success, and composition failure still removes private state. A removal
+failure rejects rather than certifying cleanup; it may leave private state requiring
+parent disposal. These lifecycle tests do not attest native process supervision.
+These tests do not prove native session persistence, serialization or isolation.
+
 ## Native Claude edit lane (parent only)
 
 Append `--claude-edit` after the budget in the command below. Omit it to retain
 the proven trusted-authored submission-only baseline. Admission accepts exactly
 `--parent-network-none-disposable <positive-integer-budget>` with optionally that
-single exact edit flag. Unknown, misspelled, duplicate or extra options reject
+single exact edit flag (or `--claude-resume` for the explicit continuity lane). Unknown, misspelled, duplicate or extra options reject
 before container checks, imports or disposable Git creation; there is no fallback.
 In edit mode the fixture
 does not write the changed file: a guarded SDK child asks pinned Claude to Read

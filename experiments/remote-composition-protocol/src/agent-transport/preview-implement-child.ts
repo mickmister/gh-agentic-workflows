@@ -16,12 +16,12 @@ try {
     const keys = ['PATH', 'HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'TMPDIR', 'LANG', 'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'CURL_CA_BUNDLE', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'];
     const env = Object.fromEntries(keys.flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]!]]));
 
-    const proof = await runEditTurn(contract.work.cwd, query, env);
+    const proof = await runEditTurn(contract.work.cwd, query, env, process.env.PREVIEW_IMPLEMENT_CONTINUITY === '1' ? (await import('./preview-implement.js')).implementSession : undefined);
 
     process.stderr.write(JSON.stringify({ stage: 'edit', ...proof }) + '\n');
     process.stdout.write(editReply + '\n');
   } else {
-  const result = await runImplementTurn(contract?.work.cwd ?? process.cwd(), query, contract, changes => { submitted = changes; });
+  const result = await runImplementTurn(contract?.work.cwd ?? process.cwd(), query, contract, changes => { submitted = changes; }, process.env.PREVIEW_IMPLEMENT_RESUME === '1');
 
   if (contract && result.qualified && submitted && process.env.PREVIEW_IMPLEMENT_RESULT) await writeFile(process.env.PREVIEW_IMPLEMENT_RESULT, JSON.stringify(submitted), { mode: 0o600 });
 

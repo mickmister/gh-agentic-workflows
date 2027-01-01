@@ -14,7 +14,7 @@ export function newImplementProof(): ImplementProof {
 const tool = 'mcp__preview__submit_implementation';
 const id = 'toolu_offline_implementation';
 
-export function implementHandler(proof: ImplementProof, synthetic: string, cwd: string, contract?: ImplementContract) {
+export function implementHandler(proof: ImplementProof, synthetic: string, cwd: string, contract?: ImplementContract, retained?: readonly unknown[]) {
   const call = () => ({ type: 'tool_use', id, name: tool, input: implementEnvelope(contract) });
   let stage: 'initial' | 'pending' | 'emitted' | 'done' | 'invalid' = 'initial';
   let original: unknown;
@@ -43,21 +43,26 @@ export function implementHandler(proof: ImplementProof, synthetic: string, cwd: 
 
       if (turn === 1) {
         // SDK prompt shape is intentionally pinned, not substring searched.
-        const reminder = messages?.[0]?.content?.[0];
+        const reminder = messages?.[retained?.length ?? 0]?.content?.[0];
 
-        valid = valid && nativeReminderContract(reminder) && isDeepStrictEqual(messages, [{ role: 'user', content: [
-          { type: 'text', text: reminder.text },
+        // Resume retains the original reminder in the six-message Edit history;
+        // it does not emit another reminder alongside the new prompt.
+        const prefix = retained === undefined ? (nativeReminderContract(reminder) ? [{ type: 'text', text: reminder.text }] : undefined)
+          : retained.length === 6 ? [] : undefined;
+
+        valid = valid && prefix !== undefined && isDeepStrictEqual(messages, [...(retained ?? []), { role: 'user', content: [
+          ...prefix,
           { type: 'text', text: implementPrompt(cwd, contract), cache_control: { type: 'ephemeral' } },
         ] }]);
         proof.firstAccepted = valid;
 
-        // Independently rebuild history from validated reminder text and fixed
-        // prompt. Preserve reminder bytes; remove only prompt cache metadata.
+        // Rebuild the uncached prompt, preserving only the validated fresh
+        // reminder when applicable. Never normalize retained history.
         if (valid) original = { role: 'user', content: [
-          { type: 'text', text: reminder.text }, { type: 'text', text: implementPrompt(cwd, contract) },
+          ...prefix!, { type: 'text', text: implementPrompt(cwd, contract) },
         ] };
       } else {
-        valid = valid && turn === 2 && proof.firstAccepted && isDeepStrictEqual(messages, [original,
+        valid = valid && turn === 2 && proof.firstAccepted && isDeepStrictEqual(messages, [...(retained ?? []), original,
           { role: 'assistant', content: [call()] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id,
             content: [{ type: 'text', text: 'accepted pending successful turn' }], cache_control: { type: 'ephemeral' } }] }]);
         proof.acknowledgement = valid;

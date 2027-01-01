@@ -87,13 +87,40 @@ export async function composeDevelop(turns: Turns, report: (stage: string, count
 export function admitComposeArgs(args: string[]) {
   if ((args.length !== 2 && args.length !== 3) || args[0] !== '--parent-network-none-disposable' ||
     !/^[1-9][0-9]*$/.test(args[1] ?? '') || !Number.isSafeInteger(Number(args[1])) ||
-    (args.length === 3 && args[2] !== '--claude-edit')) throw Error('Invalid compose arguments');
+    (args.length === 3 && !['--claude-edit', '--claude-resume'].includes(args[2]))) throw Error('Invalid compose arguments');
 
   return { budget: Number(args[1]), editing: args.length === 3 };
 }
 
 export function composeSuccessToken(editing: boolean) {
   return editing ? 'compose-develop:claude-edit-revise-blocked-cleanup-ok' : 'compose-develop:revise-blocked-cleanup-ok';
+}
+
+/** Success is published only after cleanup and the original deadline check.
+ * The injected remover exists for controlled failure tests, not CLI configuration.
+ */
+export async function completeComposeSession<T>(root: string | undefined, work: () => Promise<T>,
+  remaining: () => unknown, success: () => void,
+  remove: (root: string) => Promise<unknown> = root => rm(root, { recursive: true, force: true })) {
+  let result: T;
+
+  try { result = await work(); }
+  finally { if (root) await remove(root); }
+
+  remaining();
+  success();
+
+  return result;
+}
+
+export function reportResumeQualification(proof: { substitution: string; implementationChanges?: unknown;
+  implementProof?: { firstAccepted: boolean; acknowledgement: boolean; invalidated: boolean; replySent: boolean } },
+  report: (stage: string, count: number) => void) {
+  report('resume-first-request-exact', proof.implementProof?.firstAccepted === true ? 1 : 0);
+  report('resume-acknowledgement-exact', proof.implementProof?.acknowledgement === true ? 1 : 0);
+  report('original-session-retained-history', proof.substitution === 'observed' && !!proof.implementationChanges &&
+    proof.implementProof?.firstAccepted === true && proof.implementProof.acknowledgement === true &&
+    proof.implementProof.replySent === true && proof.implementProof.invalidated === false ? 1 : 0);
 }
 
 export async function runComposeParent(args: string[]) {
@@ -117,10 +144,14 @@ export async function runComposeParent(args: string[]) {
 
   const { probePreviewVarlock } = await import('../../task-workspace/preview-varlock.js');
   const { runPreviewTurn } = await import('../../agent-transport/preview-turn-parent.js');
-  const result = await composeDevelop({
+  const sameSession = args[2] === '--claude-resume';
+  const sessionRoot = sameSession ? await mkdtemp(join(tmpdir(), 'compose-session-')) : undefined;
+  const continuation = sessionRoot ? { home: sessionRoot, edited: false } : undefined;
+
+  return completeComposeSession(sessionRoot, () => composeDevelop({
     ...(editing ? { async edit(input: Parameters<DevelopPorts['agents']['implement']>[0]) {
       const changes = { taskId: input.work.runId, changes: [{ repo: input.work.repo, base: input.work.base, commits: [input.work.base] }] };
-      const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes }, true);
+      const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes }, true, continuation);
 
       report('edit-qualified', proof.substitution === 'observed' ? 1 : 0);
       report('edit-receiver-completed', proof.editProof?.completed === true ? 1 : 0);
@@ -134,7 +165,9 @@ export async function runComposeParent(args: string[]) {
       if (proof.substitution !== 'observed') throw Error('Native edit unqualified');
     } } : {}),
     async implement(input, changes) {
-      const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes });
+      const proof = await probePreviewVarlock('/opt/varlock/bin/cli.js', 'messages-native-implement', { work: input.work, task: input.task, round: 1, changes }, false, continuation);
+
+      if (sameSession) reportResumeQualification(proof, report);
 
       if (proof.substitution !== 'observed' || !proof.implementationChanges) throw Error('Native implementation unqualified');
 
@@ -143,12 +176,9 @@ export async function runComposeParent(args: string[]) {
       return proof.implementationChanges;
     },
     review: input => runPreviewTurn([args[0], remaining()], input),
-  }, report);
-
-  remaining();
-  process.stdout.write(composeSuccessToken(editing) + '\n');
-
-  return result;
+  }, report), remaining, () => {
+    process.stdout.write((sameSession ? 'compose-develop:claude-resumed-revise-blocked-cleanup-ok' : composeSuccessToken(editing)) + '\n');
+  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
