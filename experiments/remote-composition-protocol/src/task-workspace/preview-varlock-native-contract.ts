@@ -5,6 +5,15 @@ function keys(value: unknown, expected: string[]): value is Record<string, unkno
     Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key));
 }
 
+/** Shared pinned reminder block, including exact keys and the current UTC date. */
+export function nativeReminderContract(reminder: unknown, now = new Date()): reminder is { type: 'text'; text: string } {
+  if (!keys(reminder, ['type', 'text']) || reminder.type !== 'text' || typeof reminder.text !== 'string') return false;
+
+  const match = /^<system-reminder>\s*As you answer the user's questions, you can use the following context:\s*# currentDate\s*Today's date is (\d{4}-\d{2}-\d{2})\.?\s*IMPORTANT: this context may or may not be relevant to your tasks\. You should not respond to this context unless it is highly relevant to your task\.\s*<\/system-reminder>\s*$/.exec(reminder.text);
+
+  return match !== null && match[1] === now.toISOString().slice(0, 10);
+}
+
 /** Pinned native-only user envelope; does not alter the controlled contract.
  * Date is checked against UTC at validation time, never copied from a request.
  */
@@ -22,11 +31,9 @@ export function nativeMessagesContract(input: unknown, now = new Date()): boolea
 
   const [reminder, prompt] = user.content;
 
-  if (!keys(reminder, ['type', 'text']) || reminder.type !== 'text' || typeof reminder.text !== 'string' ||
+  if (!nativeReminderContract(reminder, now) ||
     !keys(prompt, ['type', 'text', 'cache_control']) || prompt.type !== 'text' || prompt.text !== fixturePrompt ||
     !keys(prompt.cache_control, ['type']) || prompt.cache_control.type !== 'ephemeral') return false;
 
-  const match = /^<system-reminder>\s*As you answer the user's questions, you can use the following context:\s*# currentDate\s*Today's date is (\d{4}-\d{2}-\d{2})\.?\s*IMPORTANT: this context may or may not be relevant to your tasks\. You should not respond to this context unless it is highly relevant to your task\.\s*<\/system-reminder>\s*$/.exec(reminder.text);
-
-  return match !== null && match[1] === now.toISOString().slice(0, 10);
+  return true;
 }

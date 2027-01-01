@@ -7,7 +7,7 @@ export type BindingProof = {
 };
 
 /** Generated ordinary child launcher; never a proxy. All diagnostics are booleans. */
-export function bindingChild(options: { proof: string; proxyCa: string; receiverCa: string; native: boolean; nativeArgs: string[]; wrongClientCa?: boolean }): string {
+export function bindingChild(options: { proof: string; proxyCa: string; receiverCa: string; native: boolean; nativeArgs: string[]; wrongClientCa?: boolean; nativeCommand?: string; nativeLaunchArgs?: string[] }): string {
   return `const fs = require('node:fs');
 const {spawn} = require('node:child_process');
 const {X509Certificate} = require('node:crypto');
@@ -27,7 +27,7 @@ proof.childTrustsProxyOnly = same(env.NODE_EXTRA_CA_CERTS,proxyCa) && !same(env.
 proof.childBypassEmpty = env.NO_PROXY === '' && env.no_proxy === '';
 fs.writeFileSync(${JSON.stringify(options.proof)}, JSON.stringify(proof));
 if (!proxy || !available || !proof.separateTrust || !proof.placeholderPresent || proof.placeholderIsRaw) process.exit(9);
-${options.native ? `const child = spawn('/opt/claude/claude',${JSON.stringify(options.nativeArgs)},{env,stdio:['ignore','pipe','pipe']});
+${options.native ? `const child = spawn(${JSON.stringify(options.nativeCommand ?? '/opt/claude/claude')},${JSON.stringify(options.nativeLaunchArgs ?? options.nativeArgs)},{env,stdio:['ignore','pipe','pipe']});
 child.stdout.pipe(process.stdout);child.stderr.pipe(process.stderr);
 child.on('error',()=>process.exitCode=10);child.on('close',(code)=>process.exitCode=code===0?0:11);` : `// curl uses its standard HTTPS_PROXY/NO_PROXY/CA environment handling, not forced CONNECT.
 const child = spawn('/usr/bin/curl',['--silent','--show-error','--fail','--config','-'],{env,stdio:['pipe','pipe','pipe']});

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { nativeMessagesContract } from './preview-varlock-native-contract.js';
+import { nativeMessagesContract, nativeReminderContract } from './preview-varlock-native-contract.js';
 import { fixturePrompt, messagesHandler, qualifiesMessages, type MessagesProof } from './preview-varlock-messages.js';
 import { projectNativeResult } from './preview-varlock-native-result.js';
 
@@ -24,6 +24,17 @@ async function send(body: unknown, mode: 'native' | 'controlled', url: string, p
 
   return { status, proof };
 }
+
+test('shared reminder uses UTC day rather than local offset and requires exact block keys', () => {
+  const now = new Date('2031-02-03T23:30:00-05:00');
+  const reminder = envelope('2031-02-04').messages[0].content[0];
+
+  assert.equal(nativeReminderContract(reminder, now), true);
+  assert.equal(nativeMessagesContract(envelope('2031-02-04'), now), true);
+  assert.equal(nativeReminderContract(envelope('2031-02-03').messages[0].content[0], now), false);
+  assert.equal(nativeReminderContract({ ...reminder, cache_control: { type: 'ephemeral' } }, now), false);
+  assert.equal(nativeReminderContract({ ...reminder, text: reminder.text + 'extra' }, now), false);
+});
 
 test('native pinned two-block envelope accepts only native URL/mode and streaming empty-tools contract', async () => {
   assert.equal(nativeMessagesContract(envelope()), true);

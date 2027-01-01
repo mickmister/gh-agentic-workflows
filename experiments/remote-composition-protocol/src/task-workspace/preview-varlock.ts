@@ -9,6 +9,9 @@ import { fixturePrompt, fixtureReply, messagesHandler, requireNativeContainer, p
 import { classifyNativeDiagnostics, type NativeDiagnostics } from './preview-varlock-diagnostics.js';
 import { projectNativeResult } from './preview-varlock-native-result.js';
 import { newReadProof, readContents, readHandler, readPrompt, qualifiesRead, type ReadProof } from './preview-varlock-read.js';
+import type { ImplementProof } from './preview-varlock-implement.js';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { bindingChild, type BindingProof } from './preview-varlock-binding.js';
 
 export type VarlockObservation = {
@@ -26,6 +29,8 @@ export type VarlockCompatibility = {
   blocker?: string;
   messagesProof?: MessagesProof;
   readProof?: ReadProof;
+  implementProof?: ImplementProof;
+  implementStages?: { sessionObserved: boolean; terminalSuccess: boolean; changesExact: boolean; qualified: boolean };
   nativeReplyObserved?: boolean;
   nativeDiagnostics?: NativeDiagnostics;
   bindingProof?: BindingProof;
@@ -41,8 +46,8 @@ export type VarlockCompatibility = {
  * Uses installed public CLI only, an explicit synthetic schema, a fresh HOME and
  * a child with no networking. Raw observations belong only in private evidence.
  */
-export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' = 'placeholder'): Promise<VarlockCompatibility> {
-  if (mode !== 'messages-native' && mode !== 'messages-native-read') return runPreviewVarlock(cli, mode);
+export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement' = 'placeholder'): Promise<VarlockCompatibility> {
+  if (mode !== 'messages-native' && mode !== 'messages-native-read' && mode !== 'messages-native-implement') return runPreviewVarlock(cli, mode);
 
   try {
     return projectNativeResult(await runPreviewVarlock(cli, mode));
@@ -52,7 +57,7 @@ export async function probePreviewVarlock(cli: string, mode: 'placeholder' | 'su
   }
 }
 
-async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read'): Promise<VarlockCompatibility> {
+async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitution' | 'messages-controlled' | 'messages-standard' | 'messages-wrong-ca' | 'messages-native' | 'messages-native-read' | 'messages-native-implement'): Promise<VarlockCompatibility> {
   if (!isAbsolute(cli)) throw Error('Absolute installed CLI path required');
 
   const packageRoot = resolve(dirname(cli), '..');
@@ -60,9 +65,11 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
 
   if (metadata.name !== 'varlock' || metadata.version !== '1.26.0') throw Error('This probe qualifies only installed Varlock 1.26.0');
 
+  const implementCanary = mode === 'messages-native-implement';
+  const implementProof: ImplementProof = { requests: 0, firstAccepted: false, acknowledgement: false, replySent: false, invalidated: false };
   const readCanary = mode === 'messages-native-read';
   const readProof = newReadProof();
-  const native = mode === 'messages-native' || readCanary;
+  const native = mode === 'messages-native' || readCanary || implementCanary;
   const messages = native || mode === 'messages-controlled' || mode === 'messages-standard' || mode === 'messages-wrong-ca';
   const binding = native || mode === 'messages-standard' || mode === 'messages-wrong-ca';
   const nativeArgs = ['--bare', '--system-prompt', 'Respond only to the fixed offline test.', '-p', fixturePrompt, '--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
@@ -75,6 +82,10 @@ async function runPreviewVarlock(cli: string, mode: 'placeholder' | 'substitutio
   }
 
   if (native) await requireNativeContainer();
+
+  // Keep ESM-only SDK/adapter dependencies out of all baseline import paths.
+  // Implementation modules are loaded only after native container admission.
+  const implementation = implementCanary ? await import('./preview-varlock-implement.js') : undefined;
 
   const root = await mkdtemp(join(tmpdir(), 'preview-varlock-'));
   const home = join(root, 'home');
@@ -148,7 +159,7 @@ fs.writeFileSync(${JSON.stringify(proof)}, JSON.stringify({
       await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
         '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', certificate], { cwd: fixture, env });
       Object.assign(env, { NODE_EXTRA_CA_CERTS: certificate });
-      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
+      receiver = createServer({ key: await readFile(key), cert: await readFile(certificate) }, implementation ? implementation.implementHandler(implementProof, synthetic, fixture) : readCanary ? readHandler(readProof, synthetic, join(fixture, 'preview-read.txt')) : messages ? messagesHandler(messagesProof, synthetic, native ? 'native' : 'controlled') : (request, response) => {
         receiverProof.received = true;
         receiverProof.authorizationMatches = request.headers.authorization === `Bearer ${synthetic}`;
         receiverProof.requestMatches = request.url === '/preview' && request.method === 'POST';
@@ -220,7 +231,10 @@ connect.on('connect',(response,socket,head)=>{
     }
 
     if (binding) await writeFile(child, bindingChild({ proof: join(root, 'binding-proof.json'),
-      proxyCa: join(certs, 'ca-cert.pem'), receiverCa: join(root, 'receiver-cert.pem'), native, nativeArgs, wrongClientCa: mode === 'messages-wrong-ca' }));
+      proxyCa: join(certs, 'ca-cert.pem'), receiverCa: join(root, 'receiver-cert.pem'), native, nativeArgs, wrongClientCa: mode === 'messages-wrong-ca',
+      ...(implementCanary ? { nativeCommand: process.execPath, nativeLaunchArgs: ['--import', createRequire(import.meta.url).resolve('tsx/esm'), fileURLToPath(new URL('../agent-transport/preview-implement-child.ts', import.meta.url))] } : {}) }));
+
+    if (implementCanary) Object.assign(env, { PREVIEW_VARLOCK_NATIVE: 'parent-network-none' });
 
     const rules = await run(['proxy', 'rules', '--path', schema]);
 
@@ -251,9 +265,9 @@ connect.on('connect',(response,socket,head)=>{
 
     const observed = execution.exit === 0 && !execution.signal && delivered?.executed && delivered.hasValue && !delivered.rawValueReceived && delivered.publicLabelMatches && delivered.ambientAbsent;
 
-    const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === fixtureReply;
+    const nativeReplyObserved = native && execution.exit === 0 && !execution.signal && execution.stdout.trim() === (implementation ? implementation.implementReply : fixtureReply);
 
-    const readSummary = readCanary ? execution.stderr : '';
+    const readSummary = readCanary || implementCanary ? execution.stderr : '';
     const participation = proxyProof(execution.stderr);
     const nativeDiagnostics = native ? classifyNativeDiagnostics(execution.stdout, execution.stderr, execution.supervisionTimedOut) : undefined;
 
@@ -263,14 +277,34 @@ connect.on('connect',(response,socket,head)=>{
       execution.stderr = '';
     }
 
-    const substituted = readCanary ? qualifiesRead(readProof, execution.stderr || readSummary, execution.exit, execution.signal,
+    let implementStages: VarlockCompatibility['implementStages'];
+
+    if (implementCanary) {
+      const records = readSummary.split('\n').filter(line => line.startsWith('{"stage":"implement",'));
+
+      if (records.length === 1) {
+        try {
+          const value = JSON.parse(records[0]);
+
+          implementStages = { sessionObserved: value.sessionObserved === true, terminalSuccess: value.terminalSuccess === true,
+            changesExact: value.changesExact === true, qualified: value.qualified === true };
+        } catch { /* Missing proof fails closed. */ }
+      }
+    }
+
+    const implementMatched = implementCanary && /^Proxy session \S+ summary: req=2 matched=2 blocked=0\s*$/m.test(readSummary) &&
+      (readSummary.match(/^Proxy session .* summary:/gm) ?? []).length === 1;
+    const substituted = implementCanary ? implementMatched && implementProof.requests === 2 && implementProof.firstAccepted && implementProof.acknowledgement && implementProof.replySent && !implementProof.invalidated && nativeReplyObserved && implementStages?.qualified === true &&
+      implementStages.sessionObserved && implementStages.terminalSuccess && implementStages.changesExact &&
+      !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw : readCanary ? qualifiesRead(readProof, execution.stderr || readSummary, execution.exit, execution.signal,
       nativeReplyObserved && !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw) : messages ? qualifiesMessages(messagesProof, participation, execution.exit, execution.signal, binding ? !!bindingProof?.childTrustsProxyOnly && bindingProof.childBypassEmpty && !bindingProof.placeholderIsRaw && (native ? nativeReplyObserved : true) : observed === true) :
       observed && receiverProof.received && receiverProof.authorizationMatches && receiverProof.requestMatches;
 
     return { version: '1.26.0', placeholder: native ? 'unobserved' : binding ? bindingProof?.placeholderPresent && !bindingProof.placeholderIsRaw ? 'observed' : 'blocked' : observed ? 'observed' : 'blocked',
       substitution: mode === 'placeholder' ? 'not-attempted' : substituted ? 'observed' : 'blocked',
-      ...(messages && !readCanary ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
-      ...(readCanary ? { nativeReplyObserved } : {}),
+      ...(messages && !readCanary && !implementCanary ? { messagesProof, nativeReplyObserved, proxyProof: participation } : {}),
+      ...(readCanary || implementCanary ? { nativeReplyObserved } : {}),
+      ...(implementCanary ? { implementProof, implementStages } : {}),
       ...(readCanary ? { readProof } : {}),
       ...(native ? { nativeDiagnostics } : {}),
       ...(binding ? { bindingProof } : {}),
