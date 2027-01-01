@@ -275,6 +275,124 @@ process readiness, port endpoint or model response is supplied. This proves publ
 composition reaches the resource boundary, **not** native launch, MCP dispatch,
 server persistence, successful review/continuation or no-tool enforcement.
 
+## Parent-only empty-history restart canary
+
+`preview-canary-parent.ts` is an explicit parent-operated native entry point,
+never invoked on import or by tests. It requires Linux, an explicit disposable
+network-none admission flag, an absolute native binary, a positive parent deadline
+in milliseconds, and no non-loopback interfaces. The flag is a parent assertion,
+not container attestation. Do not run it on a developer host. Preparation and
+container execution belong to the parent; this increment did not run either.
+
+Dependency closure: a digest-pinned Linux image prepared externally must contain
+Node compatible with the installed experiment, the checkout at the reviewed
+revision, its complete installed pnpm dependency/symlink closure (including
+`tsx`, `@tanstack/ai-opencode` and transitive public OpenCode SDK **1.19.6**),
+and the platform-matching native OpenCode **1.19.6** executable plus its runtime
+libraries at `/usr/local/bin/opencode`. Copying only top-level node_modules links
+is insufficient. No download/install occurs in the canary. Parent must verify the
+binary/image provenance and the command below's image digest before execution.
+
+Exact command template (substitute the parent's verified image digest and private
+capture path; no credentials, host-home or Docker-socket mounts):
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --user 65532:65532 \
+  --tmpfs /canary:rw,nosuid,nodev,mode=1777 \
+  --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+  --workdir /app/experiments/remote-composition-protocol \
+  --entrypoint /usr/local/bin/node CANARY_IMAGE@sha256:VERIFIED_DIGEST \
+  --import tsx src/agent-transport/preview-canary-parent.ts \
+  --parent-network-none-disposable /usr/local/bin/opencode 120000 \
+  > PRIVATE_EVIDENCE/canary.log 2>&1
+```
+
+The deadline is caller supervision, not a product limit. The image must have no
+embedded credentials or user configuration. No host filesystem mounts are needed;
+only private stdout/stderr capture leaves the container. The command's isolated
+network namespace must have no other processes serving the canary port. A port
+preflight refuses an existing listener; this is not protection against an
+adversarial process racing inside the same namespace.
+
+The runner creates one fresh workspace and independent empty reviewer/interview
+HOME, XDG config/data/cache/state paths in `/canary`. Native child environments
+are constructed explicitly, never spread from parent env. Auto-update/model
+fetch are disabled, providers are empty and permissions deny all. It checks
+`--version`, starts actual `serve` processes sequentially on loopback, waits for
+the documented `GET /global/health` response (`healthy: true`, exact version
+`1.19.6`), and uses the installed public SDK to allocate one
+server-chosen ID per role. It verifies exact directory/ID/no parent and empty
+message history, stops the process, restarts against that SAME role data path,
+and verifies the original ID and empty history without allocating again. IDs
+must differ across roles. No prompts, model requests, arbitrary existing histories
+or user configuration are read. Output contains only synthetic IDs/directories
+and history counts, never history payloads or native logs.
+
+Readiness is deliberately separate from `GET /session`: that session route can
+initialize directory/project state before it answers and was where the prior
+parent attempt stalled before allocation. The installed SDK 1.19.6 v2 public
+`GlobalHealth` schema documents `/global/health`; the older public session client
+has no health method. The readiness probe therefore uses payload-free fetch
+validation of that documented schema, keeping the existing public SDK for all
+session operations. A healthy response proves process readiness only, not that
+session storage initialization will succeed.
+
+Stderr emits only fixed `{ stage, status }` records. Stages are admission,
+workspace, version, port, spawn, readiness, cleanup, protocol and report; statuses
+are begin, ok, failed, connection, http, invalid-health, cancelled and process.
+Connection failures alone are polled until the parent deadline. The shared
+parent health probe uses `redirect: 'manual'`: it never follows Location and
+exposes redirects as terminal HTTP failures rather than thrown connection errors.
+Exactly HTTP **200** is required by the installed health contract; 202 and all
+other statuses fail, even with an otherwise valid body. HTTP failure or
+wrong/malformed health is conclusive and triggers cleanup. The final CLI catch
+sets the failure exit code without adding plaintext or raw exception output. No response body,
+exception/cause/stack, URL, path or session ID is included in failure diagnostics.
+Success output still contains only the explicitly synthetic canary results.
+Protocol failures remain coarse-grained; fixed readiness diagnostics distinguish
+pre-allocation startup failures from later storage/protocol failures without
+inspecting arbitrary histories or configuration. A parent timeout is not evidence
+of a network policy defect: confirm the namespace has functioning loopback, the
+native executable/runtime dependencies are present, `/canary` and `/tmp` are
+writable by the selected UID, and the image has no startup config/credential or
+entrypoint injection. Network-none and empty role homes remain required; do not
+relax them to resolve readiness. No native repair is claimed from fixture tests.
+
+Startup, identity/history mismatch, uncertain allocation or failed cleanup aborts
+without replacement or retry. Successful teardown requires a true SIGTERM signalling result, no process error,
+and an observed exit with code 0/no signal or null code/SIGTERM. An error event
+never counts as process exit. Failed signalling, unexpected exit/status or process
+errors fail qualification; a graceful-stop timeout triggers bounded SIGKILL
+escalation and failure even if escalation observes exit. Cancellation is checked
+after every cleanup, including final interview cleanup, and before reporting. Container removal owns final
+filesystem cleanup on either success or failure. The parent must retain the
+container exit status, private output and image/revision pins separately.
+
+`preview-canary.test.ts` exercises the actual installed SDK against controlled
+loopback fixtures, including changed/missing identities, changed history, cleanup
+failure, uncertain allocation, numeric/blank IDs (rejected before any ID path
+request) and cancellation during final cleanup. `preview-canary-process.test.ts`
+uses controlled child events to cover signal failure/throw, errors without exit,
+expected/unexpected exit and bounded escalation. No child process is created by
+these tests. `preview-canary-startup.test.ts` drives the actual readiness and
+cleanup coordinator with real loopback health responses and controlled child
+events: HTTP failure, invalid health/version, connection cancellation, unexpected
+exit and signalling failure emit only fixed diagnostics and run cleanup. Tests
+import but never execute native startup. `preview-canary-http.test.ts` uses the
+same parent probe against loopback redirects and non-200 success statuses. Every
+case receives exactly one health request, never follows the redirect destination,
+never allocates, emits terminal HTTP evidence and waits for confirmed cleanup.
+These demonstrate the protocol and failure behavior, NOT actual disk persistence.
+Only a future successful parent native execution establishes that two empty
+preallocated sessions survive server restart with those exact role paths. It does
+not prove populated conversation preservation, sandbox resume/restoration,
+adapter-owned startup environment equivalence, MCP dispatch, model execution,
+review approval or native tool isolation. For later managed composition, preserve
+the verified native data paths when constructing `definePreviewSandbox` resources;
+container-local canary paths/IDs alone are not a usable handoff to another store.
+Main review outcomes and later interviews remain separate.
+
 ## Main outcome versus interviews
 
 The workflow owns its main implement/check/review/integrate result. Call
